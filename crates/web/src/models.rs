@@ -1089,6 +1089,9 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
     let confirm = RwSignal::new(None::<ConfirmAction>);
     let add_choice = RwSignal::new(String::new());
     let add_mode = RwSignal::new("catalog".to_owned());
+    let add_open = RwSignal::new(false);
+    let catalog_mounted = RwSignal::new(false);
+    let custom_mounted = RwSignal::new(false);
     let candidates = RwSignal::new(None::<Vec<DiscoveredModel>>);
     let candidate_checked = RwSignal::new(std::collections::BTreeSet::<String>::new());
     let candidate_filter = RwSignal::new(String::new());
@@ -1517,6 +1520,25 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
         });
     };
 
+    /// Catalog entries that are not configured yet; the add card offers only
+    /// those (a configured one opens through its row).
+    let addable = move || -> Vec<CatalogEntry> {
+        let Some(snapshot_value) = snapshot.get() else {
+            return Vec::new();
+        };
+        let configured: std::collections::BTreeSet<String> = snapshot_value
+            .providers
+            .iter()
+            .filter(|row| row.configured)
+            .map(|row| row.id.clone())
+            .collect();
+        snapshot_value
+            .catalog
+            .into_iter()
+            .filter(|entry| !configured.contains(&entry.id))
+            .collect()
+    };
+
     let add_catalog = move || {
         let choice = add_choice.get_untracked();
         let Some(entry) = snapshot
@@ -1526,9 +1548,11 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
             return;
         };
         open_draft(ProviderDraft::from_catalog(&entry));
+        add_open.set(false);
     };
     let add_custom = move || {
         open_draft(ProviderDraft::new_custom());
+        add_open.set(false);
     };
 
     view! {
@@ -2654,44 +2678,96 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
             }}
 
             <div class="row models-add">
-                <div class="models-mode">
-                    <button
-                        class:active=move || add_mode.get() == "catalog"
-                        on:click=move |_| add_mode.set("catalog".into())
-                    >{move || labels.get().catalog_provider}</button>
-                    <button
-                        class:active=move || add_mode.get() == "custom"
-                        on:click=move |_| {
-                            add_mode.set("custom".into());
-                            if !editing.get_untracked().is_some_and(|draft| draft.custom) {
-                                add_custom();
-                            }
+                <button
+                    class="primary"
+                    on:click=move |_| {
+                        add_open.set(true);
+                        catalog_mounted.set(true);
+                        let has_catalog = !addable().is_empty();
+                        if !has_catalog {
+                            custom_mounted.set(true);
                         }
-                    >{move || labels.get().custom_model_api}</button>
-                </div>
-                {move || (add_mode.get() == "catalog").then(|| view! {
-                    <select
-                        prop:value=move || add_choice.get()
-                        on:change=move |event| add_choice.set(event_target_value(&event))
-                    >
-                        <option value="">{move || labels.get().choose_catalog_provider}</option>
-                        {move || snapshot.get().map(|value| {
-                            value.catalog.into_iter().map(|entry| {
-                                let id = entry.id.clone();
-                                let label = format!("{} · {}", entry.display_name, entry.id);
-                                view! { <option value=id>{label}</option> }
-                            }).collect_view()
-                        }).unwrap_or_default()}
-                    </select>
-                })}
-                {move || (add_mode.get() == "catalog").then(|| view! {
-                    <button on:click=move |_| add_catalog() disabled=move || busy.get()>{move || labels.get().add}</button>
-                })}
-                {move || (add_mode.get() == "custom").then(|| view! {
-                    <button on:click=move |_| add_custom() disabled=move || busy.get()>{move || labels.get().new_custom_provider}</button>
-                })}
-                <span class="tool">{move || if busy.get() { labels.get().working } else { "" }}</span>
+                        add_mode.set(if has_catalog { "catalog".into() } else { "custom".into() });
+                    }
+                >{move || labels.get().add_provider}</button>
             </div>
+            {move || add_open.get().then(|| {
+                let catalog_available = !addable().is_empty();
+                let locked = busy.get() || discovering.get();
+                let mode = add_mode.get();
+                view! {
+                    <div class="models-add-card">
+                        <div class="models-mode" role="tablist">
+                            <button
+                                role="tab"
+                                class:active=move || add_mode.get() == "catalog"
+                                disabled=locked || !catalog_available
+                                title=move || if catalog_available { String::new() } else { labels.get().all_catalog_added.to_owned() }
+                                on:click=move |_| {
+                                    catalog_mounted.set(true);
+                                    add_mode.set("catalog".into());
+                                }
+                            >{move || labels.get().catalog_provider}</button>
+                            <button
+                                role="tab"
+                                class:active=move || add_mode.get() == "custom"
+                                disabled=locked
+                                on:click=move |_| {
+                                    custom_mounted.set(true);
+                                    add_mode.set("custom".into());
+                                }
+                            >{move || labels.get().custom_model_api}</button>
+                        </div>
+                        <p class="tool">
+                            {if mode == "catalog" {
+                                labels.get().catalog_purpose
+                            } else {
+                                labels.get().custom_purpose
+                            }}
+                        </p>
+                        {catalog_mounted.get().then(|| view! {
+                            <div class="models-add-panel" hidden=move || add_mode.get() != "catalog">
+                                {(!catalog_available).then(|| view! {
+                                    <p class="tool">{move || labels.get().all_catalog_added}</p>
+                                })}
+                                {catalog_available.then(|| view! {
+                                    <div class="row">
+                                        <select
+                                            prop:value=move || add_choice.get()
+                                            on:change=move |event| add_choice.set(event_target_value(&event))
+                                        >
+                                            <option value="">{move || labels.get().choose_catalog_provider}</option>
+                                            {addable().into_iter().map(|entry| {
+                                                let id = entry.id.clone();
+                                                let label = format!("{} · {}", entry.display_name, entry.id);
+                                                view! { <option value=id>{label}</option> }
+                                            }).collect_view()}
+                                        </select>
+                                        <button
+                                            on:click=move |_| add_catalog()
+                                            disabled=move || busy.get() || add_choice.get().is_empty()
+                                        >{move || labels.get().add}</button>
+                                    </div>
+                                })}
+                            </div>
+                        })}
+                        {custom_mounted.get().then(|| view! {
+                            <div class="models-add-panel" hidden=move || add_mode.get() != "custom">
+                                <p class="tool">{move || labels.get().custom_purpose}</p>
+                                <button on:click=move |_| add_custom() disabled=move || busy.get()>
+                                    {move || labels.get().new_custom_provider}
+                                </button>
+                            </div>
+                        })}
+                        <div class="row">
+                            <button on:click=move |_| {
+                                add_open.set(false);
+                                add_choice.set(String::new());
+                            }>{move || labels.get().cancel}</button>
+                        </div>
+                    </div>
+                }.into_any()
+            })}
             {move || {
                 let show = !welcome_dismissed.get()
                     && snapshot.get().is_some_and(|value| {

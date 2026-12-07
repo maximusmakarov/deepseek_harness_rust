@@ -461,18 +461,84 @@ def run(args: argparse.Namespace) -> int:
             evaluate(smoke, dt, "document.querySelector('.models-section')?.textContent || ''"),
         )
 
+        def open_add_card():
+            smoke.wait_until(
+                lambda: evaluate(
+                    smoke,
+                    dt,
+                    """(() => {
+                        const add = [...document.querySelectorAll('.models-add button')]
+                            .find(b => b.textContent.trim() === 'Add model provider' && !b.disabled);
+                        if (!add) return false;
+                        add.click();
+                        return true;
+                    })()""",
+                ),
+                timeout=STEP_TIMEOUT,
+                label="add provider button",
+            )
+            smoke.wait_until(
+                lambda: evaluate(smoke, dt, "!!document.querySelector('.models-add-card')"),
+                timeout=STEP_TIMEOUT,
+                label="add provider card",
+            )
+            smoke.wait_until(
+                lambda: evaluate(smoke, dt, "!!document.querySelector('.models-add-card select')"),
+                timeout=STEP_TIMEOUT,
+                label="catalog add panel",
+            )
+
         # The account row is read-only; edit a catalog provider instead:
         # endpoint override and a renamed model.
+        open_add_card()
         evaluate(
             smoke,
             dt,
             """(() => {
-                const select = document.querySelector('.models-add select');
+                const select = document.querySelector('.models-add-card select');
                 select.value = 'deepseek-official';
                 select.dispatchEvent(new Event('change', {bubbles: true}));
-                const add = [...document.querySelectorAll('.models-add button')]
-                    .find(b => b.textContent.trim() === 'Add');
-                add.click();
+                return true;
+            })()""",
+        )
+        # The panel mounts once and switching modes keeps the catalog choice.
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                [...document.querySelectorAll('.models-add-card .models-mode button')]
+                    .find(b => b.textContent.trim() === 'Custom model API').click();
+                [...document.querySelectorAll('.models-add-card .models-mode button')]
+                    .find(b => b.textContent.trim() === 'Catalog provider').click();
+                return true;
+            })()""",
+        )
+        check(
+            "add card keeps the catalog draft across modes",
+            evaluate(
+                smoke,
+                dt,
+                "document.querySelector('.models-add-card select')?.value || ''",
+            )
+            == "deepseek-official",
+            "catalog selection survived the mode switch",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                """[...document.querySelectorAll('.models-add-card button')]
+                    .some(b => b.textContent.trim() === 'Add' && !b.disabled)""",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="add button enabled",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                [...document.querySelectorAll('.models-add-card button')]
+                    .find(b => b.textContent.trim() === 'Add').click();
                 return true;
             })()""",
         )
@@ -538,16 +604,33 @@ def run(args: argparse.Namespace) -> int:
         )
 
         # Add another catalog provider and give it a key.
+        open_add_card()
         evaluate(
             smoke,
             dt,
             """(() => {
-                const select = document.querySelector('.models-add select');
+                const select = document.querySelector('.models-add-card select');
                 select.value = 'openai';
                 select.dispatchEvent(new Event('change', {bubbles: true}));
-                const add = [...document.querySelectorAll('.models-add button')]
-                    .find(b => b.textContent.trim() === 'Add');
-                add.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                """[...document.querySelectorAll('.models-add-card button')]
+                    .some(b => b.textContent.trim() === 'Add' && !b.disabled)""",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="add button enabled",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                [...document.querySelectorAll('.models-add-card button')]
+                    .find(b => b.textContent.trim() === 'Add').click();
                 return true;
             })()""",
         )
@@ -756,12 +839,32 @@ def run(args: argparse.Namespace) -> int:
         # A hand-declared provider: id, protocol, endpoint, key reference and
         # one model, all persisted through the same revision-fenced write.
         evaluate(smoke, dt, "window.__MODELS_URL = %s" % json.dumps(models_url))
+        open_add_card()
         evaluate(
             smoke,
             dt,
             """(() => {
-                [...document.querySelectorAll('.models-mode button')]
+                [...document.querySelectorAll('.models-add-card .models-mode button')]
                     .find(b => b.textContent.trim() === 'Custom model API').click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                """[...document.querySelectorAll('.models-add-card button')]
+                    .some(b => b.textContent.trim() === 'New custom provider')""",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="custom add panel",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                [...document.querySelectorAll('.models-add-card button')]
+                    .find(b => b.textContent.trim() === 'New custom provider').click();
                 return true;
             })()""",
         )

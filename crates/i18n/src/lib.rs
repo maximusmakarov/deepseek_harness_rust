@@ -170,6 +170,10 @@ pub struct ModelsLabels {
     pub model_id_duplicate: &'static str,
     pub input_types: &'static str,
     pub input_inherited: &'static str,
+    pub add_provider: &'static str,
+    pub catalog_purpose: &'static str,
+    pub custom_purpose: &'static str,
+    pub all_catalog_added: &'static str,
 }
 
 impl Lang {
@@ -964,6 +968,10 @@ impl Lang {
                 model_id_duplicate: "этот id модели указан больше одного раза",
                 input_types: "типы входа",
                 input_inherited: "без явного выбора наследуется тип из каталога",
+                add_provider: "Добавить провайдера",
+                catalog_purpose: "Взять провайдера, которого уже знает каталог.",
+                custom_purpose: "Объявить шлюз или self-hosted endpoint с OpenAI/Anthropic-совместимым API.",
+                all_catalog_added: "все провайдеры каталога уже добавлены",
             },
             Self::En => ModelsLabels {
                 err_empty_response: "Empty response",
@@ -1089,6 +1097,10 @@ impl Lang {
                 model_id_duplicate: "this model id is listed more than once",
                 input_types: "input types",
                 input_inherited: "without an explicit choice the catalog's input type applies",
+                add_provider: "Add model provider",
+                catalog_purpose: "Adopt a provider the catalog already knows.",
+                custom_purpose: "Declare a relay or self-hosted OpenAI-/Anthropic-compatible endpoint.",
+                all_catalog_added: "every catalog provider is already added",
             },
         }
     }
@@ -1526,6 +1538,10 @@ mod tests {
             ("model_id_duplicate", labels.model_id_duplicate),
             ("input_types", labels.input_types),
             ("input_inherited", labels.input_inherited),
+            ("add_provider", labels.add_provider),
+            ("catalog_purpose", labels.catalog_purpose),
+            ("custom_purpose", labels.custom_purpose),
+            ("all_catalog_added", labels.all_catalog_added),
         ]
     }
 
@@ -1535,7 +1551,7 @@ mod tests {
         let en = Lang::En.models_labels();
         let ru_fields = models_fields(&ru);
         let en_fields = models_fields(&en);
-        assert_eq!(ru_fields.len(), 123);
+        assert_eq!(ru_fields.len(), 127);
         for ((name, ru_text), (_, en_text)) in ru_fields.iter().zip(&en_fields) {
             assert!(!ru_text.is_empty(), "{name} is empty in Russian");
             assert!(!en_text.is_empty(), "{name} is empty in English");
