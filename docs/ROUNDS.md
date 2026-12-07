@@ -1,4 +1,4 @@
-# Журнал раундов паритета (1–149)
+# Журнал раундов паритета (1–156)
 
 Цель: довести `dshr` до паритета с DSH 0.2.2-rc.3 / официальным `apps/desktop`
 (и community-плагином `dsh-desktop`). Каждый раунд — код/документация +
@@ -2638,3 +2638,35 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Деривированные тесты: атомарность `register_all` под читателями, symlink-escape
   в ассетах, восстановление после падения sidecar, CSP-инъекция через `Host`,
   scope/TTL capability.
+
+## Раунд 156 — Models: полный порт, этапы 0–1 (07.12.2026)
+
+- Этап 0: остаток порта зафиксирован как R1–R30 в
+  [MODELS-PORT](MODELS-PORT.md#полный-порт-остаток-аудит-39163dd); этап 5
+  разбит на «ключи — сделано» и «live apply + live refresh — этап 6»;
+  ROADMAP и TECH-DEBT получили те же статусы; заведён
+  [ADR-044](adr/044-live-provider-reload.md) (Proposed) на RwLock-провайдера,
+  reloader, poller и SSE.
+- Этап 1 (каталог/строки/ключи): `ProviderProfile.display_name` (только для
+  маршрута вне каталога, trim/≤80), порядок строк account → official →
+  каталог → custom, `load_lenient` + `validate_provider` + `save_preserving`
+  (битый чужой профиль — диагностика строки, валидная запись проходит),
+  `CatalogModel.input`/`input_default`, `credentials::valid_api_key`
+  (`NAME=value`, кавычки и пробелы отвергаются), удаление профиля в порядке
+  «ключ → профиль», account-строка read-only (`signed_in`, без Edit/Delete,
+  «Use» сохранён), `display_name` доезжает до `models.yaml`, discovery
+  переносит `context_window`/`max_tokens`/`input` из `data[]` и enriched
+  `models`.
+- UI: поле «переменная ключа» заменено подсказкой эффективной ссылки с
+  источником (`profile`/`catalog`/`derived`) и именем недостающей переменной;
+  клиентская проверка ключа зеркалит сервер; тег `declared`; 5 новых строк
+  `ModelsLabels` (ru/en).
+- Проверки: `dshr-config` 33 (+4: display_name, порядок, lenient, input
+  каталога), `provider_settings` 14 (+4: порядок/display_name, запрет
+  переименования и удаления account, отказ `NAME=value`, lenient-строка),
+  `dshr-web` 27 (+2: `valid_api_key`, display_name в теле), web-e2e **27/27**
+  (сценарий правки переведён с account-строки на каталожный
+  `deepseek-official`, кастомный провайдер проверяет производную ссылку и
+  `display_name`), workspace-тесты зелёные.
+- Осталось: этапы 2–6 — key UX/staged removal, retry-наследование, модели
+  (expand/capacity/input/reorder), add-card, shell-онбординг и live apply.

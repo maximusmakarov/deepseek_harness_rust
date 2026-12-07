@@ -70,6 +70,10 @@ struct ModelInfo {
     max_tokens: Option<u32>,
     #[serde(default)]
     input: Vec<String>,
+    /// Input types the catalog declares for a model whose profile leaves the
+    /// field empty; the editor shows these as the inherited checkboxes.
+    #[serde(default)]
+    input_default: Vec<String>,
     #[serde(default)]
     reasoning_efforts: Option<Value>,
 }
@@ -93,7 +97,17 @@ struct ProviderRow {
     #[serde(default)]
     effective_base_url: Option<String>,
     #[serde(default)]
+    base_url_env: Vec<String>,
+    #[serde(default)]
     api_key_env: Option<String>,
+    /// Reference the row's key would be written to, with its provenance.
+    #[serde(default)]
+    key_reference: String,
+    #[serde(default)]
+    key_reference_source: String,
+    /// The variable a missing key names, when the reference is confirmed absent.
+    #[serde(default)]
+    missing_variable: Option<String>,
     #[serde(default)]
     credential_configured: Option<bool>,
     #[serde(default)]
@@ -102,6 +116,12 @@ struct ProviderRow {
     credential_source: Option<String>,
     #[serde(default)]
     account: bool,
+    #[serde(default)]
+    signed_in: bool,
+    #[serde(default)]
+    usable: bool,
+    #[serde(default)]
+    declared: bool,
     #[serde(default)]
     summary: String,
     #[serde(default)]
@@ -182,14 +202,22 @@ struct ProviderDraft {
     protocol: String,
     base_url: String,
     api_key_env: String,
+    /// Where the effective key reference came from (`profile`/`catalog`/`derived`).
+    key_reference_source: String,
     models: Vec<ModelDraft>,
     retry: Option<RetryDraft>,
     api_key: String,
     api_key_saved: bool,
     api_key_mask: Option<String>,
     api_key_source: Option<String>,
+    /// The variable a confirmed-missing reference names, if any.
+    missing_variable: Option<String>,
     configured: bool,
+    /// A brand-new draft the user is creating (id editable, required fields).
     custom: bool,
+    /// A route outside the catalog (display name/protocol editable, no catalog
+    /// defaults to restore).
+    declared: bool,
     account: bool,
     default_base_url: Option<String>,
     default_api_key_env: Option<String>,
@@ -203,14 +231,17 @@ impl ProviderDraft {
             protocol: row.protocol.clone(),
             base_url: row.base_url.clone().unwrap_or_default(),
             api_key_env: row.api_key_env.clone().unwrap_or_default(),
+            key_reference_source: row.key_reference_source.clone(),
             models: row.models.iter().map(model_draft).collect(),
             retry: row.retry.as_ref().and_then(RetryDraft::from_value),
             api_key: String::new(),
             api_key_saved: row.credential_configured == Some(true),
             api_key_mask: row.credential_masked.clone(),
             api_key_source: row.credential_source.clone(),
+            missing_variable: row.missing_variable.clone(),
             configured: row.configured,
             custom: false,
+            declared: row.declared,
             account: row.account,
             default_base_url: catalog
                 .and_then(|entry| entry.default_base_url.clone())
@@ -228,11 +259,13 @@ impl ProviderDraft {
             protocol: entry.protocol.clone(),
             base_url: String::new(),
             api_key_env: entry.api_key_env.clone().unwrap_or_default(),
+            key_reference_source: "catalog".into(),
             retry: None,
             api_key: String::new(),
             api_key_saved: false,
             api_key_mask: None,
             api_key_source: None,
+            missing_variable: None,
             models: entry
                 .models
                 .iter()
@@ -248,6 +281,7 @@ impl ProviderDraft {
                 .collect(),
             configured: false,
             custom: false,
+            declared: false,
             account: entry.account,
             default_base_url: entry.default_base_url.clone(),
             default_api_key_env: entry.api_key_env.clone(),
@@ -261,14 +295,17 @@ impl ProviderDraft {
             protocol: "openai-chat".into(),
             base_url: String::new(),
             api_key_env: String::new(),
+            key_reference_source: "derived".into(),
             models: Vec::new(),
             retry: None,
             api_key: String::new(),
             api_key_saved: false,
             api_key_mask: None,
             api_key_source: None,
+            missing_variable: None,
             configured: false,
             custom: true,
+            declared: true,
             account: false,
             default_base_url: None,
             default_api_key_env: None,
@@ -656,8 +693,19 @@ fn draft_body(draft: &ProviderDraft, lang: Lang) -> Result<Value, String> {
         Some(retry) => retry_body(retry, lang)?,
         None => Value::Null,
     };
+    let display_name = draft
+        .declared
+        .then(|| draft.display_name.trim())
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned);
+    if let Some(name) = display_name.as_deref()
+        && (name.chars().count() > 80 || name.chars().any(char::is_control))
+    {
+        return Err(labels.provider_display_name.into());
+    }
     Ok(json!({
         "protocol": draft.protocol,
+        "display_name": display_name,
         "base_url": (!base_url.is_empty()).then_some(base_url),
         "api_key_env": (!reference.is_empty()).then_some(reference),
         "models": models,
@@ -782,6 +830,32 @@ fn valid_route(route: &str) -> bool {
         && !route.ends_with('-')
 }
 
+/// Mirrors `credentials::valid_api_key` on the server: printable ASCII, and
+/// not a pasted `NAME=value` line or a quote-wrapped value.
+fn valid_api_key(value: &str) -> bool {
+    let value = value.trim();
+    if value.is_empty() || value.chars().count() > 4096 {
+        return false;
+    }
+    if !value.chars().all(|ch| ('!'..='~').contains(&ch)) {
+        return false;
+    }
+    let env_assignment = value.split_once('=').is_some_and(|(name, _)| {
+        let mut chars = name.chars();
+        chars
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+            && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    });
+    if env_assignment {
+        return false;
+    }
+    let count = value.chars().count();
+    let first = value.chars().next().unwrap_or_default();
+    let last = value.chars().next_back().unwrap_or_default();
+    !(count >= 2 && matches!(first, '"' | '\'') && first == last)
+}
+
 #[component]
 pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl IntoView {
     // Read the labels through the signal so a late `ui.language` reply re-renders
@@ -853,6 +927,8 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                 error.set(lang.get_untracked().models_provider_exists(&draft.id));
                 return;
             }
+        }
+        if draft.declared {
             if draft.base_url.trim().is_empty() {
                 error.set(
                     lang.get_untracked()
@@ -882,6 +958,15 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
             }
         }
         let typed_key = draft.api_key.trim().to_owned();
+        if !typed_key.is_empty() && !valid_api_key(&typed_key) {
+            error.set(
+                lang.get_untracked()
+                    .models_labels()
+                    .key_invalid_format
+                    .to_owned(),
+            );
+            return;
+        }
         if !typed_key.is_empty() && draft.api_key_env.trim().is_empty() {
             draft.api_key_env = derive_key_ref(&draft.id);
         }
@@ -1293,6 +1378,11 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                             } else {
                                 first_model
                             };
+                            let account = row.account;
+                            let signed_in = row.signed_in;
+                            let declared = row.declared;
+                            let account_route = use_route.clone();
+                            let account_model = use_model.clone();
                             let delete_id = row.id.clone();
                             let error_text = row.error.clone().unwrap_or_default();
                             let slot_key = row.id.clone();
@@ -1322,8 +1412,20 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                         {active.then(|| view! { <span class="models-tag active">{move || labels.get().active_tag}</span> })}
                                         {(!configured).then(|| view! { <span class="models-tag">{move || labels.get().defaults_tag}</span> })}
                                         <span class="models-tag">{protocol}</span>
+                                        {declared.then(|| view! { <span class="models-tag">{move || labels.get().declared_tag}</span> })}
                                         {row.models_from_profile.then(|| view! { <span class="models-tag">{move || labels.get().custom_list}</span> })}
+                                        {account.then(|| view! {
+                                            <span class="models-tag ok">
+                                                {move || if signed_in { labels.get().signed_in } else { labels.get().not_configured }}
+                                            </span>
+                                        })}
                                         <span class="models-actions">
+                                            {account.then(|| view! {
+                                                <button
+                                                    on:click=move |_| activate(account_route.clone(), account_model.clone(), None)
+                                                    disabled=move || busy.get()
+                                                >{move || labels.get().use_route}</button>
+                                            })}
                                             {editable.then(|| view! {
                                                 <button
                                                     on:click=move |_| {
@@ -1380,6 +1482,7 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                     return view! { <span></span> }.into_any();
                 };
                 let custom = draft.custom;
+                let declared = draft.declared;
                 let editor_id = draft.id.clone();
                 let header_name = if custom {
                     if draft.display_name.trim().is_empty() {
@@ -1390,9 +1493,9 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                 } else {
                     draft.display_name.clone()
                 };
-                let header_tag = if custom { "custom".to_owned() } else { draft.id.clone() };
+                let header_tag = if declared { "custom".to_owned() } else { draft.id.clone() };
                 let protocol = draft.protocol.clone();
-                let default_base = if custom {
+                let default_base = if declared {
                     if protocol == "anthropic-messages" {
                         "https://gateway.example".to_owned()
                     } else {
@@ -1431,6 +1534,8 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                 />
                                 <span class="tool">{move || labels.get().fixed_after_creation}</span>
                             </div>
+                        })}
+                        {declared.then(|| view! {
                             <div class="models-field">
                                 <label>{move || labels.get().display_name}</label>
                                 <input
@@ -1468,15 +1573,23 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                             />
                         </div>
                         <div class="models-field">
-                            <label>{move || labels.get().api_key_variable}</label>
-                            <input
-                                placeholder=default_key
-                                prop:value=move || editing.get().map(|draft| draft.api_key_env).unwrap_or_default()
-                                on:input=move |event| {
-                                    let value = event_target_value(&event);
-                                    editing.update(|draft| { if let Some(draft) = draft { draft.api_key_env = value; } });
-                                }
-                            />
+                            <label>{move || labels.get().key_reference}</label>
+                            <p class="tool">{move || {
+                                let Some(draft) = editing.get() else {
+                                    return String::new();
+                                };
+                                let reference = if !draft.api_key_env.trim().is_empty() {
+                                    draft.api_key_env.clone()
+                                } else if !default_key.trim().is_empty() {
+                                    default_key.clone()
+                                } else {
+                                    derive_key_ref(&draft.id)
+                                };
+                                lang.get_untracked().models_key_reference(
+                                    &reference,
+                                    &draft.key_reference_source,
+                                )
+                            }}</p>
                             <span class="tool">{move || labels.get().value_lives_in_credentials}</span>
                         </div>
                         {move || {
@@ -1518,6 +1631,9 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                     </button>
                                 </div>
                                 <p class="tool">{status}</p>
+                                {draft.missing_variable.clone().map(|reference| view! {
+                                    <p class="tool warning">{current.models_key_missing(&reference)}</p>
+                                })}
                                 {draft.api_key_saved.then(|| view! {
                                     <div class="row">
                                         <button
@@ -1682,7 +1798,7 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                 {move || if discovering.get() { labels.get().fetching } else { labels.get().fetch_available }}
                             </button>
                             <span class="tool">
-                                {if custom {
+                                {if declared {
                                     labels.get().custom_needs_one_model
                                 } else {
                                     labels.get().empty_list_inherits
@@ -2035,7 +2151,7 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                     }
                                 });
                             }>{move || labels.get().add_model}</button>
-                            {move || (!editing.get().is_some_and(|draft| draft.custom)).then(|| view! {
+                            {move || (!editing.get().is_some_and(|draft| draft.declared)).then(|| view! {
                                 <button on:click=move |_| {
                                     editing.update(|draft| { if let Some(draft) = draft { draft.models.clear(); } });
                                 }>{move || labels.get().restore_catalog}</button>
@@ -2203,6 +2319,7 @@ mod tests {
             protocol: "anthropic-messages".into(),
             base_url: String::new(),
             api_key_env: "DEEPSEEK_API_KEY".into(),
+            key_reference_source: "catalog".into(),
             models: vec![ModelDraft {
                 id: "deepseek-flash".into(),
                 name: "Flash".into(),
@@ -2217,8 +2334,10 @@ mod tests {
             api_key_saved: false,
             api_key_mask: None,
             api_key_source: None,
+            missing_variable: None,
             configured: false,
             custom: false,
+            declared: false,
             account: false,
             default_base_url: Some("https://api.deepseek.com/anthropic".into()),
             default_api_key_env: Some("DEEPSEEK_API_KEY".into()),
@@ -2545,6 +2664,41 @@ mod tests {
         );
         assert_eq!(derive_key_ref("my_gateway"), "MY_GATEWAY_API_KEY");
         assert_eq!(derive_key_ref("a.b c"), "A_B_C_API_KEY");
+    }
+
+    #[test]
+    fn typed_keys_refuse_environment_lines_and_quotes() {
+        assert!(valid_api_key("sk-1234567890"));
+        assert!(valid_api_key("  sk-1234567890  "));
+        assert!(!valid_api_key(""));
+        assert!(!valid_api_key("has space"));
+        assert!(!valid_api_key("DEEPSEEK_API_KEY=sk-123"));
+        assert!(!valid_api_key("\"sk-123\""));
+        assert!(!valid_api_key("'sk-123'"));
+        assert!(valid_api_key("sk-abc=def"));
+    }
+
+    #[test]
+    fn a_declared_draft_sends_its_display_name_but_a_catalog_draft_does_not() {
+        let mut custom = draft();
+        custom.custom = true;
+        custom.declared = true;
+        custom.api_key_env = String::new();
+        custom.display_name = "Acme Gateway".into();
+        let body = draft_body(&custom, Lang::En).expect("body");
+        assert_eq!(body["display_name"], "Acme Gateway");
+        assert_eq!(body["protocol"], "anthropic-messages");
+
+        custom.custom = false;
+        custom.declared = false;
+        let body = draft_body(&custom, Lang::En).expect("body");
+        assert!(body["display_name"].is_null());
+
+        custom.custom = true;
+        custom.declared = true;
+        custom.display_name = "  ".into();
+        let body = draft_body(&custom, Lang::En).expect("body");
+        assert!(body["display_name"].is_null());
     }
 
     #[test]

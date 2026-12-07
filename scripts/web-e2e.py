@@ -461,16 +461,18 @@ def run(args: argparse.Namespace) -> int:
             evaluate(smoke, dt, "document.querySelector('.models-section')?.textContent || ''"),
         )
 
-        # Edit the active provider: endpoint override and a renamed model.
+        # The account row is read-only; edit a catalog provider instead:
+        # endpoint override and a renamed model.
         evaluate(
             smoke,
             dt,
             """(() => {
-                const row = document.querySelector('.models-row[data-provider="deepseek-account"]');
-                const edit = row && [...row.querySelectorAll('button')]
-                    .find(b => b.textContent.trim() === 'Edit');
-                if (!edit) return false;
-                edit.click();
+                const select = document.querySelector('.models-add select');
+                select.value = 'deepseek-official';
+                select.dispatchEvent(new Event('change', {bubbles: true}));
+                const add = [...document.querySelectorAll('.models-add button')]
+                    .find(b => b.textContent.trim() === 'Add');
+                add.click();
                 return true;
             })()""",
         )
@@ -478,7 +480,7 @@ def run(args: argparse.Namespace) -> int:
             lambda: evaluate(
                 smoke,
                 dt,
-                """!!document.querySelector('.models-editor-card[data-provider="deepseek-account"]')""",
+                """!!document.querySelector('.models-editor-card[data-provider="deepseek-official"]')""",
             ),
             timeout=STEP_TIMEOUT,
             label="provider editor",
@@ -487,7 +489,7 @@ def run(args: argparse.Namespace) -> int:
             smoke,
             dt,
             """(() => {
-                const editor = document.querySelector('.models-editor-card[data-provider="deepseek-account"]');
+                const editor = document.querySelector('.models-editor-card[data-provider="deepseek-official"]');
                 const fields = editor.querySelectorAll('.models-field input');
                 const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
                 setter.call(fields[0], 'https://gateway.example/anthropic');
@@ -505,7 +507,7 @@ def run(args: argparse.Namespace) -> int:
             lambda: evaluate(
                 smoke,
                 dt,
-                "document.querySelector('.models-status')?.textContent.includes('saved')",
+                "document.querySelector('.models-status')?.textContent.includes('deepseek-official')",
             ),
             timeout=STEP_TIMEOUT,
             label="models profile saved",
@@ -517,7 +519,7 @@ def run(args: argparse.Namespace) -> int:
             models_file.read_text() if models_file.exists() else "missing",
         )
 
-        # Add a catalog provider and give it a key reference.
+        # Add another catalog provider and give it a key.
         evaluate(
             smoke,
             dt,
@@ -549,10 +551,8 @@ def run(args: argparse.Namespace) -> int:
                 const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
                 setter.call(fields[0], 'https://openai.example/v1');
                 fields[0].dispatchEvent(new Event('input', {bubbles: true}));
-                setter.call(fields[1], 'E2E_OPENAI_KEY');
+                setter.call(fields[1], 'sk-openai-e2e-987654');
                 fields[1].dispatchEvent(new Event('input', {bubbles: true}));
-                setter.call(fields[2], 'sk-openai-e2e-987654');
-                fields[2].dispatchEvent(new Event('input', {bubbles: true}));
                 [...editor.querySelectorAll('button')]
                     .find(b => b.textContent.trim() === 'Save').click();
                 return true;
@@ -571,7 +571,7 @@ def run(args: argparse.Namespace) -> int:
         check(
             "the added provider is persisted next to the active one",
             "openai:" in written
-            and "E2E_OPENAI_KEY" in written
+            and "OPENAI_API_KEY" in written
             and "sk-openai-e2e-987654" in credentials_file.read_text(),
             written,
         )
@@ -665,7 +665,7 @@ def run(args: argparse.Namespace) -> int:
                 set(fields[0], 'acme-gateway');
                 set(fields[1], 'Acme Gateway');
                 set(fields[2], window.__MODELS_URL);
-                set(fields[3], 'ACME_GATEWAY_KEY');
+                set(fields[3], 'sk-acme-e2e-123456');
                 [...card.querySelectorAll('button')]
                     .find(b => b.textContent.trim() === 'Fetch available models').click();
                 return true;
@@ -767,16 +767,18 @@ def run(args: argparse.Namespace) -> int:
         )
         written = models_file.read_text()
         check(
-            "a custom provider is persisted with its protocol, model, reasoning levels and retry policy",
+            "a custom provider is persisted with its protocol, display name, model, reasoning levels and retry policy",
             "acme-gateway:" in written
-            and "ACME_GATEWAY_KEY" in written
+            and "ACME_GATEWAY_API_KEY" in written
+            and "Acme Gateway" in written
             and "acme-one" in written
             and "acme-two" in written
             and "reasoning_efforts" in written
             and "high" in written
             and "retry:" in written
             and "max_retries: 5" in written
-            and "RATE_LIMIT" in written,
+            and "RATE_LIMIT" in written
+            and "sk-acme-e2e-123456" in credentials_file.read_text(),
             written,
         )
 

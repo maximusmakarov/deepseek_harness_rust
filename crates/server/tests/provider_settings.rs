@@ -597,7 +597,7 @@ async fn discovers_models_from_an_openai_compatible_endpoint() {
         };
         let mut buffer = [0_u8; 4096];
         let _ = socket.read(&mut buffer).await;
-        let body = r#"{"data":[{"id":"alpha","name":"Alpha"},{"id":"beta"}]}"#;
+        let body = r#"{"data":[{"id":"alpha","name":"Alpha","context_window":128000,"max_tokens":8192,"input":["text","image"]},{"id":"beta"}]}"#;
         let response = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
@@ -622,7 +622,12 @@ async fn discovers_models_from_an_openai_compatible_endpoint() {
     assert_eq!(body["count"], 2);
     assert_eq!(body["models"][0]["id"], "alpha");
     assert_eq!(body["models"][0]["name"], "Alpha");
+    assert_eq!(body["models"][0]["context_window"], 128_000);
+    assert_eq!(body["models"][0]["max_tokens"], 8192);
+    assert_eq!(body["models"][0]["input"], json!(["text", "image"]));
     assert_eq!(body["models"][1]["name"], "beta");
+    assert!(body["models"][1]["context_window"].is_null());
+    assert_eq!(body["models"][1]["input"], json!([]));
     mock.await.expect("mock");
 
     let (status, _) = call(
@@ -826,4 +831,195 @@ async fn deleting_a_provider_cleans_only_its_derived_key() {
         false
     );
     assert_eq!(answer["credentials"]["CUSTOM_KEY"]["configured"], true);
+}
+
+#[tokio::test]
+async fn orders_rows_and_persists_a_declared_display_name() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("config.yaml"),
+        "version: 1\nmodel:\n  provider: deepseek-account\n  name: deepseek-flash\n",
+    )
+    .expect("seed config");
+    let app = router(state(dir.path()));
+
+    let (status, answer) = call(
+        &app,
+        "PUT",
+        "/v1/config/providers/zeta-gateway",
+        Some(json!({
+            "expected_revision": 0,
+            "protocol": "openai-chat",
+            "display_name": "Zeta Gateway",
+            "base_url": "https://zeta.example/v1",
+            "api_key_env": null,
+            "models": [{"id": "zeta-1"}]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, answer) = call(
+        &app,
+        "PUT",
+        "/v1/config/providers/openai",
+        Some(json!({
+            "expected_revision": 1,
+            "base_url": null,
+            "api_key_env": null,
+            "models": []
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let body = get(&app).await;
+    let ids: Vec<&str> = body["providers"]
+        .as_array()
+        .expect("providers")
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    // Account first, then catalog order, then hand-declared routes by id.
+    assert_eq!(ids, ["deepseek-account", "openai", "zeta-gateway"]);
+
+    let zeta = body["providers"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["id"] == "zeta-gateway"))
+        .expect("zeta row");
+    assert_eq!(zeta["display_name"], "Zeta Gateway");
+    assert_eq!(zeta["declared"], true);
+    assert_eq!(zeta["editable"], true);
+    assert_eq!(zeta["key_reference"], "ZETA_GATEWAY_API_KEY");
+    assert_eq!(zeta["key_reference_source"], "derived");
+    assert_eq!(zeta["base_url_env"], json!([]));
+
+    let account = &body["providers"][0];
+    assert_eq!(account["editable"], false, "the account row has no editor");
+    assert_eq!(account["key_reference"], "DSH_DEEPSEEK_TOKEN");
+    assert_eq!(account["key_reference_source"], "catalog");
+    assert_eq!(account["base_url_env"], json!(["DEEPSEEK_BASE_URL"]));
+    assert_eq!(
+        body["catalog"]
+            .as_array()
+            .and_then(|catalog| catalog.iter().find(|entry| entry["id"] == "openai"))
+            .and_then(|entry| entry["models"][0]["input"].as_array())
+            .map(|values| values.len()),
+        Some(2)
+    );
+    let openai = body["providers"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["id"] == "openai"))
+        .expect("openai row");
+    assert_eq!(
+        openai["models"][0]["input_default"],
+        json!(["text", "image"])
+    );
+}
+
+#[tokio::test]
+async fn refuses_catalog_renames_and_account_deletion() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+
+    let (status, answer) = call(
+        &app,
+        "PUT",
+        "/v1/config/providers/openai",
+        Some(json!({
+            "expected_revision": 0,
+            "display_name": "Renamed",
+            "base_url": null,
+            "api_key_env": null,
+            "models": []
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert!(
+        answer["error"]
+            .as_str()
+            .is_some_and(|text| text.contains("cannot rename"))
+    );
+
+    let (status, _) = call(
+        &app,
+        "DELETE",
+        "/v1/config/providers/deepseek-account",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn typed_keys_refuse_environment_lines() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+    for value in ["DEEPSEEK_API_KEY=sk-123", "\"sk-123\"", "'sk-123'"] {
+        let (status, _) = call(
+            &app,
+            "PUT",
+            "/v1/credentials/MY_TEST_KEY",
+            Some(json!({"value": value})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{value}");
+    }
+    let (status, _) = call(
+        &app,
+        "PUT",
+        "/v1/credentials/MY_TEST_KEY",
+        Some(json!({"value": "sk-abc=def"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_broken_profile_is_a_row_diagnostic_not_a_page_failure() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("config.yaml"),
+        "version: 1\nmodel:\n  provider: deepseek-account\n  name: deepseek-flash\n",
+    )
+    .expect("seed config");
+    std::fs::write(
+        dir.path().join("models.yaml"),
+        "version: 1\nrevision: 3\nproviders:\n  openai:\n    base_url: ftp://not-http\n  my-gateway:\n    protocol: openai-chat\n    base_url: https://gateway.example/v1\n",
+    )
+    .expect("seed models");
+
+    let app = router(state(dir.path()));
+    let body = get(&app).await;
+    assert_eq!(body["revision"], 3);
+    let openai = body["providers"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["id"] == "openai"))
+        .expect("openai row");
+    assert!(
+        openai["error"]
+            .as_str()
+            .is_some_and(|text| text.contains("base URL")),
+        "{openai}"
+    );
+
+    // A valid profile can still be saved while the unrelated one stays broken.
+    let (status, answer) = call(
+        &app,
+        "PUT",
+        "/v1/config/providers/my-gateway",
+        Some(json!({
+            "expected_revision": 3,
+            "protocol": "openai-chat",
+            "display_name": "My Gateway",
+            "base_url": "https://gateway.example/v1",
+            "api_key_env": null,
+            "models": [{"id": "gw-1"}]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let written = std::fs::read_to_string(dir.path().join("models.yaml")).expect("models");
+    assert!(written.contains("ftp://not-http"), "{written}");
+    assert!(written.contains("My Gateway"), "{written}");
 }

@@ -105,13 +105,20 @@ fn credential_state(
     )
 }
 
-fn model_json(model: &ModelEntry) -> Value {
+fn model_json(route: &str, model: &ModelEntry) -> Value {
+    // The catalog knows the input types a model takes when the profile leaves
+    // the field empty; the page shows those as the inherited checkboxes.
+    let input_default = catalog_entry(route)
+        .and_then(|entry| entry.models.iter().find(|entry| entry.id == model.id))
+        .map(|entry| entry.input)
+        .unwrap_or(&[]);
     json!({
         "id": model.id,
         "name": model.name,
         "context_window": model.context_window,
         "max_tokens": model.max_tokens,
         "input": model.input,
+        "input_default": input_default,
         "reasoning_efforts": model.reasoning_efforts,
     })
 }
@@ -133,6 +140,7 @@ fn catalog_json() -> Value {
                     "models": entry.models.iter().map(|model| json!({
                         "id": model.id,
                         "name": model.name,
+                        "input": model.input,
                         "reasoning_levels": model.reasoning_levels,
                     })).collect::<Vec<_>>(),
                 })
@@ -148,8 +156,10 @@ fn provider_row(
     active: &str,
     config_base_url: Option<&str>,
     home: &std::path::Path,
+    error: Option<&str>,
 ) -> Value {
     let configured = document.providers.contains_key(route);
+    let entry = catalog_entry(route);
     let resolved = document.resolve(
         route,
         (route == active).then_some(config_base_url).flatten(),
@@ -157,50 +167,102 @@ fn provider_row(
     let Some(resolved) = resolved else {
         return json!({
             "id": route,
-            "display_name": route,
-            "protocol": null,
+            "display_name": document
+                .providers
+                .get(route)
+                .and_then(|profile| profile.display_name.clone())
+                .unwrap_or_else(|| route.to_owned()),
+            "protocol": document
+                .providers
+                .get(route)
+                .and_then(|profile| profile.protocol)
+                .map(|protocol| protocol.id()),
             "configured": configured,
-            "removable": configured,
+            "removable": configured && !entry.is_some_and(|entry| entry.account),
             "active": route == active,
             "base_url": null,
             "effective_base_url": null,
+            "base_url_env": entry.map(|entry| entry.base_url_env).unwrap_or(&[]),
             "api_key_env": null,
+            "key_reference": credentials::derive_reference(route),
+            "key_reference_source": "derived",
+            "missing_variable": Value::Null,
             "credential_configured": null,
+            "credential_masked": null,
+            "credential_source": null,
             "account": false,
+            "signed_in": false,
+            "usable": false,
+            "declared": entry.is_none(),
             "summary": "This adapter is not part of the configurable provider catalog.",
             "models": [],
             "models_from_profile": false,
             "retry": Value::Null,
             "editable": false,
-            "error": Value::Null,
+            "error": error,
         });
     };
     let reference = resolved.api_key_env.as_deref();
     let (credential_configured, credential_masked, credential_source) =
         credential_state(home, route, reference);
+    let key_reference = resolved
+        .api_key_env
+        .clone()
+        .unwrap_or_else(|| credentials::derive_reference(route));
+    let key_reference_source = if document
+        .providers
+        .get(route)
+        .and_then(|profile| profile.api_key_env.as_deref())
+        .is_some_and(|value| !value.trim().is_empty())
+    {
+        "profile"
+    } else if entry
+        .and_then(|entry| entry.api_key_env)
+        .is_some_and(|value| !value.trim().is_empty())
+    {
+        "catalog"
+    } else {
+        "derived"
+    };
+    // A confirmed-missing reference names the variable the user has to set; a
+    // configured one or an unknown route has no hint to give.
+    let missing_variable = (credential_configured == Some(false)).then(|| key_reference.clone());
+    let account = resolved.account;
+    let models = resolved
+        .models
+        .iter()
+        .map(|model| model_json(route, model))
+        .collect::<Vec<_>>();
     json!({
         "id": route,
         "display_name": resolved.display_name,
         "protocol": resolved.protocol.id(),
         "configured": configured,
-        "removable": configured,
+        "removable": configured && !account,
         "active": route == active,
         "base_url": resolved.base_url,
         "effective_base_url": resolved.effective_base_url,
+        "base_url_env": entry.map(|entry| entry.base_url_env).unwrap_or(&[]),
         "api_key_env": resolved.api_key_env,
+        "key_reference": key_reference,
+        "key_reference_source": key_reference_source,
+        "missing_variable": missing_variable,
         "credential_configured": credential_configured,
         "credential_masked": credential_masked,
         "credential_source": credential_source,
-        "account": resolved.account,
+        "account": account,
+        "signed_in": account && credential_configured == Some(true),
+        "usable": credential_configured == Some(true),
+        "declared": entry.is_none(),
         "summary": resolved.summary,
-        "models": resolved.models.iter().map(model_json).collect::<Vec<_>>(),
+        "models": models,
         "models_from_profile": resolved.models_from_profile,
         "retry": document
             .providers
             .get(route)
             .and_then(|profile| profile.retry.as_ref()),
-        "editable": true,
-        "error": Value::Null,
+        "editable": !account,
+        "error": error,
     })
 }
 
@@ -211,8 +273,8 @@ pub async fn get_providers(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     authorized(&state, &headers)?;
-    let document =
-        ModelsDocument::load(&state.config.home).map_err(|error| models_error(&error))?;
+    let (document, profile_errors) =
+        ModelsDocument::load_lenient(&state.config.home).map_err(|error| models_error(&error))?;
     let credentials_document = CredentialsDocument::load(&state.config.home)
         .map_err(|failure| credentials_error(&failure))?;
     let (active, model, config_base_url, reasoning_effort) = active_model(&state);
@@ -220,14 +282,24 @@ pub async fn get_providers(
     let routes = document.visible_routes(configured_active);
     let rows: Vec<Value> = routes
         .iter()
-        .map(|route| {
-            provider_row(
+        .filter_map(|route| {
+            let row = provider_row(
                 &document,
                 route,
                 &active,
                 config_base_url.as_deref(),
                 &state.config.home,
-            )
+                profile_errors.get(route).map(String::as_str),
+            );
+            // Upstream hides the account row while the account lists no
+            // models; a static catalog route with an empty list is the same
+            // state, and showing it would promise a route nothing can serve.
+            if row["account"].as_bool() == Some(true)
+                && row["models"].as_array().is_none_or(Vec::is_empty)
+            {
+                return None;
+            }
+            Some(row)
         })
         .collect();
     Ok(Json(json!({
@@ -254,6 +326,10 @@ pub struct ProviderWrite {
     /// Wire protocol; required for a route outside the catalog.
     #[serde(default)]
     pub protocol: Option<String>,
+    /// Human-facing name for a hand-declared route; the catalog owns the name
+    /// of its own routes, so this is refused for them.
+    #[serde(default)]
+    pub display_name: Option<String>,
     /// Endpoint override; `null` inherits the catalog/environment value.
     pub base_url: Option<String>,
     /// API-key variable override; `null` inherits the catalog default.
@@ -320,7 +396,26 @@ fn validated_profile(route: &str, body: ProviderWrite) -> Result<ProviderProfile
         .api_key_env
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
+    let display_name = body
+        .display_name
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    if display_name.is_some() && catalog_entry(route).is_some() {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "a catalog route cannot rename itself",
+        ));
+    }
+    if let Some(name) = display_name.as_deref()
+        && (name.chars().count() > 80 || name.chars().any(char::is_control))
+    {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "invalid provider display name",
+        ));
+    }
     Ok(ProviderProfile {
+        display_name,
         protocol: declared,
         base_url,
         api_key_env,
@@ -339,14 +434,13 @@ pub async fn put_provider(
     authorized(&state, &headers)?;
     let expected = body.expected_revision;
     let profile = validated_profile(&route, body)?;
-    let mut trial =
-        ModelsDocument::load(&state.config.home).map_err(|error| models_error(&error))?;
+    ModelsDocument::validate_provider(&route, &profile).map_err(|error| models_error(&error))?;
+    let (mut trial, _) =
+        ModelsDocument::load_lenient(&state.config.home).map_err(|error| models_error(&error))?;
     trial.providers.insert(route.clone(), profile.clone());
-    trial.validate().map_err(|error| models_error(&error))?;
-    let saved = ModelsDocument::update(&state.config.home, expected, |document| {
-        document.providers.insert(route.clone(), profile);
-    })
-    .map_err(|error| models_error(&error))?;
+    let saved = trial
+        .save_preserving(&state.config.home, expected)
+        .map_err(|error| models_error(&error))?;
     Ok(Json(json!({
         "ok": true,
         "revision": saved.revision,
@@ -385,7 +479,7 @@ fn discovery_urls(protocol: &str, base_url: &str) -> Vec<String> {
 
 fn discovered_models(value: &Value) -> Vec<Value> {
     let mut models = Vec::new();
-    let mut push = |id: Option<&str>, name: Option<&str>| {
+    let mut push = |entry: &Value, id: Option<&str>| {
         let Some(id) = id.filter(|id| !id.trim().is_empty()) else {
             return;
         };
@@ -396,36 +490,65 @@ fn discovered_models(value: &Value) -> Vec<Value> {
         {
             return;
         }
+        let name = entry["name"]
+            .as_str()
+            .or_else(|| entry["display_name"].as_str())
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or(id);
+        let context_window = entry["context_window"]
+            .as_u64()
+            .or_else(|| entry["contextWindow"].as_u64())
+            .or_else(|| entry["context_length"].as_u64())
+            .or_else(|| entry["contextLength"].as_u64())
+            .filter(|value| *value > 0);
+        let max_tokens = entry["max_tokens"]
+            .as_u64()
+            .or_else(|| entry["maxTokens"].as_u64())
+            .or_else(|| entry["max_output_tokens"].as_u64())
+            .or_else(|| entry["maxOutputTokens"].as_u64())
+            .filter(|value| *value > 0);
+        let input: Vec<&str> = entry["input"]
+            .as_array()
+            .or_else(|| entry["input_modalities"].as_array())
+            .or_else(|| entry["inputModalities"].as_array())
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|value| matches!(*value, "text" | "image"))
+                    .collect()
+            })
+            .unwrap_or_default();
         models.push(json!({
             "id": id,
-            "name": name.filter(|name| !name.trim().is_empty()).unwrap_or(id),
+            "name": name,
+            "context_window": context_window,
+            "max_tokens": max_tokens,
+            "input": input,
         }));
+    };
+    let mut push_entry = |entry: &Value| {
+        let id = entry["id"].as_str();
+        push(entry, id);
     };
     if let Some(entries) = value["data"].as_array() {
         for entry in entries {
-            push(
-                entry["id"].as_str(),
-                entry["name"]
-                    .as_str()
-                    .or_else(|| entry["display_name"].as_str()),
-            );
+            push_entry(entry);
         }
     } else if let Some(entries) = value["models"].as_array() {
         for entry in entries {
-            push(
-                entry["id"].as_str(),
-                entry["name"]
-                    .as_str()
-                    .or_else(|| entry["display_name"].as_str()),
-            );
+            push_entry(entry);
         }
     } else if let Some(entries) = value["models"].as_object() {
         for (id, entry) in entries {
-            let name = entry
-                .as_str()
-                .or_else(|| entry["name"].as_str())
-                .or_else(|| entry["display_name"].as_str());
-            push(Some(id), name);
+            // An enriched map may carry a string under the id or an object
+            // with the disclosed capacities/input types.
+            if entry.is_string() {
+                let shell = json!({ "name": entry });
+                push(&shell, Some(id));
+            } else {
+                push(entry, Some(id));
+            }
         }
     }
     models
@@ -655,10 +778,10 @@ pub async fn store_credential(
             "invalid credential reference",
         ));
     }
-    if !credentials::valid_secret(&body.value) {
+    if !credentials::valid_api_key(&body.value) {
         return Err(error(
             StatusCode::BAD_REQUEST,
-            "the key must be 1-4096 printable ASCII characters",
+            "the key must be 1-4096 printable ASCII characters, not a NAME=value line or a quoted value",
         ));
     }
     let saved = CredentialsDocument::set(
@@ -708,6 +831,10 @@ pub struct RevisionQuery {
 
 /// `DELETE /v1/config/providers/{id}`: drop the user profile, restoring the
 /// catalog defaults for that route.
+///
+/// The page-managed credential goes first, so a second-step failure leaves the
+/// provider row visible and the whole operation safely retryable — exactly the
+/// order upstream uses.
 pub async fn delete_provider(
     State(state): State<AppState>,
     Path(route): Path<String>,
@@ -715,23 +842,29 @@ pub async fn delete_provider(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     authorized(&state, &headers)?;
-    let document =
-        ModelsDocument::load(&state.config.home).map_err(|error| models_error(&error))?;
+    if catalog_entry(&route).is_some_and(|entry| entry.account) {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "the account route has no editable profile",
+        ));
+    }
+    let (mut document, _) =
+        ModelsDocument::load_lenient(&state.config.home).map_err(|error| models_error(&error))?;
     let Some(profile) = document.providers.get(&route).cloned() else {
         return Err(error(StatusCode::NOT_FOUND, "no profile for that provider"));
     };
-    let saved = ModelsDocument::update(&state.config.home, query.expected_revision, |document| {
-        document.providers.remove(&route);
-    })
-    .map_err(|error| models_error(&error))?;
-    // Upstream removes a stored key only when the profile names the exact
-    // page-derived reference; inherited/custom references stay untouched.
+    // Only the page-derived reference is provably owned by this page.
     if let Some(reference) = profile
         .api_key_env
         .filter(|reference| *reference == credentials::derive_reference(&route))
     {
-        let _ = CredentialsDocument::remove(&state.config.home, &reference, None);
+        CredentialsDocument::remove(&state.config.home, &reference, None)
+            .map_err(|failure| credentials_error(&failure))?;
     }
+    document.providers.remove(&route);
+    let saved = document
+        .save_preserving(&state.config.home, query.expected_revision)
+        .map_err(|error| models_error(&error))?;
     Ok(Json(json!({
         "ok": true,
         "revision": saved.revision,

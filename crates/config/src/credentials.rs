@@ -306,6 +306,39 @@ pub fn valid_secret(value: &str) -> bool {
     !value.is_empty() && value.len() <= 4096 && value.chars().all(|ch| ('!'..='~').contains(&ch))
 }
 
+/// A typed API key, judged the way upstream's Models page judges it: after
+/// trimming it must be printable ASCII (the exact set an HTTP header can
+/// carry), and it must not look like a pasted `NAME=value` environment line or
+/// a quote-wrapped value.
+#[must_use]
+pub fn valid_api_key(value: &str) -> bool {
+    let value = value.trim();
+    if !valid_secret(value) {
+        return false;
+    }
+    if looks_like_env_assignment(value) {
+        return false;
+    }
+    let mut chars = value.chars();
+    let first = chars.next().unwrap_or_default();
+    let last = value.chars().next_back().unwrap_or_default();
+    let quote_wrapped = value.chars().count() >= 2 && matches!(first, '"' | '\'') && first == last;
+    !quote_wrapped
+}
+
+/// `NAME=value` where `NAME` is an environment-variable spelling.
+fn looks_like_env_assignment(value: &str) -> bool {
+    let Some((name, _)) = value.split_once('=') else {
+        return false;
+    };
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,5 +400,20 @@ mod tests {
         assert!(!valid_secret("has space"));
         assert!(!valid_secret(""));
         assert_eq!(mask("short"), "•••••");
+    }
+
+    #[test]
+    fn typed_api_keys_refuse_environment_lines_and_quotes() {
+        assert!(valid_api_key("sk-1234567890"));
+        assert!(valid_api_key("  sk-1234567890  "));
+        assert!(!valid_api_key(""));
+        assert!(!valid_api_key("has space"));
+        assert!(!valid_api_key("DEEPSEEK_API_KEY=sk-123"));
+        assert!(!valid_api_key("_PRIVATE=value"));
+        assert!(!valid_api_key("\"sk-123\""));
+        assert!(!valid_api_key("'sk-123'"));
+        // An `=` inside a key is fine unless the left side spells a variable.
+        assert!(valid_api_key("sk-abc=def"));
+        assert!(!valid_api_key("a=b"));
     }
 }

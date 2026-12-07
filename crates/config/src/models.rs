@@ -214,6 +214,9 @@ impl ModelEntry {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProviderProfile {
+    /// Human-facing name for a route outside the catalog; the catalog owns the
+    /// name of its own routes, so this is rejected for them.
+    pub display_name: Option<String>,
     /// Protocol override; required for a route outside the catalog.
     pub protocol: Option<Protocol>,
     /// Endpoint override; `None` inherits the catalog/env value.
@@ -361,6 +364,9 @@ pub struct CatalogModel {
     /// escalation order; empty means the provider's own default applies and
     /// the model selector offers no choice.
     pub reasoning_levels: &'static [&'static str],
+    /// Input types the model accepts when the profile declares none; empty
+    /// means only the adapter/UI fallback (`text`) applies.
+    pub input: &'static [&'static str],
 }
 
 /// One built-in provider the Models page can adopt.
@@ -390,16 +396,23 @@ pub struct CatalogProvider {
 /// models offer them without any profile configuration.
 const DEEPSEEK_REASONING_LEVELS: [&str; 4] = ["off", "low", "high", "max"];
 
+/// DeepSeek Messages models are text-only.
+const TEXT_INPUT: [&str; 1] = ["text"];
+/// The GPT-4o family takes images as well as text.
+const TEXT_IMAGE_INPUT: [&str; 2] = ["text", "image"];
+
 const DEEPSEEK_MODELS: [CatalogModel; 2] = [
     CatalogModel {
         id: "deepseek-flash",
         name: "DeepSeek Flash",
         reasoning_levels: &DEEPSEEK_REASONING_LEVELS,
+        input: &TEXT_INPUT,
     },
     CatalogModel {
         id: "deepseek-v4-pro",
         name: "DeepSeek V4 Pro",
         reasoning_levels: &DEEPSEEK_REASONING_LEVELS,
+        input: &TEXT_INPUT,
     },
 ];
 
@@ -408,11 +421,13 @@ const OPENAI_MODELS: [CatalogModel; 2] = [
         id: "gpt-4o-mini",
         name: "GPT-4o mini",
         reasoning_levels: &[],
+        input: &TEXT_IMAGE_INPUT,
     },
     CatalogModel {
         id: "gpt-4o",
         name: "GPT-4o",
         reasoning_levels: &[],
+        input: &TEXT_IMAGE_INPUT,
     },
 ];
 
@@ -524,6 +539,11 @@ pub fn catalog_models(route: &str) -> Vec<ModelEntry> {
                 .map(|model| ModelEntry {
                     id: model.id.to_owned(),
                     name: Some(model.name.to_owned()),
+                    input: model
+                        .input
+                        .iter()
+                        .map(|value| (*value).to_owned())
+                        .collect(),
                     reasoning_efforts: catalog_efforts(model.reasoning_levels),
                     ..ModelEntry::default()
                 })
@@ -576,6 +596,34 @@ impl ModelsDocument {
         Ok(document)
     }
 
+    /// Loads the document without rejecting a profile the page can display as
+    /// a row diagnostic.
+    ///
+    /// Returns the document and one message per invalid profile. A file-level
+    /// syntax/serde error still fails the whole load: there is nothing to show
+    /// a row from, and silently dropping the document would lose profiles on
+    /// the next write.
+    pub fn load_lenient(home: &Path) -> Result<(Self, BTreeMap<String, String>), ModelsError> {
+        let path = Self::path(home);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((Self::default(), BTreeMap::new()));
+            }
+            Err(error) => return Err(ModelsError::Io(format!("{}: {error}", path.display()))),
+        };
+        let document: Self = serde_saphyr::from_str(&text)
+            .map_err(|error| ModelsError::Parse(format!("{}: {error}", path.display())))?;
+        document.validate_version()?;
+        let mut errors = BTreeMap::new();
+        for (route, profile) in &document.providers {
+            if let Err(failure) = Self::validate_provider(route, profile) {
+                errors.insert(route.clone(), failure.to_string());
+            }
+        }
+        Ok((document, errors))
+    }
+
     /// Writes the document atomically with `0600` permissions and bumps the
     /// revision when `expected` matches the stored one.
     pub fn save(&self, home: &Path, expected: Option<u64>) -> Result<Self, ModelsError> {
@@ -594,6 +642,29 @@ impl ModelsDocument {
         Ok(next)
     }
 
+    /// Saves without re-validating every profile.
+    ///
+    /// The Models page calls this after validating its target profile with
+    /// [`Self::validate_provider`]: a broken hand-edited *other* profile must
+    /// not block a valid edit, exactly like an unrelated namespace in
+    /// upstream. The document version is still checked; syntax-level
+    /// validation already happened when the document was parsed.
+    pub fn save_preserving(&self, home: &Path, expected: Option<u64>) -> Result<Self, ModelsError> {
+        self.validate_version()?;
+        if let Some(expected) = expected
+            && expected != self.revision
+        {
+            return Err(ModelsError::Conflict {
+                expected,
+                actual: self.revision,
+            });
+        }
+        let mut next = self.clone();
+        next.revision = self.revision.saturating_add(1);
+        next.write(home)?;
+        Ok(next)
+    }
+
     /// Loads, mutates and saves under the revision fence in one call.
     pub fn update(
         home: &Path,
@@ -603,6 +674,17 @@ impl ModelsDocument {
         let mut document = Self::load(home)?;
         mutate(&mut document);
         document.save(home, expected)
+    }
+
+    /// Lenient counterpart of [`Self::update`] for the Models page.
+    pub fn update_preserving(
+        home: &Path,
+        expected: Option<u64>,
+        mutate: impl FnOnce(&mut Self),
+    ) -> Result<Self, ModelsError> {
+        let (mut document, _) = Self::load_lenient(home)?;
+        mutate(&mut document);
+        document.save_preserving(home, expected)
     }
 
     fn write(&self, home: &Path) -> Result<(), ModelsError> {
@@ -632,50 +714,80 @@ impl ModelsDocument {
 
     /// Validates the document's invariants before it is written or used.
     pub fn validate(&self) -> Result<(), ModelsError> {
+        self.validate_version()?;
+        for (route, profile) in &self.providers {
+            Self::validate_provider(route, profile)?;
+        }
+        Ok(())
+    }
+
+    fn validate_version(&self) -> Result<(), ModelsError> {
         if self.version != MODELS_VERSION {
             return Err(ModelsError::Invalid(format!(
                 "unsupported models version {} (expected {MODELS_VERSION})",
                 self.version
             )));
         }
-        for (route, profile) in &self.providers {
-            validate_route(route)?;
-            if !known_route(route) && profile.protocol.is_none() {
+        Ok(())
+    }
+
+    /// Validates one profile in isolation.
+    ///
+    /// The Models page uses this to show a broken hand-edited profile as a row
+    /// diagnostic instead of failing the whole document; a successful write
+    /// still validates its own target profile before saving.
+    pub fn validate_provider(route: &str, profile: &ProviderProfile) -> Result<(), ModelsError> {
+        validate_route(route)?;
+        if !known_route(route) && profile.protocol.is_none() {
+            return Err(ModelsError::Invalid(format!(
+                "provider '{route}' is not in the catalog and declares no protocol"
+            )));
+        }
+        if let Some(name) = profile.display_name.as_deref() {
+            if known_route(route) {
                 return Err(ModelsError::Invalid(format!(
-                    "provider '{route}' is not in the catalog and declares no protocol"
+                    "provider '{route}' is in the catalog and cannot rename it"
                 )));
             }
-            if let Some(base_url) = profile.base_url.as_deref()
-                && !valid_base_url(base_url)
+            if name.trim().is_empty()
+                || name.chars().count() > 80
+                || name.chars().any(char::is_control)
             {
                 return Err(ModelsError::Invalid(format!(
-                    "provider '{route}' has an invalid base URL"
+                    "provider '{route}' has an invalid display name"
                 )));
             }
-            if let Some(reference) = profile.api_key_env.as_deref()
-                && !valid_env_name(reference)
-            {
+        }
+        if let Some(base_url) = profile.base_url.as_deref()
+            && !valid_base_url(base_url)
+        {
+            return Err(ModelsError::Invalid(format!(
+                "provider '{route}' has an invalid base URL"
+            )));
+        }
+        if let Some(reference) = profile.api_key_env.as_deref()
+            && !valid_env_name(reference)
+        {
+            return Err(ModelsError::Invalid(format!(
+                "provider '{route}' has an invalid API key variable name"
+            )));
+        }
+        if let Some(retry) = &profile.retry {
+            validate_retry(route, retry)?;
+        }
+        if profile.models.len() > 200 {
+            return Err(ModelsError::Invalid(format!(
+                "provider '{route}' lists more than 200 models"
+            )));
+        }
+        let mut ids = BTreeSet::new();
+        for model in &profile.models {
+            validate_model(model)?;
+            if !ids.insert(model.id.as_str()) {
                 return Err(ModelsError::Invalid(format!(
-                    "provider '{route}' has an invalid API key variable name"
+                    "provider '{route}' repeats model '{}'",
+                    model.id
                 )));
-            }
-            if let Some(retry) = &profile.retry {
-                validate_retry(route, retry)?;
-            }
-            if profile.models.len() > 200 {
-                return Err(ModelsError::Invalid(format!(
-                    "provider '{route}' lists more than 200 models"
-                )));
-            }
-            let mut ids = BTreeSet::new();
-            for model in &profile.models {
-                validate_model(model)?;
-                if !ids.insert(model.id.as_str()) {
-                    return Err(ModelsError::Invalid(format!(
-                        "provider '{route}' repeats model '{}'",
-                        model.id
-                    )));
-                }
             }
         }
         Ok(())
@@ -717,8 +829,12 @@ impl ModelsDocument {
         };
         Some(ResolvedProvider {
             route: route.to_owned(),
-            display_name: entry
-                .map(|entry| entry.display_name.to_owned())
+            display_name: profile
+                .filter(|_| entry.is_none())
+                .and_then(|profile| profile.display_name.clone())
+                .map(|name| name.trim().to_owned())
+                .filter(|name| !name.is_empty())
+                .or_else(|| entry.map(|entry| entry.display_name.to_owned()))
                 .unwrap_or_else(|| route.to_owned()),
             protocol,
             base_url: explicit_base,
@@ -736,8 +852,9 @@ impl ModelsDocument {
         })
     }
 
-    /// Every route the Models page can show: configured profiles first, then
-    /// the active route even when it has no profile.
+    /// Every route the Models page can show: account first, then the official
+    /// route, then catalog order, then hand-declared routes by id, plus the
+    /// active route even when it has no profile.
     #[must_use]
     pub fn visible_routes(&self, active: Option<&str>) -> Vec<String> {
         let mut routes: Vec<String> = self.providers.keys().cloned().collect();
@@ -746,7 +863,21 @@ impl ModelsDocument {
         {
             routes.push(active.to_owned());
         }
+        routes.sort_by_key(|route| route_rank(route));
         routes
+    }
+}
+
+/// Display order a route keeps on the Models page.
+fn route_rank(route: &str) -> (u8, usize, String) {
+    if route == "deepseek-account" || route == "deepseek" {
+        (0, 0, String::new())
+    } else if route == "deepseek-official" {
+        (1, 0, String::new())
+    } else if let Some(index) = CATALOG.iter().position(|entry| entry.id == route) {
+        (2, index, String::new())
+    } else {
+        (3, 0, route.to_owned())
     }
 }
 
@@ -1214,6 +1345,130 @@ mod tests {
             resolved.effective_base_url.as_deref(),
             Some("https://gateway.example/v1")
         );
+    }
+
+    #[test]
+    fn declared_routes_keep_a_display_name_and_catalog_routes_cannot_rename() {
+        let mut document = ModelsDocument::default();
+        document.providers.insert(
+            "my-gateway".into(),
+            ProviderProfile {
+                display_name: Some("Acme Gateway".into()),
+                protocol: Some(Protocol::OpenAiChat),
+                base_url: Some("https://gateway.example/v1".into()),
+                ..ProviderProfile::default()
+            },
+        );
+        document.validate().expect("valid declared route");
+        let resolved = document.resolve("my-gateway", None).expect("resolve");
+        assert_eq!(resolved.display_name, "Acme Gateway");
+
+        document.providers.insert(
+            "openai".into(),
+            ProviderProfile {
+                display_name: Some("Renamed".into()),
+                ..ProviderProfile::default()
+            },
+        );
+        assert!(matches!(
+            document.validate(),
+            Err(ModelsError::Invalid(message)) if message.contains("cannot rename")
+        ));
+
+        document.providers.clear();
+        document.providers.insert(
+            "my-gateway".into(),
+            ProviderProfile {
+                display_name: Some("   ".into()),
+                protocol: Some(Protocol::OpenAiChat),
+                base_url: Some("https://gateway.example/v1".into()),
+                ..ProviderProfile::default()
+            },
+        );
+        assert!(matches!(
+            document.validate(),
+            Err(ModelsError::Invalid(message)) if message.contains("display name")
+        ));
+    }
+
+    #[test]
+    fn routes_follow_the_upstream_display_order() {
+        let mut document = ModelsDocument::default();
+        for route in [
+            "zzz-gateway",
+            "openai",
+            "deepseek-official",
+            "deepseek-account",
+        ] {
+            document.providers.insert(
+                route.into(),
+                ProviderProfile {
+                    ..ProviderProfile::default()
+                },
+            );
+        }
+        // A catalog route keeps its declaration order; hand-declared routes
+        // follow by id and the active route joins its natural rank.
+        assert_eq!(
+            document.visible_routes(Some("aaa-active")),
+            [
+                "deepseek-account",
+                "deepseek-official",
+                "openai",
+                "aaa-active",
+                "zzz-gateway"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_broken_profile_is_reported_without_failing_the_page() {
+        let home = home();
+        let mut document = ModelsDocument::default();
+        document.providers.insert(
+            "openai".into(),
+            ProviderProfile {
+                base_url: Some("ftp://not-http".into()),
+                ..ProviderProfile::default()
+            },
+        );
+        document.providers.insert(
+            "my-gateway".into(),
+            ProviderProfile {
+                protocol: Some(Protocol::OpenAiChat),
+                base_url: Some("https://gateway.example/v1".into()),
+                ..ProviderProfile::default()
+            },
+        );
+        // The page-level write path tolerates the unrelated broken profile.
+        document.save_preserving(home.path(), None).expect("save");
+
+        let (loaded, errors) = ModelsDocument::load_lenient(home.path()).expect("lenient");
+        assert_eq!(loaded.providers.len(), 2);
+        assert!(errors["openai"].contains("base URL"));
+        assert!(!errors.contains_key("my-gateway"));
+        // The runtime path stays strict and names the broken route.
+        assert!(ModelsDocument::load(home.path()).is_err());
+
+        let saved = ModelsDocument::update_preserving(home.path(), Some(1), |document| {
+            document
+                .providers
+                .get_mut("my-gateway")
+                .expect("route")
+                .retry = None;
+        })
+        .expect("preserving update");
+        assert_eq!(saved.providers.len(), 2);
+        assert!(saved.providers["openai"].base_url.is_some());
+    }
+
+    #[test]
+    fn catalog_models_carry_their_input_types() {
+        let deepseek = catalog_models("deepseek-official");
+        assert_eq!(deepseek[0].input, ["text"]);
+        let openai = catalog_models("openai");
+        assert_eq!(openai[0].input, ["text", "image"]);
+        assert!(catalog_models("openai-compatible").is_empty());
     }
 
     #[test]

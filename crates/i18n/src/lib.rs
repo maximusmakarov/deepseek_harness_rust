@@ -150,6 +150,11 @@ pub struct ModelsLabels {
     pub no_saved_key: &'static str,
     pub active_tag: &'static str,
     pub defaults_tag: &'static str,
+    pub declared_tag: &'static str,
+    pub signed_in: &'static str,
+    pub key_reference: &'static str,
+    pub key_invalid_format: &'static str,
+    pub provider_display_name: &'static str,
 }
 
 impl Lang {
@@ -758,6 +763,32 @@ impl Lang {
         }
     }
 
+    /// Where the effective key reference came from: the profile, the catalog,
+    /// or the page's derived `<ROUTE>_API_KEY`.
+    #[must_use]
+    pub fn models_key_reference(self, reference: &str, source: &str) -> String {
+        match (self, source) {
+            (Self::Ru, "profile") => format!("{reference} — задана в профиле"),
+            (Self::Ru, "catalog") => format!("{reference} — из каталога провайдера"),
+            (Self::Ru, _) => format!("{reference} — производная <ROUTE>_API_KEY"),
+            (Self::En, "profile") => format!("{reference} — set by the profile"),
+            (Self::En, "catalog") => format!("{reference} — from the provider catalog"),
+            (Self::En, _) => format!("{reference} — derived <ROUTE>_API_KEY"),
+        }
+    }
+
+    #[must_use]
+    pub fn models_key_missing(self, reference: &str) -> String {
+        match self {
+            Self::Ru => {
+                format!("ключ не найден: задайте {reference} в окружении или сохраните здесь")
+            }
+            Self::En => {
+                format!("no key found: set {reference} in the environment or save it here")
+            }
+        }
+    }
+
     #[must_use]
     pub fn models_delete_provider_confirm(self, name: &str) -> String {
         match self {
@@ -890,6 +921,11 @@ impl Lang {
                 no_saved_key: "для этой ссылки нет сохранённого ключа",
                 active_tag: "активный",
                 defaults_tag: "по умолчанию",
+                declared_tag: "объявленный",
+                signed_in: "вход выполнен",
+                key_reference: "ссылка ключа",
+                key_invalid_format: "ключ: 1–4096 печатных ASCII-символов, без строки NAME=value и без кавычек",
+                provider_display_name: "имя провайдера: до 80 символов без управляющих символов",
             },
             Self::En => ModelsLabels {
                 err_empty_response: "Empty response",
@@ -995,6 +1031,11 @@ impl Lang {
                 no_saved_key: "no saved key for this reference",
                 active_tag: "active",
                 defaults_tag: "defaults",
+                declared_tag: "declared",
+                signed_in: "signed in",
+                key_reference: "key reference",
+                key_invalid_format: "the key must be 1-4096 printable ASCII characters, not a NAME=value line or a quoted value",
+                provider_display_name: "the provider name must be at most 80 characters without control characters",
             },
         }
     }
@@ -1412,6 +1453,11 @@ mod tests {
             ("no_saved_key", labels.no_saved_key),
             ("active_tag", labels.active_tag),
             ("defaults_tag", labels.defaults_tag),
+            ("declared_tag", labels.declared_tag),
+            ("signed_in", labels.signed_in),
+            ("key_reference", labels.key_reference),
+            ("key_invalid_format", labels.key_invalid_format),
+            ("provider_display_name", labels.provider_display_name),
         ]
     }
 
@@ -1421,7 +1467,7 @@ mod tests {
         let en = Lang::En.models_labels();
         let ru_fields = models_fields(&ru);
         let en_fields = models_fields(&en);
-        assert_eq!(ru_fields.len(), 103);
+        assert_eq!(ru_fields.len(), 108);
         for ((name, ru_text), (_, en_text)) in ru_fields.iter().zip(&en_fields) {
             assert!(!ru_text.is_empty(), "{name} is empty in Russian");
             assert!(!en_text.is_empty(), "{name} is empty in English");
