@@ -174,6 +174,10 @@ pub struct ModelsLabels {
     pub catalog_purpose: &'static str,
     pub custom_purpose: &'static str,
     pub all_catalog_added: &'static str,
+    pub credential_title: &'static str,
+    pub credential_body: &'static str,
+    pub save_key: &'static str,
+    pub configure_later: &'static str,
 }
 
 impl Lang {
@@ -972,6 +976,10 @@ impl Lang {
                 catalog_purpose: "Взять провайдера, которого уже знает каталог.",
                 custom_purpose: "Объявить шлюз или self-hosted endpoint с OpenAI/Anthropic-совместимым API.",
                 all_catalog_added: "все провайдеры каталога уже добавлены",
+                credential_title: "Ключ DeepSeek",
+                credential_body: "Чтобы начать, сохраните API-key DeepSeek. Его можно ввести позже в Settings -> Models.",
+                save_key: "Сохранить ключ",
+                configure_later: "Настроить позже",
             },
             Self::En => ModelsLabels {
                 err_empty_response: "Empty response",
@@ -1101,6 +1109,10 @@ impl Lang {
                 catalog_purpose: "Adopt a provider the catalog already knows.",
                 custom_purpose: "Declare a relay or self-hosted OpenAI-/Anthropic-compatible endpoint.",
                 all_catalog_added: "every catalog provider is already added",
+                credential_title: "DeepSeek API key",
+                credential_body: "Save a DeepSeek API key to get started. You can add it later in Settings -> Models.",
+                save_key: "Save key",
+                configure_later: "Configure later",
             },
         }
     }
@@ -1542,6 +1554,10 @@ mod tests {
             ("catalog_purpose", labels.catalog_purpose),
             ("custom_purpose", labels.custom_purpose),
             ("all_catalog_added", labels.all_catalog_added),
+            ("credential_title", labels.credential_title),
+            ("credential_body", labels.credential_body),
+            ("save_key", labels.save_key),
+            ("configure_later", labels.configure_later),
         ]
     }
 
@@ -1551,7 +1567,7 @@ mod tests {
         let en = Lang::En.models_labels();
         let ru_fields = models_fields(&ru);
         let en_fields = models_fields(&en);
-        assert_eq!(ru_fields.len(), 127);
+        assert_eq!(ru_fields.len(), 131);
         for ((name, ru_text), (_, en_text)) in ru_fields.iter().zip(&en_fields) {
             assert!(!ru_text.is_empty(), "{name} is empty in Russian");
             assert!(!en_text.is_empty(), "{name} is empty in English");

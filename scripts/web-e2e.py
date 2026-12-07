@@ -396,7 +396,7 @@ def run(args: argparse.Namespace) -> int:
             label="catalog provider row",
         )
         smoke.wait_until(
-            lambda: evaluate(smoke, dt, "!!document.querySelector('.models-welcome')"),
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.onboarding-modal')"),
             timeout=STEP_TIMEOUT,
             label="welcome notice",
         )
@@ -404,19 +404,37 @@ def run(args: argparse.Namespace) -> int:
             smoke,
             dt,
             """(() => {
-                const input = document.querySelector('.models-welcome input');
-                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-                setter.call(input, 'sk-e2e-onboarding-123456');
-                input.dispatchEvent(new Event('input', {bubbles: true}));
-                [...document.querySelectorAll('.models-welcome button')]
+                [...document.querySelectorAll('.onboarding-modal button')]
                     .find(b => b.textContent.trim() === 'Continue').click();
                 return true;
             })()""",
         )
         smoke.wait_until(
-            lambda: evaluate(smoke, dt, "!document.querySelector('.models-welcome')"),
+            lambda: evaluate(
+                smoke,
+                dt,
+                "!!document.querySelector('.onboarding-modal input[autocomplete=\"new-password\"]')",
+            ),
             timeout=STEP_TIMEOUT,
-            label="welcome acknowledged",
+            label="credential step",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const input = document.querySelector('.onboarding-modal input');
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                setter.call(input, 'sk-e2e-onboarding-123456');
+                input.dispatchEvent(new Event('input', {bubbles: true}));
+                [...document.querySelectorAll('.onboarding-modal button')]
+                    .find(b => b.textContent.trim() === 'Save key').click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!document.querySelector('.onboarding-modal')"),
+            timeout=STEP_TIMEOUT,
+            label="onboarding finished",
         )
         check(
             "the first-run notice is acknowledged durably",

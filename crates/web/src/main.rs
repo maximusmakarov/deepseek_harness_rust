@@ -1,8 +1,10 @@
 use std::cell::RefCell;
 
 mod models;
+mod onboarding;
 
 use models::ModelsSettings;
+use onboarding::Onboarding;
 
 use gloo_net::http::Request;
 use leptos::prelude::*;
@@ -3553,6 +3555,7 @@ fn App() -> impl IntoView {
             </section>
         </main>
         <SlotRegion region="shell.bottom" />
+        <Onboarding token=token lang=lang />
         <SlotRegion region="shell.overlay" />
         <RegistryFrames registry_frames=registry_frames clients=clients />
         {move || settings_open.get().then(|| view! {

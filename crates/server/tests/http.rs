@@ -161,6 +161,19 @@ async fn health_reports_the_configured_language() {
     assert_eq!(body["status"], "ok", "{body}");
     assert_eq!(body["language"], "ru", "{body}");
     assert!(body["version"].is_string(), "{body}");
+    assert_eq!(body["desktop"], false, "{body}");
+    assert_eq!(body["credential_onboarding"], true, "{body}");
+
+    std::fs::write(
+        dir.path().join("config.yaml"),
+        "version: 1\nui:\n  language: en\n  credential_onboarding: false\n",
+    )
+    .expect("seed config");
+    let (_, body) = call(&app, "GET", "/v1/health", None, Body::empty()).await;
+    assert_eq!(body["credential_onboarding"], false, "{body}");
+    // The language is fixed in ServerConfig at start; only the onboarding flag
+    // is read live from the user layer.
+    assert_eq!(body["language"], "ru", "{body}");
 }
 
 #[tokio::test]

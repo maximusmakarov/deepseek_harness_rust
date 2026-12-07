@@ -155,8 +155,6 @@ struct ModelsSnapshot {
     #[serde(default)]
     note: String,
     #[serde(default)]
-    welcome_version: Option<u32>,
-    #[serde(default)]
     credentials_revision: u64,
 }
 
@@ -501,7 +499,7 @@ fn reasoning_default() -> Value {
 }
 
 /// First-run notice version this UI asks the server to acknowledge.
-const WELCOME_VERSION: u32 = 1;
+pub(crate) const WELCOME_VERSION: u32 = 1;
 
 /// Failure-code choices, in DSH's order; the wire value stays here and the
 /// display label comes from the shared string table.
@@ -950,7 +948,7 @@ fn offered_levels(levels: &[String]) -> Vec<String> {
         .collect()
 }
 
-async fn send(
+pub(crate) async fn send(
     method: &str,
     path: &str,
     token: &str,
@@ -995,6 +993,16 @@ fn credential_dot(row: &ProviderRow, lang: Lang) -> (&'static str, &'static str)
         Some(true) => ("models-dot ok", labels.key_configured),
         Some(false) => ("models-dot missing", labels.no_key_in_environment),
         None => ("models-dot unknown", labels.no_key_for_route),
+    }
+}
+
+/// Settings namespace a slot consumer keys its registration by, matching the
+/// two adapter families upstream exposes.
+fn settings_namespace(protocol: &str) -> &'static str {
+    if protocol == "anthropic-messages" {
+        "llm-deepseek"
+    } else {
+        "llm-pi-ai"
     }
 }
 
@@ -1052,7 +1060,7 @@ fn valid_route(route: &str) -> bool {
 
 /// Mirrors `credentials::valid_api_key` on the server: printable ASCII, and
 /// not a pasted `NAME=value` line or a quote-wrapped value.
-fn valid_api_key(value: &str) -> bool {
+pub(crate) fn valid_api_key(value: &str) -> bool {
     let value = value.trim();
     if value.is_empty() || value.chars().count() > 4096 {
         return false;
@@ -1096,10 +1104,7 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
     let candidate_checked = RwSignal::new(std::collections::BTreeSet::<String>::new());
     let candidate_filter = RwSignal::new(String::new());
     let discovering = RwSignal::new(false);
-    let welcome_dismissed = RwSignal::new(false);
-    let acknowledging = RwSignal::new(false);
     let api_key_visible = RwSignal::new(false);
-    let welcome_key = RwSignal::new(String::new());
     let card_error = RwSignal::new(String::new());
     let retry_code_input = RwSignal::new(String::new());
     let retry_backoff_open = RwSignal::new(false);
@@ -1474,54 +1479,8 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
         candidate_filter.set(String::new());
     };
 
-    let acknowledge_welcome = move || {
-        let value = token.get_untracked();
-        let key = welcome_key.get_untracked().trim().to_owned();
-        let credentials_revision = snapshot
-            .get_untracked()
-            .map(|value| value.credentials_revision)
-            .unwrap_or_default();
-        acknowledging.set(true);
-        spawn_local(async move {
-            if !key.is_empty() {
-                let body = json!({
-                    "value": key,
-                    "expected_revision": credentials_revision,
-                });
-                if let Err(message) = send(
-                    "PUT",
-                    "/v1/credentials/DEEPSEEK_API_KEY",
-                    &value,
-                    Some(&body),
-                )
-                .await
-                {
-                    error.set(lang.get_untracked().models_key_not_stored(&message));
-                    acknowledging.set(false);
-                    return;
-                }
-            }
-            match send(
-                "POST",
-                "/v1/config/providers/welcome",
-                &value,
-                Some(&json!({"version": WELCOME_VERSION})),
-            )
-            .await
-            {
-                Ok(_) => {
-                    welcome_dismissed.set(true);
-                    error.set(String::new());
-                    load();
-                }
-                Err(message) => error.set(message),
-            }
-            acknowledging.set(false);
-        });
-    };
-
-    /// Catalog entries that are not configured yet; the add card offers only
-    /// those (a configured one opens through its row).
+    // Catalog entries that are not configured yet; the add card offers only
+    // those (a configured one opens through its row).
     let addable = move || -> Vec<CatalogEntry> {
         let Some(snapshot_value) = snapshot.get() else {
             return Vec::new();
@@ -1662,7 +1621,8 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                             let account_model = use_model.clone();
                             let delete_id = row.id.clone();
                             let error_text = row.error.clone().unwrap_or_default();
-                            let slot_key = row.id.clone();
+                            let settings_ns = settings_namespace(&row.protocol);
+                            let slot_key = settings_ns.to_owned();
                             let slot_occurrence = row.id.clone();
                             let slot_context = json!({"provider": row.id.clone()}).to_string();
                             let slot_owner = json!({
@@ -1670,11 +1630,12 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                     "id": row.id,
                                     "displayName": row.display_name,
                                     "protocol": row.protocol,
-                                    "settingsNs": "",
-                                    "settingsPath": [],
+                                    "settingsNs": settings_ns,
+                                    "settingsPath": [row.id.clone()],
                                     "active": row.active,
-                                    "declared": false,
+                                    "declared": row.declared,
                                     "defaultBaseURL": row.effective_base_url,
+                                    "baseURLEnv": row.base_url_env,
                                 },
                                 "configured": row.configured,
                                 "keyConfigured": row.credential_configured.unwrap_or(false),
@@ -2768,50 +2729,6 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                     </div>
                 }.into_any()
             })}
-            {move || {
-                let show = !welcome_dismissed.get()
-                    && snapshot.get().is_some_and(|value| {
-                        value.welcome_version.unwrap_or(0) < WELCOME_VERSION
-                    });
-                if !show {
-                    return view! { <span></span> }.into_any();
-                }
-                let usable = snapshot.get().is_some_and(|value| {
-                    value
-                        .providers
-                        .iter()
-                        .any(|row| row.credential_configured == Some(true))
-                });
-                view! {
-                    <div class="models-modal models-welcome" role="presentation">
-                        <div class="models-modal-card" role="dialog" aria-modal="true" aria-label=move || labels.get().welcome_title>
-                            <h4>{move || labels.get().welcome_title}</h4>
-                            <p>{move || labels.get().welcome_intro}</p>
-                            {(!usable).then(|| view! {
-                                <p>{move || labels.get().welcome_no_key}</p>
-                                <div class="models-field">
-                                    <label>{move || labels.get().deepseek_api_key}</label>
-                                    <input
-                                        type="password"
-                                        autocomplete="new-password"
-                                        placeholder="DEEPSEEK_API_KEY"
-                                        prop:value=move || welcome_key.get()
-                                        on:input=move |event| welcome_key.set(event_target_value(&event))
-                                    />
-                                    <span class="tool">{move || labels.get().stored_in_credentials}</span>
-                                </div>
-                            })}
-                            <div class="row">
-                                <button
-                                    class="primary"
-                                    on:click=move |_| acknowledge_welcome()
-                                    disabled=move || acknowledging.get()
-                                >{move || labels.get().continue_label}</button>
-                            </div>
-                        </div>
-                    </div>
-                }.into_any()
-            }}
             {move || confirm.get().map(|action| {
                 let (title, body) = match &action {
                     ConfirmAction::Provider { name, .. } => (

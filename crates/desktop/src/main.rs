@@ -1392,6 +1392,9 @@ fn start_server(
     if let Some(provider) = provider {
         command.envs(&provider.env);
     }
+    // The embedded server's web UI must not open the browser onboarding: the
+    // desktop Settings window owns sign-in and the key surface.
+    command.env("DSHR_DESKTOP", "1");
     let child = command
         .args(&arguments)
         .stdin(Stdio::null())

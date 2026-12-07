@@ -2870,10 +2870,21 @@ fn percent_encode(value: &str) -> String {
 }
 
 async fn health(State(state): State<AppState>) -> impl IntoResponse {
+    let config = read_user_config(&state.config.home);
+    // The Desktop shell sets the marker on the server it spawns: its own
+    // Settings window owns the account/key surface, so the web onboarding and
+    // welcome notice stay out of the way.
+    let desktop = std::env::var("DSHR_DESKTOP")
+        .is_ok_and(|value| !value.is_empty() && value != "0");
+    let credential_onboarding = config["ui"]["credential_onboarding"]
+        .as_bool()
+        .unwrap_or(true);
     Json(json!({
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION"),
         "language": &state.config.language,
+        "desktop": desktop,
+        "credential_onboarding": credential_onboarding,
     }))
 }
 

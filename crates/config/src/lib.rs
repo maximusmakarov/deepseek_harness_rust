@@ -145,12 +145,17 @@ impl Default for LoggingConfig {
 pub struct UiConfig {
     /// UI language: `ru` or `en`.
     pub language: String,
+    /// Offer the first-run DeepSeek credential step. The Desktop shell's
+    /// preload marker suppresses it entirely; this switch disables only the
+    /// credential step for other native shells.
+    pub credential_onboarding: bool,
 }
 
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
             language: "ru".to_owned(),
+            credential_onboarding: true,
         }
     }
 }

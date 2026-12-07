@@ -866,7 +866,7 @@
     "settings.launcher.notifications": "shell.leading",
     "settings.models.footer": "settings.models.footer",
     "settings.models.provider-card": "settings.models.card",
-    "settings.models.sign-in": "settings.section",
+    "settings.models.sign-in": "settings.models.sign-in",
     "settings.onboarding": "settings.section",
     "settings.plugins.tab": "settings.section",
     "settings.section": "settings.section",
