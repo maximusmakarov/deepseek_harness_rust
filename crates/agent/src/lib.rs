@@ -423,17 +423,20 @@ impl Agent {
         observer: &dyn AgentObserver,
     ) -> Result<TurnReport, AgentError> {
         let turn = TurnId::new();
-        self.append(SessionEvent::TurnStart {
-            seq: self.session.next_seq(),
-            at: now_rfc3339(),
-            turn: turn.clone(),
-        })?;
-        self.append(SessionEvent::UserMessage {
-            seq: self.session.next_seq(),
-            at: now_rfc3339(),
-            turn: turn.clone(),
-            content,
-        })?;
+        let start_seq = self.session.next_seq();
+        self.append_batch(vec![
+            SessionEvent::TurnStart {
+                seq: start_seq,
+                at: now_rfc3339(),
+                turn: turn.clone(),
+            },
+            SessionEvent::UserMessage {
+                seq: start_seq + 1,
+                at: now_rfc3339(),
+                turn: turn.clone(),
+                content,
+            },
+        ])?;
 
         let mut usage = Usage::default();
         let mut text = String::new();
@@ -484,8 +487,7 @@ impl Agent {
                     return Err(AgentError::Cancelled);
                 }
                 Err(error) => {
-                    self.append_attempt(&turn, &error.to_string())?;
-                    self.end_turn(&turn, TurnEndReason::Error)?;
+                    self.end_with_attempt(&turn, &error.to_string(), TurnEndReason::Error)?;
                     return Err(AgentError::Llm(error.to_string()));
                 }
             };
@@ -506,8 +508,7 @@ impl Agent {
                         return Err(AgentError::Cancelled);
                     }
                     Err(error) => {
-                        self.append_attempt(&turn, &error.to_string())?;
-                        self.end_turn(&turn, TurnEndReason::Error)?;
+                        self.end_with_attempt(&turn, &error.to_string(), TurnEndReason::Error)?;
                         return Err(AgentError::Llm(error.to_string()));
                     }
                 }
@@ -516,8 +517,7 @@ impl Agent {
             let output = match assembler.finish() {
                 Ok(output) => output,
                 Err(error) => {
-                    self.append_attempt(&turn, &error.to_string())?;
-                    self.end_turn(&turn, TurnEndReason::Error)?;
+                    self.end_with_attempt(&turn, &error.to_string(), TurnEndReason::Error)?;
                     return Err(AgentError::Llm(error.to_string()));
                 }
             };
@@ -525,7 +525,7 @@ impl Agent {
             let latency_ms = u64::try_from(model_started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
             let calls = tool_calls_of(&output.content);
-            self.append(SessionEvent::AssistantMessage {
+            let assistant = SessionEvent::AssistantMessage {
                 seq: self.session.next_seq(),
                 at: now_rfc3339(),
                 turn: turn.clone(),
@@ -533,7 +533,7 @@ impl Agent {
                 usage: output.usage,
                 stop_reason: output.stop_reason,
                 latency_ms: Some(latency_ms),
-            })?;
+            };
 
             if let Some(budget) = &self.config.budget {
                 let spent = output
@@ -541,13 +541,30 @@ impl Agent {
                     .input_tokens
                     .saturating_add(output.usage.output_tokens);
                 if !budget.try_consume(spent) {
-                    self.end_turn(&turn, TurnEndReason::Error)?;
+                    self.append_batch(vec![
+                        assistant,
+                        SessionEvent::TurnEnd {
+                            seq: self.session.next_seq() + 1,
+                            at: now_rfc3339(),
+                            turn: turn.clone(),
+                            reason: TurnEndReason::Error,
+                        },
+                    ])?;
                     return Err(AgentError::BudgetExceeded);
                 }
             }
 
             if calls.is_empty() {
-                self.end_turn(&turn, TurnEndReason::Completed)?;
+                let end_seq = self.session.next_seq() + 1;
+                self.append_batch(vec![
+                    assistant,
+                    SessionEvent::TurnEnd {
+                        seq: end_seq,
+                        at: now_rfc3339(),
+                        turn: turn.clone(),
+                        reason: TurnEndReason::Completed,
+                    },
+                ])?;
                 return Ok(TurnReport {
                     text,
                     usage,
@@ -557,10 +574,17 @@ impl Agent {
                 });
             }
 
+            let mut step_events = vec![assistant];
             for call in calls {
                 tool_calls += 1;
                 if cancel.is_cancelled() {
-                    self.end_turn(&turn, TurnEndReason::Cancelled)?;
+                    step_events.push(SessionEvent::TurnEnd {
+                        seq: self.session.next_seq() + step_events.len() as u64,
+                        at: now_rfc3339(),
+                        turn: turn.clone(),
+                        reason: TurnEndReason::Cancelled,
+                    });
+                    self.append_batch(std::mem::take(&mut step_events))?;
                     return Err(AgentError::Cancelled);
                 }
 
@@ -599,7 +623,13 @@ impl Agent {
                             {
                                 Ok(outcome) => outcome,
                                 Err(dshr_tools::ToolError::Cancelled) => {
-                                    self.end_turn(&turn, TurnEndReason::Cancelled)?;
+                                    step_events.push(SessionEvent::TurnEnd {
+                                        seq: self.session.next_seq() + step_events.len() as u64,
+                                        at: now_rfc3339(),
+                                        turn: turn.clone(),
+                                        reason: TurnEndReason::Cancelled,
+                                    });
+                                    self.append_batch(std::mem::take(&mut step_events))?;
                                     return Err(AgentError::Cancelled);
                                 }
                                 Err(error) => ToolOutcome::error(error.to_string()),
@@ -609,20 +639,25 @@ impl Agent {
                     Err(AgentError::Denied(reason)) => {
                         ToolOutcome::error(format!("denied: {reason}"))
                     }
-                    Err(error) => return Err(error),
+                    Err(error) => {
+                        self.append_batch(std::mem::take(&mut step_events))?;
+                        return Err(error);
+                    }
                 };
 
-                self.append(SessionEvent::ToolResult {
-                    seq: self.session.next_seq(),
+                let seq = self.session.next_seq() + step_events.len() as u64;
+                step_events.push(SessionEvent::ToolResult {
+                    seq,
                     at: now_rfc3339(),
                     turn: turn.clone(),
                     tool_call_id: call.id.clone(),
                     name: call.name.clone(),
                     content: outcome.content.clone(),
                     is_error: outcome.is_error,
-                })?;
+                });
                 observer.on_tool_end(&call, &outcome).await;
             }
+            self.append_batch(step_events)?;
         }
 
         self.end_turn(&turn, TurnEndReason::MaxSteps)?;
@@ -635,13 +670,33 @@ impl Agent {
             .map_err(|error: DshrError| AgentError::Session(error.to_string()))
     }
 
-    fn append_attempt(&mut self, turn: &TurnId, error: &str) -> Result<(), AgentError> {
-        self.append(SessionEvent::AssistantAttempt {
-            seq: self.session.next_seq(),
-            at: now_rfc3339(),
-            turn: turn.clone(),
-            error: error.to_owned(),
-        })
+    fn append_batch(&mut self, events: Vec<SessionEvent>) -> Result<(), AgentError> {
+        self.store
+            .append_batch(&mut self.session, events)
+            .map_err(|error: DshrError| AgentError::Session(error.to_string()))
+    }
+
+    fn end_with_attempt(
+        &mut self,
+        turn: &TurnId,
+        error: &str,
+        reason: TurnEndReason,
+    ) -> Result<(), AgentError> {
+        let seq = self.session.next_seq();
+        self.append_batch(vec![
+            SessionEvent::AssistantAttempt {
+                seq,
+                at: now_rfc3339(),
+                turn: turn.clone(),
+                error: error.to_owned(),
+            },
+            SessionEvent::TurnEnd {
+                seq: seq + 1,
+                at: now_rfc3339(),
+                turn: turn.clone(),
+                reason,
+            },
+        ])
     }
 
     fn end_turn(&mut self, turn: &TurnId, reason: TurnEndReason) -> Result<(), AgentError> {
@@ -772,6 +827,12 @@ mod tests {
         assert_eq!(report.steps, 2);
 
         let events = &agent.session().events;
+        assert!(
+            events
+                .windows(2)
+                .all(|pair| pair[1].seq() == pair[0].seq() + 1),
+            "batched events must keep a contiguous sequence"
+        );
         let result = events
             .iter()
             .find_map(|event| match event {
