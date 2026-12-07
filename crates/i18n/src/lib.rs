@@ -73,7 +73,7 @@ pub struct ModelsLabels {
     pub custom_needs_model: &'static str,
     pub no_active_provider: &'static str,
     pub provider_default: &'static str,
-    pub applies_after_restart: &'static str,
+    pub apply_failed: &'static str,
     pub loading: &'static str,
     pub custom_list: &'static str,
     pub edit: &'static str,
@@ -589,8 +589,8 @@ impl Lang {
     #[must_use]
     pub fn models_saved_route(self, route: &str) -> String {
         match self {
-            Self::Ru => format!("сохранено {route} · перезапустите dshr serve, чтобы применить"),
-            Self::En => format!("saved {route} · restart dshr serve to apply"),
+            Self::Ru => format!("сохранено и применено: {route}"),
+            Self::En => format!("saved and applied: {route}"),
         }
     }
 
@@ -613,12 +613,8 @@ impl Lang {
     #[must_use]
     pub fn models_active_route(self, provider: &str, model: &str, effort: &str) -> String {
         match self {
-            Self::Ru => format!(
-                "активный маршрут: {provider} · {model}{effort} — перезапустите dshr serve, чтобы применить"
-            ),
-            Self::En => {
-                format!("active route: {provider} · {model}{effort} — restart dshr serve to apply")
-            }
+            Self::Ru => format!("активный маршрут: {provider} · {model}{effort} — применено"),
+            Self::En => format!("active route: {provider} · {model}{effort} — applied"),
         }
     }
 
@@ -800,6 +796,26 @@ impl Lang {
         }
     }
 
+    /// Environment variables the runtime tries after the effective reference.
+    #[must_use]
+    pub fn models_key_fallbacks(self, list: &str) -> String {
+        match self {
+            Self::Ru => format!("если ссылки нет в окружении, проверяются: {list}"),
+            Self::En => {
+                format!("if the reference is absent from the environment, these are tried: {list}")
+            }
+        }
+    }
+
+    /// A revision conflict reloaded the snapshot; the draft is still open.
+    #[must_use]
+    pub fn models_conflict_reloaded(self, message: &str) -> String {
+        match self {
+            Self::Ru => format!("{message}; загружено актуальное состояние, черновик сохранён"),
+            Self::En => format!("{message}; reloaded the latest state, your draft is kept"),
+        }
+    }
+
     #[must_use]
     pub fn models_key_removed_profile_failed(self, message: &str) -> String {
         match self {
@@ -875,7 +891,7 @@ impl Lang {
                 custom_needs_model: "кастомному провайдеру нужна хотя бы одна модель",
                 no_active_provider: "Активный провайдер ещё не сохранён; выберите его ниже.",
                 provider_default: "По умолчанию у провайдера",
-                applies_after_restart: "Применяется к активной модели после перезапуска dshr serve.",
+                apply_failed: "настройки сохранены, но применить их в работающем сервере не удалось",
                 loading: "загрузка…",
                 custom_list: "свой список",
                 edit: "Изменить",
@@ -1008,7 +1024,7 @@ impl Lang {
                 custom_needs_model: "a custom provider needs at least one model",
                 no_active_provider: "No active provider is persisted yet; choose one below.",
                 provider_default: "Provider default",
-                applies_after_restart: "Applies to the active model after a restart of dshr serve.",
+                apply_failed: "the settings were saved but could not be applied to the running server",
                 loading: "loading…",
                 custom_list: "custom list",
                 edit: "Edit",
@@ -1450,7 +1466,7 @@ mod tests {
             ("custom_needs_model", labels.custom_needs_model),
             ("no_active_provider", labels.no_active_provider),
             ("provider_default", labels.provider_default),
-            ("applies_after_restart", labels.applies_after_restart),
+            ("apply_failed", labels.apply_failed),
             ("loading", labels.loading),
             ("custom_list", labels.custom_list),
             ("edit", labels.edit),

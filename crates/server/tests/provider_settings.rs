@@ -891,12 +891,17 @@ async fn orders_rows_and_persists_a_declared_display_name() {
     assert_eq!(zeta["editable"], true);
     assert_eq!(zeta["key_reference"], "ZETA_GATEWAY_API_KEY");
     assert_eq!(zeta["key_reference_source"], "derived");
+    assert_eq!(
+        zeta["key_env_fallbacks"],
+        json!(["OPENAI_API_KEY", "ROUTERAI_API_KEY"])
+    );
     assert_eq!(zeta["base_url_env"], json!([]));
 
     let account = &body["providers"][0];
     assert_eq!(account["editable"], false, "the account row has no editor");
     assert_eq!(account["key_reference"], "DSH_DEEPSEEK_TOKEN");
     assert_eq!(account["key_reference_source"], "catalog");
+    assert_eq!(account["key_env_fallbacks"], json!(["DEEPSEEK_API_KEY"]));
     assert_eq!(account["base_url_env"], json!(["DEEPSEEK_BASE_URL"]));
     assert_eq!(
         body["catalog"]
@@ -914,6 +919,9 @@ async fn orders_rows_and_persists_a_declared_display_name() {
         openai["models"][0]["input_default"],
         json!(["text", "image"])
     );
+    // The effective catalog reference is shown separately; only the remaining
+    // historical fallbacks belong in the hint.
+    assert_eq!(openai["key_env_fallbacks"], json!(["ROUTERAI_API_KEY"]));
 }
 
 #[tokio::test]

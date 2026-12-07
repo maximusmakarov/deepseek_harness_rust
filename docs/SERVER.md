@@ -16,14 +16,22 @@ dshr serve --bind 127.0.0.1 --port 4317 --rate-limit 60
 
 `/v1/sessions`, `/v1/sessions/{id}`, `/v1/sessions/{id}/turns`, `/v1/sessions/{id}/events` (SSE), `/v1/sessions/{id}/cancel`, approvals, `/v1/rpc`.
 
-`/v1/config/model` (GET/POST) — активный маршрут/модель/base URL и reasoning effort (`reasoning_effort`: пустое значение убирает ключ, непустое обязано быть объявленным уровнем модели, иначе `400`).
+`/v1/config/model` (GET/POST) — активный маршрут/модель/base URL и reasoning effort (`reasoning_effort`: пустое значение убирает ключ, непустое обязано быть объявленным уровнем модели, иначе `400`). POST пишет `config.yaml` и сразу применяет его: ответ несёт `restart_required: false`, `applied`, `active_provider`, `apply_error`.
 
 `/v1/config/providers` (GET) — каталог провайдеров, сохранённые профили и
 активный выбор из `<home>/models.yaml`; блок `active` содержит `provider`,
 `model` и `reasoning_effort` (уровень активной модели или `null`), а элементы
 моделей — `reasoning_efforts` (объявленные уровни; значение `null` помечает
 уровень неподдерживаемым) и каталоговые `reasoning_levels` (см.
-[CONFIG](CONFIG.md#models-провайдеры-и-списки-моделей)).
+[CONFIG](CONFIG.md#models-провайдеры-и-списки-моделей)). Строка профиля
+отдаёт эффективную ссылку ключа с источником, `key_env_fallbacks`
+(исторические переменные после неё) и `missing_variable`.
+
+`GET /v1/config/providers/events?token=…` — SSE Models-страницы: `providers`
+со свежим snapshot после успешного reload, `apply_error` с диагностикой,
+`resync` при отставании. Поток открыт всё время, пока вкладка Settings жива;
+события приходят и после записей другого клиента, и после внешней правки
+файлов.
 `POST /v1/credentials/describe` (`references`) — состояние и маска до 64
 ключей (без значений); `PUT /v1/credentials/{reference}`
 (`{value, expected_revision}`) — write-only запись, `DELETE` с ревизией.
@@ -35,4 +43,20 @@ Anthropic-форматы) и возвращает кандидатов; ключ
 `PUT /v1/config/providers/{id}` заменяет профиль (`expected_revision`,
 `protocol`, `base_url`, `api_key_env`, `models`, `retry`), `DELETE` с
 `?expected_revision=N` возвращает каталог по умолчанию; устаревшая ревизия —
-`409`, неизвестный маршрут — `404`/`400`.
+`409`, неизвестный маршрут — `404`/`400`. Все записи, меняющие провайдера
+(модель, профиль, ключ), пересобирают адаптер и отвечают
+`applied`/`active_provider`/`apply_error`: при ошибке reload настройки
+остаются сохранёнными, а turn'ы продолжает обслуживать прежний адаптер.
+
+## Live reload
+
+- `dshr serve` получает reloader из `ConfigLoader` + `provider_router::build`;
+  `--cassette` его не получает.
+- Внешние правки `config.yaml`, `models.yaml`, `credentials.json`
+  подхватываются поллером: `DSHR_SETTINGS_POLL_MS` (по умолчанию 2000 мс,
+  `0` — выключить). Он сравнивает `(mtime, len)`, а не содержимое.
+- Провайдер — заменяемый слот `Arc<RwLock<Arc<dyn LlmProvider>>>`: новый turn
+  видит новый адаптер, начатый turn доигрывает старым.
+- `run`/`tui`/`acp`/`schedule` по-прежнему собирают провайдера на старте
+  команды; live apply — свойство `dshr serve`.
+- Решение и границы: [ADR-044](adr/044-live-provider-reload.md).

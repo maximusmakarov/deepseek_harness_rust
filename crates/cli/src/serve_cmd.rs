@@ -175,7 +175,8 @@ pub async fn execute(loader: &ConfigLoader, args: &ServeArgs) -> Result<u8> {
         .parse()
         .map_err(|error| DshrError::invalid_input(format!("invalid bind address: {error}")))?;
 
-    dshr_server::serve(
+    let reloader = build_reloader(loader, args);
+    dshr_server::serve_with_reloader(
         ServerConfig {
             bind,
             token,
@@ -206,12 +207,52 @@ pub async fn execute(loader: &ConfigLoader, args: &ServeArgs) -> Result<u8> {
             language: config.ui.language.clone(),
         },
         provider,
+        reloader,
         serving,
         store,
     )
     .await
     .map_err(DshrError::config)?;
     Ok(0)
+}
+
+/// Builds the live-reload closure the server calls after a Models write or an
+/// external file edit.
+///
+/// The stored `config.yaml` route wins; `--provider`/`--model` are only the
+/// fallback for a configuration that names neither. Cassette replay has no
+/// settings to rebuild, so it gets no reloader.
+fn build_reloader(loader: &ConfigLoader, args: &ServeArgs) -> Option<dshr_server::Reloader> {
+    if args.cassette.is_some() {
+        return None;
+    }
+    let loader = loader.clone();
+    let provider_flag = args.provider.clone();
+    let model_flag = args.model.clone();
+    let max_tokens = args.max_tokens;
+    Some(Arc::new(move || {
+        let loaded = loader.load().map_err(|error| error.to_string())?;
+        let config = loaded.config;
+        let request = provider_router::Request {
+            cassette: None,
+            provider: config
+                .model
+                .provider
+                .trim()
+                .is_empty()
+                .then_some(provider_flag.as_deref())
+                .flatten(),
+            model: config
+                .model
+                .name
+                .trim()
+                .is_empty()
+                .then_some(model_flag.as_deref())
+                .flatten(),
+            max_tokens: Some(max_tokens),
+        };
+        provider_router::build(&request, &config, loader.home()).map_err(|error| error.to_string())
+    }))
 }
 
 fn build_provider(
@@ -249,4 +290,64 @@ fn build_system_prompt(
         tools: tools.names(),
         skills: skills.catalog(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(cassette: Option<PathBuf>) -> ServeArgs {
+        ServeArgs {
+            bind: "127.0.0.1".into(),
+            port: 0,
+            token: None,
+            provider: Some("openai".into()),
+            model: Some("flag-model".into()),
+            cassette,
+            danger: false,
+            no_tools: true,
+            max_steps: 2,
+            max_tokens: 64,
+            rate_limit: 0,
+            no_watch_plugins: true,
+            allow_lan_plugin_routes: false,
+        }
+    }
+
+    #[test]
+    fn the_reloader_rebuilds_from_the_stored_route_not_the_flags() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join("config.yaml"),
+            "version: 1\nmodel:\n  provider: deepseek-official\n  name: first-model\n",
+        )
+        .expect("config");
+        std::fs::write(
+            dir.path().join("credentials.json"),
+            r#"{"version":1,"revision":1,"values":{"DEEPSEEK_API_KEY":"sk-test"}}"#,
+        )
+        .expect("credentials");
+        let loader = ConfigLoader::new(dir.path(), "default");
+        let reloader = build_reloader(&loader, &args(None)).expect("reloader");
+
+        let provider = reloader().expect("first reload");
+        assert_eq!(provider.model(), "first-model");
+
+        // The stored selection wins over `--provider/--model`; a later write
+        // is what changes the rebuilt adapter.
+        std::fs::write(
+            dir.path().join("config.yaml"),
+            "version: 1\nmodel:\n  provider: deepseek-official\n  name: second-model\n",
+        )
+        .expect("config");
+        let provider = reloader().expect("second reload");
+        assert_eq!(provider.model(), "second-model");
+    }
+
+    #[test]
+    fn cassette_replay_has_no_settings_reloader() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let loader = ConfigLoader::new(dir.path(), "default");
+        assert!(build_reloader(&loader, &args(Some(dir.path().join("tape.json")))).is_none());
+    }
 }

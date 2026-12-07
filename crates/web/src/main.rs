@@ -201,22 +201,18 @@ struct QuestionInfo {
     options: Vec<String>,
 }
 
+type FeedListener = Closure<dyn FnMut(MessageEvent)>;
+type EventSourceListener = (EventSource, FeedListener);
+
 thread_local! {
-    static SOURCE: RefCell<Option<(EventSource, Closure<dyn FnMut(MessageEvent)>)>> =
-        const { RefCell::new(None) };
+    static SOURCE: RefCell<Option<EventSourceListener>> = const { RefCell::new(None) };
     /// Window listener that mediates between the shell and the plugin iframe.
     /// Kept alive for the whole page, because the frame is recreated per panel.
-    static PANEL_LISTENER: RefCell<Option<Closure<dyn FnMut(MessageEvent)>>> =
-        const { RefCell::new(None) };
+    static PANEL_LISTENER: RefCell<Option<FeedListener>> = const { RefCell::new(None) };
     /// Sidebar session feed (C5.4): one SSE connection per page, with its
     /// listeners kept alive next to the `EventSource`.
-    static SESSION_FEED: RefCell<
-        Option<(
-            EventSource,
-            Closure<dyn FnMut(MessageEvent)>,
-            Closure<dyn FnMut(MessageEvent)>,
-        )>,
-    > = const { RefCell::new(None) };
+    static SESSION_FEED: RefCell<Option<(EventSource, FeedListener, FeedListener)>> =
+        const { RefCell::new(None) };
 }
 
 fn main() {
@@ -1756,6 +1752,9 @@ fn push_tool_end(nodes: RwSignal<Vec<ChatNode>>, name: &str, ok: bool, content: 
     });
 }
 
+// The chat tile owns independent write-only signals; grouping them would add a
+// wrapper struct used at exactly one call site.
+#[allow(clippy::too_many_arguments)]
 fn connect_events(
     session: String,
     token: String,
@@ -2043,10 +2042,8 @@ fn ChatReasoning(
             .map(|node| node.reasoning.clone())
             .unwrap_or_default()
     };
-    let present = reasoning.clone();
-    let body = reasoning.clone();
     view! {
-        <Show when=move || !present().trim().is_empty()>
+        <Show when=move || !reasoning().trim().is_empty()>
             <details class="reasoning">
                 <summary>"Reasoning"</summary>
                 <SlotRegion
@@ -2055,7 +2052,7 @@ fn ChatReasoning(
                     context=context.clone()
                     owner_props=owner_props.clone()
                 />
-                <pre class="reasoning-text">{body}</pre>
+                <pre class="reasoning-text">{reasoning}</pre>
             </details>
         </Show>
     }

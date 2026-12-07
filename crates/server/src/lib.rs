@@ -6,10 +6,11 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::hash::{Hash, Hasher};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
+use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 mod models_api;
 
@@ -86,10 +87,33 @@ struct SessionListCache {
     summaries: Vec<dshr_session::SessionSummary>,
 }
 
+/// Rebuilds the live provider from `config.yaml`, `models.yaml` and
+/// `credentials.json`.
+///
+/// The CLI owns `provider_router`, so the server receives a closure instead of
+/// depending on the CLI crate. Returning `Err` keeps the old provider alive and
+/// surfaces the message to the Settings page; the files stay written.
+pub type Reloader = Arc<dyn Fn() -> Result<Arc<dyn LlmProvider>, String> + Send + Sync>;
+
+/// Result of applying a settings write to the running provider.
+#[derive(Debug, Clone)]
+pub(crate) struct ApplyReport {
+    pub applied: bool,
+    pub active_provider: String,
+    pub apply_error: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     config: Arc<ServerConfig>,
-    provider: Arc<dyn LlmProvider>,
+    /// The provider is a replaceable slot: a turn snapshots one `Arc`, a new
+    /// turn sees whatever the last successful reload installed.
+    provider: Arc<RwLock<Arc<dyn LlmProvider>>>,
+    reloader: Option<Reloader>,
+    /// Serializes reloads: the settings writes themselves stay revision-fenced.
+    settings: Arc<Mutex<()>>,
+    /// Models-page feed: `providers` snapshots and `apply_error` diagnostics.
+    provider_events: broadcast::Sender<Value>,
     tools: Arc<ToolRegistry>,
     store: Arc<SessionStore>,
     sessions: Arc<Mutex<Option<SessionListCache>>>,
@@ -145,7 +169,10 @@ impl AppState {
         Self {
             agents,
             config: Arc::new(config),
-            provider,
+            provider: Arc::new(RwLock::new(provider)),
+            reloader: None,
+            settings: Arc::new(Mutex::new(())),
+            provider_events: broadcast::channel(64).0,
             tools,
             store,
             sessions: Arc::new(Mutex::new(None)),
@@ -154,6 +181,82 @@ impl AppState {
             assets: Arc::new(std::sync::Mutex::new(HashMap::new())),
             feed: broadcast::channel(256).0,
         }
+    }
+
+    /// The provider a new turn should use.
+    ///
+    /// A caller clones the `Arc` under a short read-lock, so an in-flight turn
+    /// keeps the adapter it started with while the next turn can pick up a
+    /// reloaded one.
+    #[must_use]
+    pub fn provider(&self) -> Arc<dyn LlmProvider> {
+        self.provider
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Installs the reloader `serve` uses for settings writes and the poller.
+    pub fn set_reloader(&mut self, reloader: Reloader) {
+        self.reloader = Some(reloader);
+    }
+
+    /// Rebuilds the provider outside the async executor and swaps it in.
+    ///
+    /// The caller must hold [`Self::settings_lock`] so two reloads cannot swap
+    /// in opposite order; settings files remain revision-fenced.
+    pub(crate) async fn reload_provider(&self) -> Result<Arc<dyn LlmProvider>, String> {
+        let Some(reloader) = self.reloader.clone() else {
+            // Callers that construct `AppState` directly (tests, embeddings)
+            // own the provider; there is nothing to rebuild.
+            return Ok(self.provider());
+        };
+        let provider = tokio::task::spawn_blocking(move || reloader())
+            .await
+            .map_err(|error| format!("provider reload task: {error}"))??;
+        *self
+            .provider
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::clone(&provider);
+        Ok(provider)
+    }
+
+    pub(crate) async fn settings_lock(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        Arc::clone(&self.settings).lock_owned().await
+    }
+
+    pub(crate) fn broadcast_provider_event(&self, event: Value) {
+        // No subscribers is the normal case when the Settings tab is closed.
+        let _ = self.provider_events.send(event);
+    }
+
+    /// Watches the three settings files for external edits.
+    ///
+    /// `serve` starts this only when a reloader exists and
+    /// `DSHR_SETTINGS_POLL_MS` is not `0`. The interval is deliberately coarse:
+    /// the feed is a convenience, not a filesystem journal.
+    pub fn spawn_settings_watch(&self, interval: Duration) {
+        if self.reloader.is_none() {
+            return;
+        }
+        let state = self.clone();
+        let home = state.config.home.clone();
+        tokio::spawn(async move {
+            let mut seen = settings_fingerprint(&home);
+            let mut ticker = tokio::time::interval(interval.max(Duration::from_millis(10)));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            // The first tick is immediate; the snapshot was taken just above.
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                let next = settings_fingerprint(&home);
+                if next == seen {
+                    continue;
+                }
+                seen = next;
+                models_api::apply_settings(&state).await;
+            }
+        });
     }
 
     /// Session summaries from the warm cache, or one metadata-only scan.
@@ -208,6 +311,51 @@ impl AppState {
                 .or_insert_with(|| Arc::new(Runtime::new())),
         )
     }
+}
+
+/// `mtime` and length of one settings file; missing files share a stamp.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct FileStamp {
+    modified: u128,
+    len: u64,
+}
+
+fn file_stamp(path: &FsPath) -> FileStamp {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return FileStamp::default();
+    };
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |duration| duration.as_nanos());
+    FileStamp {
+        modified,
+        len: metadata.len(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct SettingsFingerprint {
+    config: FileStamp,
+    models: FileStamp,
+    credentials: FileStamp,
+}
+
+fn settings_fingerprint(home: &FsPath) -> SettingsFingerprint {
+    SettingsFingerprint {
+        config: file_stamp(&home.join("config.yaml")),
+        models: file_stamp(&dshr_config::models::ModelsDocument::path(home)),
+        credentials: file_stamp(&dshr_config::credentials::CredentialsDocument::path(home)),
+    }
+}
+
+fn settings_poll_interval() -> Duration {
+    let millis = std::env::var("DSHR_SETTINGS_POLL_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(2_000);
+    Duration::from_millis(millis)
 }
 
 struct Runtime {
@@ -466,6 +614,7 @@ pub fn router(state: AppState) -> Router {
             get(get_search_config).post(set_search_config),
         )
         .route("/v1/config/providers", get(models_api::get_providers))
+        .route("/v1/config/providers/events", get(provider_events_feed))
         .route(
             "/v1/config/providers/discover",
             post(models_api::discover_provider),
@@ -544,8 +693,24 @@ pub fn router(state: AppState) -> Router {
 }
 
 pub async fn serve(
+    config: ServerConfig,
+    provider: Arc<dyn LlmProvider>,
+    tools: Arc<ToolRegistry>,
+    store: Arc<SessionStore>,
+) -> Result<(), String> {
+    serve_with_reloader(config, provider, None, tools, store).await
+}
+
+/// [`serve`] with live settings application.
+///
+/// `reloader` rebuilds the provider after a Models write or an external file
+/// change; `DSHR_SETTINGS_POLL_MS` controls the poller (default 2000 ms,
+/// `0` disables). Without a reloader the server keeps the startup provider,
+/// which is what tests and embeddings want.
+pub async fn serve_with_reloader(
     mut config: ServerConfig,
     provider: Arc<dyn LlmProvider>,
+    reloader: Option<Reloader>,
     tools: Arc<ToolRegistry>,
     store: Arc<SessionStore>,
 ) -> Result<(), String> {
@@ -555,7 +720,14 @@ pub async fn serve(
         config.internal_token = Some(uuid::Uuid::new_v4().to_string());
     }
     let internal_token = config.internal_token.clone().unwrap_or_default();
-    let state = AppState::new(config, provider, tools, store);
+    let mut state = AppState::new(config, provider, tools, store);
+    if let Some(reloader) = reloader {
+        state.set_reloader(reloader);
+        let interval = settings_poll_interval();
+        if !interval.is_zero() {
+            state.spawn_settings_watch(interval);
+        }
+    }
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .map_err(|error| format!("bind {bind}: {error}"))?;
@@ -1065,14 +1237,15 @@ async fn get_model_config(
         .as_str()
         .filter(|value| !value.trim().is_empty())
         .map(str::to_owned);
+    let active = state.provider();
     Ok(Json(json!({
         "provider": provider,
-        "active_provider": state.provider.name(),
-        "model": state.provider.model(),
+        "active_provider": active.name(),
+        "model": active.model(),
         "base_url": base_url,
         "reasoning_effort": reasoning_effort,
         "routes": PROVIDER_ROUTES,
-        "note": "credentials are read from the environment; a route or model change needs a restart",
+        "note": "credentials are read from the environment; a route, model or key change applies without a restart",
     })))
 }
 
@@ -1147,9 +1320,14 @@ async fn set_model_config(
     };
     write_user_config(&state.config.home, &config)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let apply = models_api::apply_settings(&state).await;
     Ok(Json(json!({
         "ok": true,
-        "restart_required": true,
+        // Kept for older clients; live reload means a restart is never needed.
+        "restart_required": false,
+        "applied": apply.applied,
+        "active_provider": apply.active_provider,
+        "apply_error": apply.apply_error,
         "provider": config["model"]["provider"],
         "model": config["model"]["name"],
         "reasoning_effort": config["model"]["reasoning_effort"],
@@ -2041,6 +2219,42 @@ async fn session_feed(
     Ok(Sse::new(session_feed_stream(state.feed.subscribe())).keep_alive(KeepAlive::default()))
 }
 
+/// Models-page live feed: `providers` snapshots, `apply_error` diagnostics and
+/// a `resync` marker when a slow listener missed events.
+async fn provider_events_feed(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>>, StatusCode> {
+    authorize(&state, &headers, query.get("token").map(String::as_str))?;
+    Ok(
+        Sse::new(provider_feed_stream(state.provider_events.subscribe()))
+            .keep_alive(KeepAlive::default()),
+    )
+}
+
+fn provider_feed_stream(
+    mut receiver: broadcast::Receiver<Value>,
+) -> impl futures_util::Stream<Item = Result<Event, Infallible>> {
+    async_stream::stream! {
+        loop {
+            match receiver.recv().await {
+                Ok(value) => {
+                    let name = value
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("providers");
+                    yield Ok(Event::default().event(name).data(value.to_string()));
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    yield Ok(Event::default().event("resync").data("{\"reason\":\"lagged\"}"));
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    }
+}
+
 /// One stream shape for both feeds: `session` frames plus a `resync` marker when
 /// a slow listener missed events, so it can hydrate again.
 fn session_feed_stream(
@@ -2874,8 +3088,8 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
     // The Desktop shell sets the marker on the server it spawns: its own
     // Settings window owns the account/key surface, so the web onboarding and
     // welcome notice stay out of the way.
-    let desktop = std::env::var("DSHR_DESKTOP")
-        .is_ok_and(|value| !value.is_empty() && value != "0");
+    let desktop =
+        std::env::var("DSHR_DESKTOP").is_ok_and(|value| !value.is_empty() && value != "0");
     let credential_onboarding = config["ui"]["credential_onboarding"]
         .as_bool()
         .unwrap_or(true);
@@ -2900,9 +3114,10 @@ async fn create_session(
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&state, &headers, None)?;
     let cwd = state.config.workspace.display().to_string();
+    let provider = state.provider();
     let mut session = state
         .store
-        .create(state.provider.name(), state.provider.model(), &cwd)
+        .create(provider.name(), provider.model(), &cwd)
         .map_err(not_found)?;
     if let Some(title) = &body.title {
         session = state
@@ -3018,18 +3233,21 @@ async fn start_turn(
         return Err(StatusCode::CONFLICT);
     }
 
+    // One adapter instance serves this turn even if Settings reloads another
+    // one while the turn is running.
+    let provider = state.provider();
     if state.config.auto_title
         && session.header.title.is_none()
-        && !matches!(state.provider.name(), "replay" | "scripted" | "mock")
+        && !matches!(provider.name(), "replay" | "scripted" | "mock")
     {
-        let provider = Arc::clone(&state.provider);
+        let title_provider = Arc::clone(&provider);
         let store = Arc::clone(&state.store);
         let title_state = state.clone();
         let title_session = id.clone();
         let title_prompt = body.prompt.clone();
         tokio::spawn(async move {
             if let Ok(Some(title)) =
-                dshr_agent::generate_title(provider.as_ref(), &title_prompt).await
+                dshr_agent::generate_title(title_provider.as_ref(), &title_prompt).await
             {
                 let _ = store.set_title(&title_session, &title);
                 publish_session(&title_state, &title_session).await;
@@ -3058,13 +3276,14 @@ async fn start_turn(
         budget: None,
     };
     let mut agent = Agent::new(
-        Arc::clone(&state.provider),
+        Arc::clone(&provider),
         Arc::clone(&state.tools),
         Arc::clone(&state.store),
         session,
         policy,
         agent_config,
     );
+    let live_model = provider.model().to_owned();
 
     let session_id = id.clone();
     let tx = runtime.tx.clone();
@@ -3085,7 +3304,7 @@ async fn start_turn(
             .open(&session_id)
             .ok()
             .and_then(|session| session.header.title.clone());
-        live.model = Some(turn_state.provider.name().to_owned());
+        live.model = Some(live_model);
         let _agent_guard = agents.register(live);
         let observer = BroadcastObserver {
             tx: tx.clone(),
@@ -3158,9 +3377,10 @@ async fn rpc(
         "session.create" => {
             let title = request.params["title"].as_str();
             let cwd = state.config.workspace.display().to_string();
+            let provider = state.provider();
             state
                 .store
-                .create(state.provider.name(), state.provider.model(), &cwd)
+                .create(provider.name(), provider.model(), &cwd)
                 .and_then(|session| match title {
                     Some(title) => state.store.set_title(session.header.id.as_str(), title),
                     None => Ok(session),

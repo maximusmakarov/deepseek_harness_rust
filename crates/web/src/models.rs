@@ -12,11 +12,23 @@ use leptos::prelude::*;
 use dshr_i18n::{Lang, ModelsLabels};
 
 use crate::SlotRegion;
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::spawn_local;
+use web_sys::{EventSource, MessageEvent};
+
+type FeedListener = Closure<dyn FnMut(MessageEvent)>;
+type ProviderFeed = (EventSource, FeedListener, FeedListener, FeedListener);
+
+thread_local! {
+    /// One Models live feed per page; remounting the section replaces it.
+    static MODELS_FEED: RefCell<Option<ProviderFeed>> = const { RefCell::new(None) };
+}
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 struct ActiveSelection {
@@ -109,6 +121,9 @@ struct ProviderRow {
     key_reference: String,
     #[serde(default)]
     key_reference_source: String,
+    /// Variables the runtime tries after the effective key reference.
+    #[serde(default)]
+    key_env_fallbacks: Vec<String>,
     /// The variable a missing key names, when the reference is confirmed absent.
     #[serde(default)]
     missing_variable: Option<String>,
@@ -948,18 +963,30 @@ fn offered_levels(levels: &[String]) -> Vec<String> {
         .collect()
 }
 
-pub(crate) async fn send(
+/// A failed request with its HTTP status, so the page can tell a revision
+/// conflict (`409`) from an ordinary validation or transport failure.
+pub(crate) struct HttpFailure {
+    pub status: u16,
+    pub message: String,
+}
+
+pub(crate) async fn send_with_status(
     method: &str,
     path: &str,
     token: &str,
     body: Option<&Value>,
-) -> Result<Value, String> {
+) -> Result<Value, HttpFailure> {
     let request = match method {
         "GET" => Request::get(path),
         "PUT" => Request::put(path),
         "DELETE" => Request::delete(path),
         "POST" => Request::post(path),
-        _ => return Err(format!("unsupported method {method}")),
+        _ => {
+            return Err(HttpFailure {
+                status: 0,
+                message: format!("unsupported method {method}"),
+            });
+        }
     };
     let request = request.header("Authorization", &format!("Bearer {token}"));
     let response = match body {
@@ -967,13 +994,19 @@ pub(crate) async fn send(
             request
                 .header("Content-Type", "application/json")
                 .json(body)
-                .map_err(|error| error.to_string())?
+                .map_err(|error| HttpFailure {
+                    status: 0,
+                    message: error.to_string(),
+                })?
                 .send()
                 .await
         }
         None => request.send().await,
     }
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| HttpFailure {
+        status: 0,
+        message: error.to_string(),
+    })?;
     let status = response.status();
     let text = response.text().await.unwrap_or_default();
     let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
@@ -982,9 +1015,36 @@ pub(crate) async fn send(
             .as_str()
             .map(str::to_owned)
             .unwrap_or_else(|| format!("HTTP {status}"));
-        return Err(message);
+        return Err(HttpFailure { status, message });
     }
     Ok(value)
+}
+
+pub(crate) async fn send(
+    method: &str,
+    path: &str,
+    token: &str,
+    body: Option<&Value>,
+) -> Result<Value, String> {
+    send_with_status(method, path, token, body)
+        .await
+        .map_err(|failure| failure.message)
+}
+
+/// Surfaces `applied: false` from a write response without treating the saved
+/// settings as lost.
+fn set_apply_error(signal: &RwSignal<String>, answer: &Value) {
+    if answer["applied"].as_bool() == Some(false) {
+        signal.set(
+            answer["apply_error"]
+                .as_str()
+                .filter(|message| !message.is_empty())
+                .unwrap_or("the saved settings could not be applied")
+                .to_owned(),
+        );
+    } else {
+        signal.set(String::new());
+    }
 }
 
 fn credential_dot(row: &ProviderRow, lang: Lang) -> (&'static str, &'static str) {
@@ -1013,6 +1073,52 @@ fn protocol_label(protocol: &str, lang: Lang) -> &'static str {
         "openai-chat" => labels.openai_chat_completions,
         _ => labels.custom_protocol,
     }
+}
+
+/// Variables the runtime falls back to after the effective key reference.
+///
+/// Mirrors `provider_router::read_secret`: the hint only promises variables the
+/// adapter actually reads, and hides the reference already shown above it.
+fn fallback_env(protocol: &str, reference: &str) -> Vec<&'static str> {
+    let candidates: &[&'static str] = match protocol {
+        "anthropic-messages" => &["DEEPSEEK_API_KEY", "DSH_DEEPSEEK_TOKEN"],
+        "openai-chat" => &["OPENAI_API_KEY", "ROUTERAI_API_KEY"],
+        _ => &[],
+    };
+    candidates
+        .iter()
+        .copied()
+        .filter(|name| *name != reference)
+        .collect()
+}
+
+/// Applies a live snapshot without moving the revision backwards.
+///
+/// The model document and the credentials document have separate revisions, so
+/// a newer credentials state must be accepted even when the profile revision is
+/// unchanged. The open editor draft lives in another signal and is untouched.
+fn merge_snapshot(
+    current: Option<ModelsSnapshot>,
+    incoming: ModelsSnapshot,
+) -> Option<ModelsSnapshot> {
+    match current {
+        Some(current)
+            if (incoming.revision, incoming.credentials_revision)
+                < (current.revision, current.credentials_revision) =>
+        {
+            Some(current)
+        }
+        _ => Some(incoming),
+    }
+}
+
+/// One `providers` feed frame: `{"type":"providers","snapshot":{...}}`.
+fn parse_provider_snapshot(data: &str) -> Option<ModelsSnapshot> {
+    let value: Value = serde_json::from_str(data).ok()?;
+    if value["type"].as_str() != Some("providers") {
+        return None;
+    }
+    serde_json::from_value(value["snapshot"].clone()).ok()
 }
 
 /// The conventional key reference for a route: `<ROUTE>_API_KEY`.
@@ -1091,6 +1197,9 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
     let labels = Signal::derive(move || lang.get().models_labels());
     let snapshot = RwSignal::new(None::<ModelsSnapshot>);
     let error = RwSignal::new(String::new());
+    // A failed live reload: the saved settings stay on disk and the old
+    // provider keeps serving.
+    let apply_error = RwSignal::new(String::new());
     let status = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let editing = RwSignal::new(None::<ProviderDraft>);
@@ -1157,7 +1266,9 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
             match send("GET", "/v1/config/providers", &value, None).await {
                 Ok(answer) => match serde_json::from_value::<ModelsSnapshot>(answer) {
                     Ok(parsed) => {
-                        snapshot.set(Some(parsed));
+                        snapshot.update(|current| {
+                            *current = merge_snapshot(current.take(), parsed);
+                        });
                         error.set(String::new());
                     }
                     Err(problem) => {
@@ -1173,6 +1284,73 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
         });
     };
     Effect::new(move |_| load());
+
+    // Live Models refresh: the server pushes a snapshot after every applied
+    // write and after an external edit was reloaded. The open editor draft is
+    // a separate signal, so a push never discards typed changes.
+    MODELS_FEED.with(|slot| {
+        if let Some((source, ..)) = slot.borrow_mut().take() {
+            source.close();
+        }
+    });
+    on_cleanup(|| {
+        MODELS_FEED.with(|slot| {
+            if let Some((source, ..)) = slot.borrow_mut().take() {
+                source.close();
+            }
+        });
+    });
+    let feed_token = token.get_untracked();
+    if !feed_token.is_empty() {
+        let url = format!(
+            "/v1/config/providers/events?token={}",
+            js_sys::encode_uri_component(&feed_token)
+        );
+        if let Ok(source) = EventSource::new(&url) {
+            let on_providers = Closure::<dyn FnMut(MessageEvent)>::new(
+                move |event: MessageEvent| {
+                    let Some(data) = event.data().as_string() else {
+                        return;
+                    };
+                    let Some(parsed) = parse_provider_snapshot(&data) else {
+                        return;
+                    };
+                    snapshot.update(|current| {
+                        *current = merge_snapshot(current.take(), parsed);
+                    });
+                    apply_error.set(String::new());
+                },
+            );
+            let on_apply_error = Closure::<dyn FnMut(MessageEvent)>::new(
+                move |event: MessageEvent| {
+                    let data = event.data().as_string().unwrap_or_default();
+                    let message = serde_json::from_str::<Value>(&data)
+                        .ok()
+                        .and_then(|value| value["error"].as_str().map(str::to_owned))
+                        .unwrap_or_else(|| labels.get().apply_failed.to_owned());
+                    apply_error.set(message);
+                },
+            );
+            let on_resync = Closure::<dyn FnMut(MessageEvent)>::new(move |_event: MessageEvent| {
+                load();
+            });
+            let _ = source.add_event_listener_with_callback(
+                "providers",
+                on_providers.as_ref().unchecked_ref(),
+            );
+            let _ = source.add_event_listener_with_callback(
+                "apply_error",
+                on_apply_error.as_ref().unchecked_ref(),
+            );
+            let _ = source.add_event_listener_with_callback(
+                "resync",
+                on_resync.as_ref().unchecked_ref(),
+            );
+            MODELS_FEED.with(|slot| {
+                *slot.borrow_mut() = Some((source, on_providers, on_apply_error, on_resync));
+            });
+        }
+    }
 
     let save = move || {
         let Some(mut draft) = editing.get_untracked() else {
@@ -1268,8 +1446,15 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                 let path = format!(
                     "/v1/credentials/{key_reference}?expected_revision={credentials_revision}"
                 );
-                if let Err(message) = send("DELETE", &path, &value, None).await {
-                    card_error.set(message);
+                if let Err(failure) = send_with_status("DELETE", &path, &value, None).await {
+                    if failure.status == 409 {
+                        load();
+                        card_error.set(
+                            lang.get_untracked().models_conflict_reloaded(&failure.message),
+                        );
+                    } else {
+                        card_error.set(failure.message);
+                    }
                     busy.set(false);
                     return;
                 }
@@ -1282,7 +1467,7 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                     }
                 });
             }
-            match send(
+            match send_with_status(
                 "PUT",
                 &format!("/v1/config/providers/{route}"),
                 &value,
@@ -1290,13 +1475,13 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
             )
             .await
             {
-                Ok(_) => {
+                Ok(answer) => {
                     if !removal && !typed_key.is_empty() {
                         let key_body = json!({
                             "value": typed_key,
                             "expected_revision": credentials_revision,
                         });
-                        if let Err(message) = send(
+                        match send_with_status(
                             "PUT",
                             &format!("/v1/credentials/{key_reference}"),
                             &value,
@@ -1304,17 +1489,32 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                         )
                         .await
                         {
-                            card_error.set(
-                                lang.get_untracked()
-                                    .models_profile_saved_key_failed(&message),
-                            );
-                            load();
-                            busy.set(false);
-                            return;
+                            Ok(answer) => set_apply_error(&apply_error, &answer),
+                            Err(failure) => {
+                                if failure.status == 409 {
+                                    load();
+                                    card_error.set(
+                                        lang.get_untracked()
+                                            .models_conflict_reloaded(&failure.message),
+                                    );
+                                } else {
+                                    card_error.set(
+                                        lang.get_untracked()
+                                            .models_profile_saved_key_failed(&failure.message),
+                                    );
+                                }
+                                load();
+                                busy.set(false);
+                                return;
+                            }
                         }
+                    } else {
+                        set_apply_error(&apply_error, &answer);
                     }
                     busy.set(false);
                     status.set(lang.get_untracked().models_saved_route(&route));
+                    // A `409` never reaches this branch: it keeps the draft
+                    // open after reloading the newer revision.
                     editing.set(None);
                     candidates.set(None);
                     candidate_checked.set(std::collections::BTreeSet::new());
@@ -1322,14 +1522,22 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                     error.set(String::new());
                     load();
                 }
-                Err(message) => {
-                    if removal {
+                Err(failure) => {
+                    // A conflict means another tab (or an external edit) moved
+                    // the revision: reload the snapshot and keep this draft so
+                    // the user can save again against the new revision.
+                    if failure.status == 409 {
+                        load();
+                        card_error.set(
+                            lang.get_untracked().models_conflict_reloaded(&failure.message),
+                        );
+                    } else if removal {
                         card_error.set(
                             lang.get_untracked()
-                                .models_key_removed_profile_failed(&message),
+                                .models_key_removed_profile_failed(&failure.message),
                         );
                     } else {
-                        card_error.set(message);
+                        card_error.set(failure.message);
                     }
                 }
             }
@@ -1346,15 +1554,25 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
         busy.set(true);
         spawn_local(async move {
             let path = format!("/v1/config/providers/{route}?expected_revision={revision}");
-            match send("DELETE", &path, &value, None).await {
-                Ok(_) => {
+            match send_with_status("DELETE", &path, &value, None).await {
+                Ok(answer) => {
                     busy.set(false);
+                    set_apply_error(&apply_error, &answer);
                     status.set(lang.get_untracked().models_route_removed(&route));
                     confirm.set(None);
                     error.set(String::new());
                     load();
                 }
-                Err(message) => error.set(message),
+                Err(failure) => {
+                    if failure.status == 409 {
+                        load();
+                        error.set(
+                            lang.get_untracked().models_conflict_reloaded(&failure.message),
+                        );
+                    } else {
+                        error.set(failure.message);
+                    }
+                }
             }
             busy.set(false);
         });
@@ -1374,9 +1592,10 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
         busy.set(true);
         spawn_local(async move {
             let body = serde_json::to_value(body).unwrap_or(Value::Null);
-            match send("POST", "/v1/config/model", &value, Some(&body)).await {
-                Ok(_) => {
+            match send_with_status("POST", "/v1/config/model", &value, Some(&body)).await {
+                Ok(answer) => {
                     let current = lang.get_untracked();
+                    set_apply_error(&apply_error, &answer);
                     let effort = reasoning_effort
                         .map(|level| current.models_reasoning_suffix(&level))
                         .unwrap_or_default();
@@ -1385,7 +1604,16 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                     error.set(String::new());
                     load();
                 }
-                Err(message) => error.set(message),
+                Err(failure) => {
+                    if failure.status == 409 {
+                        load();
+                        error.set(
+                            lang.get_untracked().models_conflict_reloaded(&failure.message),
+                        );
+                    } else {
+                        error.set(failure.message);
+                    }
+                }
             }
             busy.set(false);
         });
@@ -1533,10 +1761,17 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
             {move || (!error.get().is_empty()).then(|| view! {
                 <p class="models-error" role="alert">{move || error.get()}</p>
             })}
+            {move || (!apply_error.get().is_empty()).then(|| view! {
+                <p class="models-error" role="status">
+                    <strong>{move || labels.get().apply_failed}</strong>
+                    " · "
+                    {move || apply_error.get()}
+                </p>
+            })}
             {move || {
                 // The control belongs to the active model only: it edits the
                 // stored selection in config.yaml, which the running server
-                // resolved once at start-up.
+                // resolves live.
                 let selected = snapshot.get()?;
                 let route = selected.active.provider.clone();
                 let model = selected.active.model.clone();
@@ -1573,7 +1808,6 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                 <option value=level.clone()>{level.clone()}</option>
                             }).collect_view()}
                         </select>
-                        <p class="tool">{move || labels.get().applies_after_restart}</p>
                     </div>
                 })
             }}
@@ -1738,6 +1972,7 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                     draft.default_base_url.clone().unwrap_or_default()
                 };
                 let default_key = draft.default_api_key_env.clone().unwrap_or_default();
+                let fallback_key = default_key.clone();
                 view! {
                     <div class="models-row models-editor-card" data-provider=editor_id.clone()>
                         <div class="models-row-head">
@@ -1828,6 +2063,24 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                     &reference,
                                     &draft.key_reference_source,
                                 )
+                            }}</p>
+                            <p class="tool">{move || {
+                                let Some(draft) = editing.get() else {
+                                    return String::new();
+                                };
+                                let reference = if !draft.api_key_env.trim().is_empty() {
+                                    draft.api_key_env.clone()
+                                } else if !fallback_key.trim().is_empty() {
+                                    fallback_key.clone()
+                                } else {
+                                    derive_key_ref(&draft.id)
+                                };
+                                let fallbacks = fallback_env(&draft.protocol, &reference);
+                                if fallbacks.is_empty() {
+                                    String::new()
+                                } else {
+                                    lang.get_untracked().models_key_fallbacks(&fallbacks.join(", "))
+                                }
                             }}</p>
                             <span class="tool">{move || labels.get().value_lives_in_credentials}</span>
                         </div>
@@ -2733,11 +2986,11 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                 let (title, body) = match &action {
                     ConfirmAction::Provider { name, .. } => (
                         labels.get().delete_provider.to_owned(),
-                        lang.get_untracked().models_delete_provider_confirm(&name),
+                        lang.get_untracked().models_delete_provider_confirm(name),
                     ),
                     ConfirmAction::Model { name, model_id, .. } => (
                         labels.get().delete_model.to_owned(),
-                        lang.get_untracked().models_delete_model_confirm(&model_id, &name),
+                        lang.get_untracked().models_delete_model_confirm(model_id, name),
                     ),
                 };
                 let action_for_delete = action.clone();
@@ -3148,6 +3401,64 @@ mod tests {
         );
         assert_eq!(derive_key_ref("my_gateway"), "MY_GATEWAY_API_KEY");
         assert_eq!(derive_key_ref("a.b c"), "A_B_C_API_KEY");
+    }
+
+    #[test]
+    fn fallback_hints_name_only_variables_the_adapter_reads() {
+        assert_eq!(
+            fallback_env("anthropic-messages", "DSH_DEEPSEEK_TOKEN"),
+            vec!["DEEPSEEK_API_KEY"]
+        );
+        assert_eq!(
+            fallback_env("openai-chat", "ROUTERAI_API_KEY"),
+            vec!["OPENAI_API_KEY"]
+        );
+        assert!(fallback_env("unknown-protocol", "X_API_KEY").is_empty());
+    }
+
+    #[test]
+    fn live_snapshots_never_move_the_revision_backwards() {
+        let current = ModelsSnapshot {
+            revision: 3,
+            credentials_revision: 2,
+            ..ModelsSnapshot::default()
+        };
+        let older = ModelsSnapshot {
+            revision: 2,
+            credentials_revision: 2,
+            ..ModelsSnapshot::default()
+        };
+        assert_eq!(
+            merge_snapshot(Some(current.clone()), older.clone())
+                .expect("snapshot")
+                .revision,
+            3
+        );
+        // The credentials document has its own revision: a key write must not
+        // be dropped just because no profile changed.
+        let newer_credentials = ModelsSnapshot {
+            revision: 3,
+            credentials_revision: 3,
+            ..ModelsSnapshot::default()
+        };
+        assert_eq!(
+            merge_snapshot(Some(current), newer_credentials)
+                .expect("snapshot")
+                .credentials_revision,
+            3
+        );
+        assert_eq!(merge_snapshot(None, older).expect("snapshot").revision, 2);
+    }
+
+    #[test]
+    fn provider_feed_frames_parse_only_the_snapshot_shape() {
+        let data = r#"{"type":"providers","snapshot":{"revision":4,"credentials_revision":1,"active":{"provider":"openai","model":"m"},"providers":[{"id":"openai","key_env_fallbacks":["OPENAI_API_KEY"]}]}}"#;
+        let parsed = parse_provider_snapshot(data).expect("snapshot");
+        assert_eq!(parsed.revision, 4);
+        assert_eq!(parsed.active.model, "m");
+        assert_eq!(parsed.providers[0].key_env_fallbacks, vec!["OPENAI_API_KEY".to_owned()]);
+        assert!(parse_provider_snapshot(r#"{"type":"apply_error","error":"x"}"#).is_none());
+        assert!(parse_provider_snapshot("not json").is_none());
     }
 
     #[test]

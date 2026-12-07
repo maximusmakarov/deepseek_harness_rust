@@ -1,6 +1,6 @@
 # 044. Live apply настроек Models: RwLock-провайдер, reloader и события
 
-- **Статус:** Proposed (реализация — этап 6 [MODELS-PORT](../MODELS-PORT.md))
+- **Статус:** Accepted (реализовано в раунде 161; этап 6 [MODELS-PORT](../MODELS-PORT.md))
 - **Дата:** 2026-12-07
 - **Уточняет:** [043](043-reasoning-effort-wire.md) (effort живёт на конфиге соединения), [MODELS-PORT](../MODELS-PORT.md) этап 5
 - **Влияет на:** CONFIG.md, API.md, SERVER.md, PARITY.md, MODELS-PORT.md, TECH-DEBT.md, ROUNDS.md
@@ -67,9 +67,35 @@ settings-события и пересборку соединения.
    `apply_error`. Тексты «applies after restart» удаляются из UI/i18n, note в
    `GET /v1/config/providers` меняется на описание live apply.
 
+## Реализация (раунд 161)
+
+- `AppState.provider` — `Arc<RwLock<Arc<dyn LlmProvider>>>`, чтение через
+  `AppState::provider()`; в `start_turn` снимок берётся один раз, поэтому
+  turn доигрывает старым адаптером.
+- `dshr_server::Reloader` — замыкание из CLI; `serve_with_reloader` — вход
+  `dshr serve`, `serve` остаётся без reloader'а для тестов и встраивания.
+  `build_reloader` (`crates/cli/src/serve_cmd.rs`) перечитывает
+  `ConfigLoader` и отдаёт `provider_router::build`; cassette-режим reloader
+  не получает.
+- `models_api::apply_settings` берёт `settings`-mutex, пересобирает
+  провайдера в `spawn_blocking`, меняет слот и рассылает snapshot или
+  `apply_error`. Его вызывают `POST /v1/config/model`,
+  `PUT/DELETE /v1/config/providers/{id}` и `PUT/DELETE /v1/credentials/{reference}`.
+- `AppState::spawn_settings_watch` сравнивает `(mtime, len)` `config.yaml`,
+  `models.yaml`, `credentials.json`; интервал — `DSHR_SETTINGS_POLL_MS`
+  (по умолчанию 2000 мс, `0` выключает).
+- `GET /v1/config/providers/events?token=…` — SSE под тем же bearer-token;
+  события `providers`, `apply_error`, `resync`.
+- Web-секция подписана на поток, применяет snapshot только при неубывающей
+  `(revision, credentials_revision)`, не трогает `editing`-draft; `409`
+  перезагружает snapshot и оставляет карточку открытой.
+- R12: строка отдаёт `key_env_fallbacks` — исторические переменные, которые
+  `provider_router::read_secret` пробует после эффективной ссылки; UI
+  показывает их рядом с ней.
+
 ## Последствия
 
-- Закрывается этап 5 `MODELS-PORT`: смена модели, endpoint'а, retry и ключа
+- Закрывается live apply-срез этапа 6 `MODELS-PORT` (критерий закрытия этапа 5): смена модели, endpoint'а, retry и ключа
   применяется без рестарта; при ошибке reload старое соединение продолжает
   обслуживать turn'ы.
 - `run`/`tui`/`acp`/`schedule` не меняются: они по-прежнему собирают

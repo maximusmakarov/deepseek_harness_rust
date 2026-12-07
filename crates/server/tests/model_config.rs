@@ -119,7 +119,12 @@ async fn writes_the_user_layer_and_preserves_other_keys() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["restart_required"], true);
+    // The field is kept for older clients and is now always false; these tests
+    // build `AppState` without a reloader, so the write reports no apply error.
+    assert_eq!(body["restart_required"], false);
+    assert_eq!(body["applied"], true);
+    assert!(body["active_provider"].is_string(), "{body}");
+    assert!(body["apply_error"].is_null(), "{body}");
 
     let written = std::fs::read_to_string(dir.path().join("config.yaml")).expect("config");
     let parsed: Value = serde_saphyr::from_str(&written).expect("yaml");

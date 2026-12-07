@@ -47,16 +47,17 @@ fn active_model(state: &AppState) -> (String, String, Option<String>, Option<Str
     let config = read_user_config(&state.config.home);
     // Without a persisted selection the live adapter names the route; its
     // `deepseek` alias still resolves to the catalog entry.
+    let active = state.provider();
     let provider = config["model"]["provider"]
         .as_str()
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(|| state.provider.name().to_owned());
+        .unwrap_or_else(|| active.name().to_owned());
     let model = config["model"]["name"]
         .as_str()
         .map(str::to_owned)
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| state.provider.model().to_owned());
+        .unwrap_or_else(|| active.model().to_owned());
     let base_url = config["model"]["base_url"]
         .as_str()
         .filter(|value| !value.is_empty())
@@ -149,6 +150,24 @@ fn catalog_json() -> Value {
     )
 }
 
+/// Variables the runtime would consult after the effective key reference.
+///
+/// Mirrors `provider_router::read_secret`: the adapters keep their historical
+/// fallbacks so an environment that worked before a profile existed keeps
+/// working. The effective reference itself is excluded — the page shows it
+/// separately.
+fn key_env_fallbacks(protocol: Protocol, reference: Option<&str>) -> Vec<&'static str> {
+    let candidates: &[&'static str] = match protocol {
+        Protocol::AnthropicMessages => &["DEEPSEEK_API_KEY", "DSH_DEEPSEEK_TOKEN"],
+        Protocol::OpenAiChat => &["OPENAI_API_KEY", "ROUTERAI_API_KEY"],
+    };
+    candidates
+        .iter()
+        .copied()
+        .filter(|name| Some(*name) != reference)
+        .collect()
+}
+
 /// One row of the Models page: the profile joined with catalog defaults.
 fn provider_row(
     document: &ModelsDocument,
@@ -165,6 +184,11 @@ fn provider_row(
         (route == active).then_some(config_base_url).flatten(),
     );
     let Some(resolved) = resolved else {
+        let protocol = document
+            .providers
+            .get(route)
+            .and_then(|profile| profile.protocol)
+            .or_else(|| entry.map(|entry| entry.protocol));
         return json!({
             "id": route,
             "display_name": document
@@ -172,11 +196,7 @@ fn provider_row(
                 .get(route)
                 .and_then(|profile| profile.display_name.clone())
                 .unwrap_or_else(|| route.to_owned()),
-            "protocol": document
-                .providers
-                .get(route)
-                .and_then(|profile| profile.protocol)
-                .map(|protocol| protocol.id()),
+            "protocol": protocol.map(|protocol| protocol.id()),
             "configured": configured,
             "removable": configured && !entry.is_some_and(|entry| entry.account),
             "active": route == active,
@@ -186,6 +206,9 @@ fn provider_row(
             "api_key_env": null,
             "key_reference": credentials::derive_reference(route),
             "key_reference_source": "derived",
+            "key_env_fallbacks": protocol
+                .map(|protocol| key_env_fallbacks(protocol, None))
+                .unwrap_or_default(),
             "missing_variable": Value::Null,
             "credential_configured": null,
             "credential_masked": null,
@@ -228,6 +251,7 @@ fn provider_row(
     // configured one or an unknown route has no hint to give.
     let missing_variable = (credential_configured == Some(false)).then(|| key_reference.clone());
     let account = resolved.account;
+    let key_env_fallbacks = key_env_fallbacks(resolved.protocol, reference);
     let models = resolved
         .models
         .iter()
@@ -246,6 +270,7 @@ fn provider_row(
         "api_key_env": resolved.api_key_env,
         "key_reference": key_reference,
         "key_reference_source": key_reference_source,
+        "key_env_fallbacks": key_env_fallbacks,
         "missing_variable": missing_variable,
         "credential_configured": credential_configured,
         "credential_masked": credential_masked,
@@ -266,18 +291,13 @@ fn provider_row(
     })
 }
 
-/// `GET /v1/config/providers`: the catalog, the active selection, and every
-/// configured row (the active route appears even before it has a profile).
-pub async fn get_providers(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, ApiError> {
-    authorized(&state, &headers)?;
+/// The Models page snapshot, shared by `GET` and the live feed.
+pub(crate) fn providers_snapshot(state: &AppState) -> Result<Value, ApiError> {
     let (document, profile_errors) =
         ModelsDocument::load_lenient(&state.config.home).map_err(|error| models_error(&error))?;
     let credentials_document = CredentialsDocument::load(&state.config.home)
         .map_err(|failure| credentials_error(&failure))?;
-    let (active, model, config_base_url, reasoning_effort) = active_model(&state);
+    let (active, model, config_base_url, reasoning_effort) = active_model(state);
     let configured_active = (!active.is_empty()).then_some(active.as_str());
     let routes = document.visible_routes(configured_active);
     let rows: Vec<Value> = routes
@@ -302,7 +322,7 @@ pub async fn get_providers(
             Some(row)
         })
         .collect();
-    Ok(Json(json!({
+    Ok(json!({
         "revision": document.revision,
         "credentials_revision": credentials_document.revision,
         "writable": true,
@@ -314,8 +334,64 @@ pub async fn get_providers(
         "catalog": catalog_json(),
         "providers": rows,
         "welcome_version": document.welcome_version,
-        "note": "A saved profile or model list applies to `dshr serve` after a restart.",
-    })))
+        "note": "A saved profile, model list or key applies to the running `dshr serve` without a restart.",
+    }))
+}
+
+/// `GET /v1/config/providers`: the catalog, the active selection, and every
+/// configured row (the active route appears even before it has a profile).
+pub async fn get_providers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    authorized(&state, &headers)?;
+    Ok(Json(providers_snapshot(&state)?))
+}
+
+/// Rebuilds the provider after a settings write and broadcasts the result.
+///
+/// The settings files are already committed when this runs: a failed reload
+/// keeps the old provider alive and reports `applied: false`, it never rolls
+/// the write back.
+pub(crate) async fn apply_settings(state: &AppState) -> crate::ApplyReport {
+    let _guard = state.settings_lock().await;
+    match state.reload_provider().await {
+        Ok(provider) => {
+            let report = crate::ApplyReport {
+                applied: true,
+                active_provider: provider.name().to_owned(),
+                apply_error: None,
+            };
+            match providers_snapshot(state) {
+                Ok(snapshot) => state.broadcast_provider_event(json!({
+                    "type": "providers",
+                    "snapshot": snapshot,
+                })),
+                Err((_, Json(body))) => {
+                    let message = body["error"]
+                        .as_str()
+                        .unwrap_or("could not read the saved settings")
+                        .to_owned();
+                    state.broadcast_provider_event(json!({
+                        "type": "apply_error",
+                        "error": message,
+                    }));
+                }
+            }
+            report
+        }
+        Err(error) => {
+            state.broadcast_provider_event(json!({
+                "type": "apply_error",
+                "error": error.clone(),
+            }));
+            crate::ApplyReport {
+                applied: false,
+                active_provider: state.provider().name().to_owned(),
+                apply_error: Some(error),
+            }
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -441,10 +517,14 @@ pub async fn put_provider(
     let saved = trial
         .save_preserving(&state.config.home, expected)
         .map_err(|error| models_error(&error))?;
+    let apply = apply_settings(&state).await;
     Ok(Json(json!({
         "ok": true,
         "revision": saved.revision,
         "provider": route,
+        "applied": apply.applied,
+        "active_provider": apply.active_provider,
+        "apply_error": apply.apply_error,
     })))
 }
 
@@ -791,11 +871,15 @@ pub async fn store_credential(
         body.expected_revision,
     )
     .map_err(|failure| credentials_error(&failure))?;
+    let apply = apply_settings(&state).await;
     Ok(Json(json!({
         "ok": true,
         "revision": saved.revision,
         "reference": reference,
         "masked": credentials::mask(&body.value),
+        "applied": apply.applied,
+        "active_provider": apply.active_provider,
+        "apply_error": apply.apply_error,
     })))
 }
 
@@ -816,10 +900,14 @@ pub async fn delete_credential(
     let saved =
         CredentialsDocument::remove(&state.config.home, &reference, query.expected_revision)
             .map_err(|failure| credentials_error(&failure))?;
+    let apply = apply_settings(&state).await;
     Ok(Json(json!({
         "ok": true,
         "revision": saved.revision,
         "reference": reference,
+        "applied": apply.applied,
+        "active_provider": apply.active_provider,
+        "apply_error": apply.apply_error,
     })))
 }
 
@@ -865,9 +953,13 @@ pub async fn delete_provider(
     let saved = document
         .save_preserving(&state.config.home, query.expected_revision)
         .map_err(|error| models_error(&error))?;
+    let apply = apply_settings(&state).await;
     Ok(Json(json!({
         "ok": true,
         "revision": saved.revision,
         "provider": route,
+        "applied": apply.applied,
+        "active_provider": apply.active_provider,
+        "apply_error": apply.apply_error,
     })))
 }

@@ -2778,3 +2778,48 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Осталось: измерить эффект на реальном большом сторе; при необходимости —
   bounded list concurrency (как upstream `listConcurrency=3`); Models-порт — по
   отдельному решению.
+
+## Раунд 161 — Models: live apply, SSE и R12/R14/R15/R28–R30 (07.12.2026)
+
+- Сервер: `AppState.provider` стал `Arc<RwLock<Arc<dyn LlmProvider>>>` с
+  чтением через `AppState::provider()`; `start_turn` берёт один снимок, поэтому
+  начатый turn доигрывает старым адаптером. `dshr_server::Reloader` —
+  замыкание из CLI (сервер не зависит от `provider_router`),
+  `serve_with_reloader` — вход `dshr serve`, `serve` остаётся без reloader'а
+  для тестов/встраивания.
+- Записи, меняющие провайдера (`POST /v1/config/model`,
+  `PUT/DELETE /v1/config/providers/{id}`, `PUT/DELETE /v1/credentials/{reference}`),
+  после commit вызывают `models_api::apply_settings`: settings-mutex,
+  пересборка в `spawn_blocking`, swap слота и broadcast. Ответ несёт
+  `restart_required: false`, `applied`, `active_provider`, `apply_error`; при
+  ошибке файлы остаются записанными, старый провайдер жив.
+- `GET /v1/config/providers/events?token=…` — SSE с `providers` (свежий
+  snapshot), `apply_error` и `resync`. Поллер сравнивает `(mtime, len)`
+  `config.yaml`/`models.yaml`/`credentials.json`; интервал —
+  `DSHR_SETTINGS_POLL_MS` (2000 мс по умолчанию, `0` выключает). Cassette не
+  получает reloader.
+- CLI: `build_reloader` перечитывает `ConfigLoader` и вызывает
+  `provider_router::build`; сохранённый `config.yaml` выигрывает у
+  `--provider`/`--model`, флаги остаются fallback'ом для пустой конфигурации.
+- Web: секция Models подписана на поток, snapshot применяется только при
+  неубывающей паре `(revision, credentials_revision)` и не трогает открытый
+  `editing`-draft. `409` перезагружает snapshot и оставляет карточку
+  открытой — повторный Save идёт с новой ревизией. Ошибка `applied: false`
+  показывается отдельным баннером; `key_env_fallbacks` выводится рядом с
+  эффективной ссылкой ключа (R12).
+- R29: из `ModelsLabels`, UI и note удалены тексты «applies after restart»;
+  сообщения сохранения/активации говорят «applied/применено». Note в
+  `GET /v1/config/providers` описывает live apply.
+- R30: ADR-044 переведён в Accepted с разделом реализации; обновлены
+  API/SERVER/CONFIG/ROADMAP/TECH-DEBT/MODELS-PORT/PERF-PLAN. Новый
+  `crates/server/tests/live_reload.rs` — 5 тестов (swap, ошибка reload,
+  SSE `providers`, SSE `apply_error`, внешняя правка через поллер);
+  `crates/cli/tests/live_reload.rs` — процессный e2e: настоящий `dshr serve`
+  применяет POST модели и внешнюю правку `config.yaml` без рестарта; web —
+  тесты merge ревизий, разбора `providers`-кадра и списка фолбэков.
+- Проверки: `cargo fmt --all -- --check`, clippy для `dshr-server`,
+  `dshr-cli` и web-крейта, `live_reload` 5, `model_config` 4,
+  `provider_settings` 14, `dshr-web` 35, `dshr-i18n` 8.
+- Граница: `run`/`tui`/`acp`/`schedule` по-прежнему собирают провайдера на
+  старте; `dist` не пересобран, browser-e2e live-reload отложен вместе с
+  этапом 7.
