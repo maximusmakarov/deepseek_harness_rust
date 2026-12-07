@@ -2823,3 +2823,37 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Граница: `run`/`tui`/`acp`/`schedule` по-прежнему собирают провайдера на
   старте; `dist` не пересобран, browser-e2e live-reload отложен вместе с
   этапом 7.
+
+## Раунд 162 — Models: онбординг, слоты и закрытие порта (07.12.2026)
+
+- R5: `UiConfig.credential_onboarding` (по умолчанию `true`) и маркер
+  `DSHR_DESKTOP` отдаются в `GET /v1/health`; десктопная оболочка выставляет
+  маркер для встроенного сервера и подавляет оба first-run шага, флаг других
+  нативных оболочек выключает только шаг ключа.
+- R26: welcome и ключ переехали из секции Models в shell-компонент
+  `Onboarding` — два шага, any-usable гейт (шаг ключа пропускается, если хоть
+  один провайдер уже `usable`), «Configure later», durable
+  `welcome_version`; неудачный boot завершает шаг без диагностики поверх
+  страницы.
+- R27: `settings.models.provider-card` снова адресуется `entryKey =
+  settingsNs = route`, `settingsPath = []`; owner props несут `declared`,
+  `defaultBaseURL`, `baseURLEnv`; регион `settings.models.sign-in`
+  смонтирован глобально и доступен онбордингу. Ошибочный family-namespace
+  (`llm-deepseek`/`llm-pi-ai`) убран.
+- Этап 7: `crates/web/dist` пересобран `trunk build --release` (wasm
+  2 054 722 Б), SRI обновлён. Browser-e2e: онбординг проходит welcome → ключ,
+  ключ пишется write-only и 0600; добавлены сценарии live refresh (внешний
+  `PUT` доходит по SSE, открытый draft не сбрасывается) и `409` (SSE
+  заблокирован, конфликт перезагружает snapshot, второй Save сохраняет
+  draft) — **31/31** на хосте с nested-sandbox skip, 32/32 в обычном
+  окружении.
+- Гейты: `cargo test --workspace` (98 suites ok), doc-тесты, web-тесты 36,
+  clippy workspace + web + wasm-check, desktop 47+3 и rustfmt,
+  evals 10/10, perf budgets PASS, plugin-smoke 97/97. `cargo deny check`
+  проходит с writable `CARGO_HOME`; дефолтный `~/.cargo/advisory-dbs`
+  read-only в агентской песочнице (окружение, не код). Тесты
+  `sandbox_allows_workspace_write`, `seatbelt_confines_writes` и TUI-pty
+  пропускаются только при недоступном nested `sandbox-exec`, в CI
+  выполняются.
+- Доки: MODELS-PORT (все R ✅, этапы 5–7 ✅), ROADMAP, TECH-DEBT, PERF-PLAN,
+  CONFIG/SERVER (health и `credential_onboarding`).

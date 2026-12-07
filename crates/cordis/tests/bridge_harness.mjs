@@ -27,7 +27,7 @@ function check(label, condition, detail) {
   }
 }
 
-// The 17 shell region ids (the fallback `panel` included).
+// Shell region ids (the fallback `panel` included).
 const REGION_IDS = new Set([
   "panel",
   "settings.section",
@@ -35,6 +35,7 @@ const REGION_IDS = new Set([
   "settings.action",
   "settings.models.card",
   "settings.models.footer",
+  "settings.models.sign-in",
   "message.action",
   "chat.node",
   "chat.assistant-actions",
@@ -268,7 +269,7 @@ async function registryScenario() {
   const catalogKeys = Object.keys(catalog.slots);
   const missingRegions = catalogKeys.filter((key) => !REGION_IDS.has(dshr.slotRegion(key)));
   check(
-    "every slot-catalog key maps to one of the 17 regions",
+    "every slot-catalog key maps to a known shell region",
     catalogKeys.length === catalog.count && missingRegions.length === 0,
     missingRegions,
   );
@@ -280,7 +281,7 @@ async function registryScenario() {
     mapKeys.length,
   );
   check(
-    "the region map only uses the 17 shell region ids",
+    "the region map only uses known shell region ids",
     Object.values(dshr.SLOT_REGIONS).every((region) => REGION_IDS.has(region)) &&
       new Set(Object.values(dshr.SLOT_REGIONS)).size === REGION_IDS.size,
     [...new Set(Object.values(dshr.SLOT_REGIONS))],

@@ -22,7 +22,8 @@ search:
   api_key: null      # Brave Search для web_search; env BRAVE_SEARCH_API_KEY важнее
   base_url: null     # переопределение endpoint'а
 ui:
-  language: ru   # ru | en
+  language: ru                  # ru | en
+  credential_onboarding: true   # first-run API-key step in the web shell
 plugins:
   trusted_keys: []           # Ed25519 public keys (32-byte hex)
   cordis:                    # JS/npm plugins через node-sidecar
@@ -37,6 +38,13 @@ logging:
 `ui.language` влияет на подсказки, статусы и approval-диалог TUI, а также на
 секцию **Models** веб-UI (строки берутся из `dshr-i18n`, язык приходит из
 `GET /v1/health`). Остальные экраны веб-UI пока английские. Для CLI язык задаётся `--lang en|ru` или `DSHR_LANG`; локализованы верхнеуровневая справка, аргументы `run`/`sessions`, вывод `sessions`, `doctor`, `plugin`, `schedule`, `run`-сводка и `serve`. Часть справки по остальным командам и ошибки остаются английскими.
+
+`ui.credential_onboarding` (по умолчанию `true`) управляет только
+first-run шагом API-ключа в веб-оболочке: welcome-notice остаётся, а шаг
+ключа пропускается. Десктопная оболочка подавляет оба шага маркером
+`DSHR_DESKTOP=1`, который выставляет для встроенного сервера; её собственное
+окно входа владеет ключом. Если хотя бы один провайдер уже `usable`, шаг
+ключа не показывается.
 
 `plugins.trusted_keys` включает режим подписи WASM-плагинов. Пустой список — подписи не проверяются (подписанный плагин без ключей отклоняется); непустой список — каждый WASM-плагин обязан иметь `signature` в манифесте, которая проверяется по одному из ключей. Отсутствие подписи или чужой ключ означает отказ загрузки. Ключи и подписи создаются командами `dshr plugin keygen` и `dshr plugin sign` — см. [PLUGINS.md](PLUGINS.md).
 

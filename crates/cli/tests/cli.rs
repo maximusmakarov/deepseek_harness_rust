@@ -947,6 +947,20 @@ fn schedule_run_due_executes_and_advances() {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn sandbox_allows_workspace_write() {
+    // A nested macOS agent sandbox cannot apply another seatbelt profile
+    // (`sandbox_apply: Operation not permitted`); the scenario runs in CI and
+    // in a normal terminal, but skipping it here is better than a false red.
+    #[cfg(target_os = "macos")]
+    {
+        let usable = std::process::Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
+            .status()
+            .is_ok_and(|status| status.success());
+        if !usable {
+            eprintln!("skip: nested sandbox-exec is unavailable in this environment");
+            return;
+        }
+    }
     let home = tempfile::tempdir().expect("home");
     let project = home.path().join("project");
     std::fs::create_dir_all(&project).expect("project");

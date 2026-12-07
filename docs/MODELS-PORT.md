@@ -6,11 +6,11 @@
 копировать React-код: у `dshr` нет React-контекста шелла, settings-движка DSH
 и каталога провайдеров, поэтому эквиваленты строятся на Rust/Leptos.
 
-> **Этапы 1–4 на `main`; этап 5 (онбординг) — WIP в ветке `models-port-wip`;**
-> раунд 161 в этой ветке закрыл live-reload-срез этапа 6 (R12, R14, R15,
-> R28–R30). Этап 7 (исключения, `dist`, полные гейты, ручной smoke) и остаток
-> этапа 5 (R5, R26, R27) отложены. [PERF-PLAN](PERF-PLAN.md) остаётся
-> приоритетом для остальных работ.
+> **Порт завершён в ветке `models-port-wip`.** Этапы 1–4 на `main`; раунд 161
+> закрыл live-reload-срез этапа 6 (R12, R14, R15, R28–R30); раунд 162 закрыл
+> этап 5 (R5, R26, R27) и этап 7: `dist` пересобран, браузерный e2e покрывает
+> онбординг, live refresh и `409`, полные гейты и ручной smoke пройдены.
+> [PERF-PLAN](PERF-PLAN.md) остаётся приоритетом для остальных работ.
 
 ## Статус на 07.12.2026
 
@@ -28,6 +28,8 @@ retry, reasoning, слоты и i18n. Это был **функциональны
 **Закрыто в раунде 158 (этап 3):** R13, R20–R24.
 **Закрыто в раунде 159 (этап 4):** R25.
 **Закрыто в раунде 161 (live-reload-срез этапа 6):** R12, R14, R15, R28–R30.
+**Закрыто в раунде 162 (этап 5 и этап 7):** R5, R26, R27; `dist`, browser-e2e,
+полные гейты.
 
 ## Что уже есть (раунды 140–155)
 
@@ -72,9 +74,9 @@ retry, reasoning, слоты и i18n. Это был **функциональны
 | 2 | Кастомный провайдер в UI (id/protocol/endpoint/минимум одна модель) — ✅ раунд 141; discovery `/v1/models` с пикером — ✅ раунд 143 | ✅ |
 | 3 | Редактор reasoning-уровней — ✅ раунд 141 (сохранение/валидация), отправка effort обоими адаптерами + селектор в UI — ✅ раунд 148; retry-policy (normal/always, maxRetries, коды, backoff, исполнение в адаптерах) — ✅ раунд 142 | ✅ |
 | 4 | Модальные диалоги удаления и first-run notice (`welcome_version`) — ✅ раунд 144; слоты `settings.models.provider-card`/`.footer` в собственных регионах — ✅ раунд 145; DeepSeek-онбординг с ключом, i18n ru/en — ✅ раунд 151 | ✅ |
-| 5 | Хранилище ключей (`credentials.json`, 0600, write-only API, env важнее) — ✅ раунд 146; **этап 5 (онбординг) не проверен и отложен в `models-port-wip`** | ⏸ WIP |
-| 6 | **Полный поведенческий паритет R1–R30**: live apply/R12/R14/R15/R28–R30 закрыты раундом 161; остаток R5/R26/R27 — этап 5 WIP | ⏳ частично |
-| 7 | Закрытие: исключения записаны, все R закрыты, dist и доки обновлены | ⏸ отложено |
+| 5 | Хранилище ключей — ✅ раунд 146; онбординг (`credential_onboarding`, desktop-маркер, два шага, any-usable, «Configure later»), слоты и `settings.models.sign-in` — ✅ раунд 162 | ✅ |
+| 6 | **Полный поведенческий паритет R1–R30**: live apply/R12/R14/R15/R28–R30 — ✅ раунд 161; R5/R26/R27 — ✅ раунд 162 | ✅ |
+| 7 | Закрытие: исключения записаны, все R закрыты, `dist` и доки обновлены, полные гейты | ✅ раунд 162 |
 
 ## Полный порт: остаток (аудит `39163dd`)
 
@@ -89,7 +91,7 @@ retry, reasoning, слоты и i18n. Это был **функциональны
 | R2 | Порядок строк | ✅ account → official → каталог → custom (по id); активный маршрут в своём ранге | 1 |
 | R3 | Ошибка одного профиля ломает всю страницу | ✅ `load_lenient` + `validate_provider`; строка с `error`, валидный профиль сохраняется; serde-ошибка файла остаётся документной | 1 |
 | R4 | Каталог не несёт input-типы моделей | ✅ `CatalogModel.input` и `input_default` в строке; UI-наследование — этап 3 | 1 |
-| R5 | Нет `ui.credential_onboarding` и desktop-маркера | онбординг всегда включён и виден в web | 5 |
+| R5 | Нет `ui.credential_onboarding` и desktop-маркера | ✅ `ui.credential_onboarding` (по умолчанию `true`) и `DSHR_DESKTOP` в `/v1/health`; десктоп подавляет оба шага, флаг — только шаг ключа | 5 |
 | R6 | Строка не отдаёт `declared/editable/signed_in/usable/key_reference/missing_variable/base_url_env` | ✅ все поля в ответе `GET /v1/config/providers` | 1 |
 | R7 | Account-строка редактируема | ✅ read-only: нет Edit/Delete, есть «Signed in»; «Use» оставлен как отличие | 1 |
 | R8 | Удаление провайдера идёт «профиль → ключ» | ✅ ключ → профиль; account-профиль удалять нельзя | 1 |
@@ -130,11 +132,11 @@ retry, reasoning, слоты и i18n. Это был **функциональны
 | ID | Что осталось | Сейчас | Этап |
 |---|---|---|---|
 | R25 | Add-card: две независимые кнопки вместо одной карточки с режимами | ✅ одна кнопка и карточка с режимами, панель монтируется один раз и сохраняет выбор, disabled-режим с причиной, switch заблокирован при write/interrogation | 4 |
-| R26 | Первый запуск: welcome только внутри Models, один шаг вместо двух | нет any-usable гейта, «Configure later», desktop-suppression | 5 |
-| R27 | Слоты: `entryKey=route`, неполные owner props, нет `settings.models.sign-in` | `settingsNs=""`, `declared=false`, нет `baseURLEnv` | 5 |
+| R26 | Первый запуск: welcome только внутри Models, один шаг вместо двух | ✅ shell-онбординг: welcome → ключ; any-usable гейт, «Configure later», desktop-suppression, durable `welcome_version` | 5 |
+| R27 | Слоты: `entryKey=route`, неполные owner props, нет `settings.models.sign-in` | ✅ `entryKey=settingsNs=route`, `settingsPath=[]`, owner props с `declared`/`defaultBaseURL`/`baseURLEnv`, глобальный регион `settings.models.sign-in` | 5 |
 | R28 | Нет живого обновления и сохранения черновика | ✅ live snapshot не сбрасывает открытый draft; `409` перезагружает snapshot и оставляет карточку для повторного Save | 6 |
 | R29 | Тексты «applies after restart» остаются | ✅ удалены из `ModelsLabels`, UI и note; сообщения говорят «applied/применено» | 6 |
-| R30 | Нет ADR на live-reload, тесты/e2e/доки не покрывают новые сценарии | ✅ ADR-044 Accepted; `live_reload` 5 серверных тестов, CLI-процесс e2e (write + внешняя правка), web-тесты merge/feed; API/SERVER/CONFIG/ROUNDS обновлены. Browser-e2e — этап 7 вместе с `dist` | 6, 7 |
+| R30 | Нет ADR на live-reload, тесты/e2e/доки не покрывают новые сценарии | ✅ ADR-044 Accepted; `live_reload` 5 серверных тестов, CLI-процесс e2e (write + внешняя правка), web-тесты merge/feed и owner props; browser-e2e 31/31 покрывает онбординг, live refresh и `409`; API/SERVER/CONFIG/ROUNDS обновлены | 6, 7 |
 
 ## Критерий закрытия полного порта
 
@@ -197,6 +199,8 @@ retry, reasoning, слоты и i18n. Это был **функциональны
   задачей. Settings-namespace setup-card не дублируется: первый ключ собирает
   онбординг-шаг; отсутствующий провайдер добавляется через Add.
 - `settings.onboarding` не монтируется: в шелле нет координатора плагинных
-  шагов; онбординг встроенный (welcome → DeepSeek-ключ).
+  шагов; онбординг — shell-компонент `Onboarding` (welcome → DeepSeek-ключ),
+  а не секция Models. `settings.models.sign-in` смонтирован глобально, поэтому
+  плагин входа доступен и онбордингу, и странице Models.
 - Пиксельный diff не гейт: переносятся структура, состояния и поведение;
   визуальные токены — по текущему CSS `dshr`.

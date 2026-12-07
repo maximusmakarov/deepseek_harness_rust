@@ -1047,22 +1047,35 @@ fn set_apply_error(signal: &RwSignal<String>, answer: &Value) {
     }
 }
 
+/// Owner props for `settings.models.provider-card`.
+///
+/// `settingsNs` is the route and `settingsPath` is empty for a row owned by
+/// the configurable-provider directory; `entryKey` uses the same route, so one
+/// registration receives every card of the routes it names.
+fn provider_card_owner(row: &ProviderRow) -> Value {
+    json!({
+        "provider": {
+            "id": row.id,
+            "displayName": row.display_name,
+            "protocol": row.protocol,
+            "settingsNs": row.id,
+            "settingsPath": [],
+            "active": row.active,
+            "declared": row.declared,
+            "defaultBaseURL": row.effective_base_url,
+            "baseURLEnv": row.base_url_env,
+        },
+        "configured": row.configured,
+        "keyConfigured": row.credential_configured.unwrap_or(false),
+    })
+}
+
 fn credential_dot(row: &ProviderRow, lang: Lang) -> (&'static str, &'static str) {
     let labels = lang.models_labels();
     match row.credential_configured {
         Some(true) => ("models-dot ok", labels.key_configured),
         Some(false) => ("models-dot missing", labels.no_key_in_environment),
         None => ("models-dot unknown", labels.no_key_for_route),
-    }
-}
-
-/// Settings namespace a slot consumer keys its registration by, matching the
-/// two adapter families upstream exposes.
-fn settings_namespace(protocol: &str) -> &'static str {
-    if protocol == "anthropic-messages" {
-        "llm-deepseek"
-    } else {
-        "llm-pi-ai"
     }
 }
 
@@ -1855,26 +1868,13 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                             let account_model = use_model.clone();
                             let delete_id = row.id.clone();
                             let error_text = row.error.clone().unwrap_or_default();
-                            let settings_ns = settings_namespace(&row.protocol);
-                            let slot_key = settings_ns.to_owned();
+                            // `entryKey = settingsNs = route`: a provider-card
+                            // registration receives every row of the route it
+                            // names, and the key domain stays the route id.
+                            let slot_key = row.id.clone();
                             let slot_occurrence = row.id.clone();
                             let slot_context = json!({"provider": row.id.clone()}).to_string();
-                            let slot_owner = json!({
-                                "provider": {
-                                    "id": row.id,
-                                    "displayName": row.display_name,
-                                    "protocol": row.protocol,
-                                    "settingsNs": settings_ns,
-                                    "settingsPath": [row.id.clone()],
-                                    "active": row.active,
-                                    "declared": row.declared,
-                                    "defaultBaseURL": row.effective_base_url,
-                                    "baseURLEnv": row.base_url_env,
-                                },
-                                "configured": row.configured,
-                                "keyConfigured": row.credential_configured.unwrap_or(false),
-                            })
-                            .to_string();
+                            let slot_owner = provider_card_owner(&row).to_string();
                             view! {
                                 <li class="models-row" data-provider=card_id.clone()>
                                     <div class="models-row-head">
@@ -3401,6 +3401,28 @@ mod tests {
         );
         assert_eq!(derive_key_ref("my_gateway"), "MY_GATEWAY_API_KEY");
         assert_eq!(derive_key_ref("a.b c"), "A_B_C_API_KEY");
+    }
+
+    #[test]
+    fn provider_card_owner_addresses_the_route_as_the_settings_namespace() {
+        let row = ProviderRow {
+            id: "zeta-gateway".into(),
+            display_name: "Zeta Gateway".into(),
+            protocol: "openai-chat".into(),
+            configured: true,
+            active: true,
+            declared: true,
+            effective_base_url: Some("https://zeta.example/v1".into()),
+            base_url_env: vec!["ZETA_BASE_URL".into()],
+            credential_configured: Some(true),
+            ..ProviderRow::default()
+        };
+        let owner = provider_card_owner(&row);
+        assert_eq!(owner["provider"]["settingsNs"], "zeta-gateway");
+        assert_eq!(owner["provider"]["settingsPath"], json!([]));
+        assert_eq!(owner["provider"]["baseURLEnv"], json!(["ZETA_BASE_URL"]));
+        assert_eq!(owner["configured"], true);
+        assert_eq!(owner["keyConfigured"], true);
     }
 
     #[test]

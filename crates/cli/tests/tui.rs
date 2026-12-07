@@ -4,6 +4,21 @@ use std::time::Duration;
 
 use expectrl::{Expect, spawn};
 
+/// A nested macOS agent sandbox denies the pty allocation `expectrl` needs.
+fn nested_sandbox_unavailable() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        !std::process::Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
 fn write_cassette(dir: &std::path::Path) -> std::path::PathBuf {
     let path = dir.join("cassette.json");
     std::fs::write(
@@ -19,6 +34,10 @@ fn write_cassette(dir: &std::path::Path) -> std::path::PathBuf {
 
 #[test]
 fn tui_accepts_a_prompt_and_streams_the_reply() {
+    if nested_sandbox_unavailable() {
+        eprintln!("skip: nested sandbox-exec is unavailable in this environment");
+        return;
+    }
     let dir = tempfile::tempdir().expect("tempdir");
     let cassette = write_cassette(dir.path());
     let binary = env!("CARGO_BIN_EXE_dshr");
@@ -39,6 +58,10 @@ fn tui_accepts_a_prompt_and_streams_the_reply() {
 
 #[test]
 fn tui_lists_commands_for_a_slash_input() {
+    if nested_sandbox_unavailable() {
+        eprintln!("skip: nested sandbox-exec is unavailable in this environment");
+        return;
+    }
     let dir = tempfile::tempdir().expect("tempdir");
     let cassette = write_cassette(dir.path());
     let binary = env!("CARGO_BIN_EXE_dshr");

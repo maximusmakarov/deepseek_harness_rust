@@ -12,7 +12,6 @@ use wasm_bindgen_futures::spawn_local;
 
 use dshr_i18n::Lang;
 
-use crate::SlotRegion;
 use crate::models::{WELCOME_VERSION, send, valid_api_key};
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -218,7 +217,6 @@ pub fn Onboarding(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl IntoVie
                     <div class="models-modal-card" role="dialog" aria-modal="true" aria-label=move || labels.get().credential_title>
                         <h4>{move || labels.get().credential_title}</h4>
                         <p>{move || labels.get().credential_body}</p>
-                        <SlotRegion region="settings.models.sign-in" />
                         <div class="models-field">
                             <label>{move || labels.get().deepseek_api_key}</label>
                             <input

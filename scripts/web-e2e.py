@@ -77,6 +77,26 @@ def load_smoke():
     return module
 
 
+
+def nested_sandbox_unavailable() -> bool:
+    """macOS agent sandboxes cannot apply a second seatbelt profile.
+
+    CI and a normal terminal run the bash-tool write; a nested agent sandbox
+    reports ``sandbox_apply: Operation not permitted`` and the persistent shell
+    never starts, so the file assertion below would be a false red.
+    """
+    if sys.platform != "darwin":
+        return False
+    try:
+        result = subprocess.run(
+            ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode != 0
+
 def start_model_endpoint() -> tuple[ThreadingHTTPServer, str]:
     """A tiny OpenAI-compatible listing the discovery button can ask."""
 
@@ -426,6 +446,28 @@ def run(args: argparse.Namespace) -> int:
                 const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
                 setter.call(input, 'sk-e2e-onboarding-123456');
                 input.dispatchEvent(new Event('input', {bubbles: true}));
+                return true;
+            })()""",
+        )
+        # The button starts disabled for an empty field; Leptos updates the
+        # attribute after the signal settles, so wait before clicking it.
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                """(() => {
+                    const button = [...document.querySelectorAll('.onboarding-modal button')]
+                        .find(b => b.textContent.trim() === 'Save key');
+                    return !!button && !button.disabled;
+                })()""",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="save key enabled",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
                 [...document.querySelectorAll('.onboarding-modal button')]
                     .find(b => b.textContent.trim() === 'Save key').click();
                 return true;
@@ -462,7 +504,8 @@ def run(args: argparse.Namespace) -> int:
                     smoke,
                     dt,
                     """!!document.querySelector('[data-region="settings.models.card"]')
-                        && !!document.querySelector('[data-region="settings.models.footer"]')""",
+                        && !!document.querySelector('[data-region="settings.models.footer"]')
+                        && !!document.querySelector('[data-region="settings.models.sign-in"]')""",
                 )
             ),
         )
@@ -1077,11 +1120,359 @@ def run(args: argparse.Namespace) -> int:
 
         artifact = workspace / "artifact.txt"
         tool_ok = "✓ bash" in messages
+        if nested_sandbox_unavailable():
+            print("SKIP the tool really wrote the file (nested sandbox-exec unavailable)")
+        else:
+            check(
+                "the tool really wrote the file",
+                artifact.exists() and artifact.read_text().strip() == "e2e",
+                (artifact.read_text() if artifact.exists() else "missing")
+                + ("" if tool_ok else " (the bash tool reported an error; see messages)"),
+            )
+
+        # R14/R28: an external write reaches the open Models page through the
+        # SSE feed; the snapshot refreshes behind an open editor without
+        # discarding the typed draft.
+        def models_api(method: str, path: str, body: object = None) -> object:
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{serve_port}{path}",
+                method=method,
+                data=json.dumps(body).encode() if body is not None else None,
+                headers={
+                    "Authorization": f"Bearer {TOKEN}",
+                    "Content-Type": "application/json",
+                },
+            )
+            with urllib.request.urlopen(request) as response:
+                return json.loads(response.read() or b"{}")
+
+        # The Settings dialog was closed after the second turn; reopen it.
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const button = [...document.querySelectorAll('header button')]
+                    .find(b => b.textContent.trim() === 'Settings');
+                if (!button) return false;
+                button.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "!!document.querySelector('dialog h3') && document.querySelector('dialog h3').textContent.trim() === 'Settings'",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="settings reopened",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const tab = [...document.querySelectorAll('.settings-nav button')]
+                    .find(b => b.textContent.trim() === 'Models');
+                if (!tab) return false;
+                tab.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "!!document.querySelector('.models-row[data-provider=\"acme-gateway\"]')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="custom provider row after reopen",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const row = document.querySelector('.models-row[data-provider="acme-gateway"]');
+                [...row.querySelectorAll('button')]
+                    .find(b => b.textContent.trim() === 'Edit').click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "!!document.querySelector('.models-editor-card[data-provider=\"acme-gateway\"]')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="custom provider editor",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const card = document.querySelector('.models-editor-card[data-provider="acme-gateway"]');
+                const field = [...card.querySelectorAll('.models-field')]
+                    .find(f => f.querySelector('label')?.textContent.trim() === 'Display name');
+                const input = field.querySelector('input');
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                setter.call(input, 'Draft Name');
+                input.dispatchEvent(new Event('input', {bubbles: true}));
+                return true;
+            })()""",
+        )
+        snapshot = models_api("GET", "/v1/config/providers")
+        row = next(
+            (entry for entry in snapshot["providers"] if entry["id"] == "acme-gateway"),
+            None,
+        )
+        assert row is not None, snapshot
+        models_api(
+            "PUT",
+            "/v1/config/providers/acme-gateway",
+            {
+                "expected_revision": snapshot["revision"],
+                "protocol": row["protocol"],
+                "display_name": "External Name",
+                "base_url": row["base_url"],
+                "api_key_env": row["api_key_env"],
+                "models": [
+                    {
+                        key: model[key]
+                        for key in (
+                            "id",
+                            "name",
+                            "context_window",
+                            "max_tokens",
+                            "input",
+                            "reasoning_efforts",
+                        )
+                        if key in model
+                    }
+                    for model in row["models"]
+                ],
+                "retry": row["retry"],
+            },
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "document.querySelector('.models-row[data-provider=\"acme-gateway\"] .models-name')?.textContent.trim() === 'External Name'",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="live snapshot refresh",
+        )
+        draft_name = evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const card = document.querySelector('.models-editor-card[data-provider="acme-gateway"]');
+                return [...card.querySelectorAll('.models-field')]
+                    .find(f => f.querySelector('label')?.textContent.trim() === 'Display name')
+                    .querySelector('input').value;
+            })()""",
+        )
         check(
-            "the tool really wrote the file",
-            artifact.exists() and artifact.read_text().strip() == "e2e",
-            (artifact.read_text() if artifact.exists() else "missing")
-            + ("" if tool_ok else " (the bash tool reported an error; see messages)"),
+            "live refresh keeps the open editor draft",
+            draft_name == "Draft Name",
+            f"draft={draft_name!r}",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const card = document.querySelector('.models-editor-card[data-provider="acme-gateway"]');
+                [...card.querySelectorAll('button')]
+                    .find(b => b.textContent.trim() === 'Cancel').click();
+                return true;
+            })()""",
+        )
+
+        # R28: a stale revision is a 409. The SSE feed is blocked so the page
+        # cannot merge the external write first; the save conflict must reload
+        # the snapshot, keep the draft, and let a second save win.
+        dt.call("Network.enable")
+        dt.call(
+            "Network.setBlockedURLs",
+            {"urls": ["*/v1/config/providers/events*"]},
+        )
+        dt.call("Page.reload")
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('textarea')"),
+            timeout=LOAD_TIMEOUT,
+            label="web ui reloaded with the feed blocked",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const button = [...document.querySelectorAll('header button')]
+                    .find(b => b.textContent.trim() === 'Settings');
+                if (!button) return false;
+                button.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "!!document.querySelector('dialog h3') && document.querySelector('dialog h3').textContent.trim() === 'Settings'",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="settings reopened for conflict",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                [...document.querySelectorAll('.settings-nav button')]
+                    .find(b => b.textContent.trim() === 'Models').click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "!!document.querySelector('.models-row[data-provider=\"acme-gateway\"]')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="models row for conflict",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const row = document.querySelector('.models-row[data-provider="acme-gateway"]');
+                [...row.querySelectorAll('button')]
+                    .find(b => b.textContent.trim() === 'Edit').click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "!!document.querySelector('.models-editor-card[data-provider=\"acme-gateway\"]')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="editor for conflict",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const card = document.querySelector('.models-editor-card[data-provider="acme-gateway"]');
+                const field = [...card.querySelectorAll('.models-field')]
+                    .find(f => f.querySelector('label')?.textContent.trim() === 'Display name');
+                const input = field.querySelector('input');
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                setter.call(input, 'Race Draft');
+                input.dispatchEvent(new Event('input', {bubbles: true}));
+                return true;
+            })()""",
+        )
+        snapshot = models_api("GET", "/v1/config/providers")
+        row = next(
+            (entry for entry in snapshot["providers"] if entry["id"] == "acme-gateway"),
+            None,
+        )
+        assert row is not None, snapshot
+        models_api(
+            "PUT",
+            "/v1/config/providers/acme-gateway",
+            {
+                "expected_revision": snapshot["revision"],
+                "protocol": row["protocol"],
+                "display_name": "Race External",
+                "base_url": row["base_url"],
+                "api_key_env": row["api_key_env"],
+                "models": [
+                    {
+                        key: model[key]
+                        for key in (
+                            "id",
+                            "name",
+                            "context_window",
+                            "max_tokens",
+                            "input",
+                            "reasoning_efforts",
+                        )
+                        if key in model
+                    }
+                    for model in row["models"]
+                ],
+                "retry": row["retry"],
+            },
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const card = document.querySelector('.models-editor-card[data-provider="acme-gateway"]');
+                [...card.querySelectorAll('button')]
+                    .find(b => b.textContent.trim() === 'Save').click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "(() => { const card = document.querySelector('.models-editor-card[data-provider=\"acme-gateway\"]'); return !!card && card.textContent.includes('changed elsewhere'); })()",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="revision conflict reported",
+        )
+        conflict_draft = evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const card = document.querySelector('.models-editor-card[data-provider="acme-gateway"]');
+                return [...card.querySelectorAll('.models-field')]
+                    .find(f => f.querySelector('label')?.textContent.trim() === 'Display name')
+                    .querySelector('input').value;
+            })()""",
+        )
+        check(
+            "a revision conflict keeps the draft after reloading the snapshot",
+            conflict_draft == "Race Draft",
+            f"draft={conflict_draft!r}",
+        )
+        dt.call("Network.setBlockedURLs", {"urls": []})
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                """(() => {
+                    const card = document.querySelector('.models-editor-card[data-provider="acme-gateway"]');
+                    const button = [...card.querySelectorAll('button')]
+                        .find(b => b.textContent.trim() === 'Save');
+                    return !!button && !button.disabled;
+                })()""",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="save enabled after conflict reload",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const card = document.querySelector('.models-editor-card[data-provider="acme-gateway"]');
+                [...card.querySelectorAll('button')]
+                    .find(b => b.textContent.trim() === 'Save').click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "!document.querySelector('.models-editor-card[data-provider=\"acme-gateway\"]')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="second save after conflict",
         )
 
         # The Models tab follows `ui.language`, so the same bundle rendered

@@ -450,6 +450,15 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn seatbelt_confines_writes() {
+        // A nested agent sandbox cannot apply another seatbelt profile; the
+        // check runs in CI and a normal terminal.
+        let probe = std::process::Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
+            .status();
+        if !probe.is_ok_and(|status| status.success()) {
+            eprintln!("skip: nested sandbox-exec is unavailable in this environment");
+            return;
+        }
         let dir = tempfile::tempdir().expect("tempdir");
         let workspace = dir.path().join("ws");
         std::fs::create_dir_all(&workspace).expect("ws");

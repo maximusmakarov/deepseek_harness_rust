@@ -3552,6 +3552,7 @@ fn App() -> impl IntoView {
             </section>
         </main>
         <SlotRegion region="shell.bottom" />
+        <SlotRegion region="settings.models.sign-in" />
         <Onboarding token=token lang=lang />
         <SlotRegion region="shell.overlay" />
         <RegistryFrames registry_frames=registry_frames clients=clients />
