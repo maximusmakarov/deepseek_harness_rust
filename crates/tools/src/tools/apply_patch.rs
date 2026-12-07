@@ -71,87 +71,96 @@ impl Tool for ApplyPatchTool {
                 "patch contains no file operations".into(),
             ));
         }
-        let mut files = Vec::new();
-        let mut applied = 0usize;
-        for operation in operations {
-            match operation {
-                PatchOp::Add { path, lines } => {
-                    let target = safe_path(&ctx.cwd, &path)?;
-                    if target.exists() {
-                        return Err(ToolError::Failed(format!(
-                            "add file {}: already exists",
-                            target.display()
-                        )));
-                    }
-                    if let Some(parent) = target.parent() {
-                        std::fs::create_dir_all(parent).map_err(|error| {
-                            ToolError::Failed(format!("create {}: {error}", parent.display()))
+        let cwd = ctx.cwd.clone();
+        let cancel = ctx.cancel.clone();
+        tokio::task::spawn_blocking(move || apply_operations(&cwd, operations, &cancel))
+            .await
+            .map_err(|error| ToolError::Failed(format!("tool task panicked: {error}")))?
+    }
+}
+
+fn apply_operations(
+    cwd: &std::path::Path,
+    operations: Vec<PatchOp>,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Result<ToolOutcome, ToolError> {
+    let mut files = Vec::new();
+    let mut applied = 0usize;
+    for operation in operations {
+        if cancel.is_cancelled() {
+            return Err(ToolError::Cancelled);
+        }
+        match operation {
+            PatchOp::Add { path, lines } => {
+                let target = safe_path(cwd, &path)?;
+                if target.exists() {
+                    return Err(ToolError::Failed(format!(
+                        "add file {}: already exists",
+                        target.display()
+                    )));
+                }
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent).map_err(|error| {
+                        ToolError::Failed(format!("create {}: {error}", parent.display()))
+                    })?;
+                }
+                std::fs::write(&target, join_lines(&lines, true)).map_err(|error| {
+                    ToolError::Failed(format!("write {}: {error}", target.display()))
+                })?;
+                files.push(target.display().to_string());
+                applied += 1;
+            }
+            PatchOp::Delete { path } => {
+                let target = safe_path(cwd, &path)?;
+                std::fs::remove_file(&target).map_err(|error| {
+                    ToolError::Failed(format!("delete {}: {error}", target.display()))
+                })?;
+                files.push(target.display().to_string());
+                applied += 1;
+            }
+            PatchOp::Update {
+                path,
+                move_to,
+                hunks,
+            } => {
+                let target = safe_path(cwd, &path)?;
+                let original = std::fs::read_to_string(&target).map_err(|error| {
+                    ToolError::Failed(format!("read {}: {error}", target.display()))
+                })?;
+                let updated = apply_hunks(&original, &hunks, &target)?;
+                let destination = match move_to {
+                    Some(destination) => {
+                        let destination = safe_path(cwd, &destination)?;
+                        if let Some(parent) = destination.parent() {
+                            std::fs::create_dir_all(parent).map_err(|error| {
+                                ToolError::Failed(format!("create {}: {error}", parent.display()))
+                            })?;
+                        }
+                        std::fs::write(&destination, updated).map_err(|error| {
+                            ToolError::Failed(format!("write {}: {error}", destination.display()))
                         })?;
+                        std::fs::remove_file(&target).map_err(|error| {
+                            ToolError::Failed(format!("remove {}: {error}", target.display()))
+                        })?;
+                        destination
                     }
-                    std::fs::write(&target, join_lines(&lines, true)).map_err(|error| {
-                        ToolError::Failed(format!("write {}: {error}", target.display()))
-                    })?;
-                    files.push(target.display().to_string());
-                    applied += 1;
-                }
-                PatchOp::Delete { path } => {
-                    let target = safe_path(&ctx.cwd, &path)?;
-                    std::fs::remove_file(&target).map_err(|error| {
-                        ToolError::Failed(format!("delete {}: {error}", target.display()))
-                    })?;
-                    files.push(target.display().to_string());
-                    applied += 1;
-                }
-                PatchOp::Update {
-                    path,
-                    move_to,
-                    hunks,
-                } => {
-                    let target = safe_path(&ctx.cwd, &path)?;
-                    let original = std::fs::read_to_string(&target).map_err(|error| {
-                        ToolError::Failed(format!("read {}: {error}", target.display()))
-                    })?;
-                    let updated = apply_hunks(&original, &hunks, &target)?;
-                    let destination = match move_to {
-                        Some(destination) => {
-                            let destination = safe_path(&ctx.cwd, &destination)?;
-                            if let Some(parent) = destination.parent() {
-                                std::fs::create_dir_all(parent).map_err(|error| {
-                                    ToolError::Failed(format!(
-                                        "create {}: {error}",
-                                        parent.display()
-                                    ))
-                                })?;
-                            }
-                            std::fs::write(&destination, updated).map_err(|error| {
-                                ToolError::Failed(format!(
-                                    "write {}: {error}",
-                                    destination.display()
-                                ))
-                            })?;
-                            std::fs::remove_file(&target).map_err(|error| {
-                                ToolError::Failed(format!("remove {}: {error}", target.display()))
-                            })?;
-                            destination
-                        }
-                        None => {
-                            std::fs::write(&target, updated).map_err(|error| {
-                                ToolError::Failed(format!("write {}: {error}", target.display()))
-                            })?;
-                            target
-                        }
-                    };
-                    files.push(destination.display().to_string());
-                    applied += 1;
-                }
+                    None => {
+                        std::fs::write(&target, updated).map_err(|error| {
+                            ToolError::Failed(format!("write {}: {error}", target.display()))
+                        })?;
+                        target
+                    }
+                };
+                files.push(destination.display().to_string());
+                applied += 1;
             }
         }
-        Ok(ToolOutcome {
-            content: format!("applied {applied} file operation(s): {}", files.join(", ")),
-            is_error: false,
-            files,
-        })
     }
+    Ok(ToolOutcome {
+        content: format!("applied {applied} file operation(s): {}", files.join(", ")),
+        is_error: false,
+        files,
+    })
 }
 
 fn parse_patch(text: &str) -> Result<Vec<PatchOp>, ToolError> {
@@ -355,6 +364,21 @@ fn join_lines(lines: &[String], trailing: bool) -> String {
 mod tests {
     use super::*;
     use crate::test_support::ctx;
+
+    #[tokio::test]
+    async fn a_cancelled_context_stops_before_writing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let context = ctx(dir.path());
+        context.cancel.cancel();
+        let patch = "*** Begin Patch\n*** Add File: never.txt\n+hello\n*** End Patch";
+        assert!(matches!(
+            ApplyPatchTool
+                .execute(&context, json!({"patch": patch}))
+                .await,
+            Err(ToolError::Cancelled)
+        ));
+        assert!(!dir.path().join("never.txt").exists());
+    }
 
     #[tokio::test]
     async fn adds_updates_and_deletes_files() {
