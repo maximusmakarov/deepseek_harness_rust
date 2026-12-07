@@ -12,6 +12,8 @@ use leptos::prelude::*;
 use dshr_i18n::{Lang, ModelsLabels};
 
 use crate::SlotRegion;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use wasm_bindgen_futures::spawn_local;
@@ -33,6 +35,8 @@ struct CatalogModel {
     id: String,
     #[serde(default)]
     name: String,
+    #[serde(default)]
+    input: Vec<String>,
     /// Levels the catalog offers for this model, in escalation order.
     #[serde(default)]
     reasoning_levels: Vec<String>,
@@ -162,6 +166,12 @@ struct DiscoveredModel {
     id: String,
     #[serde(default)]
     name: String,
+    #[serde(default)]
+    context_window: Option<u64>,
+    #[serde(default)]
+    max_tokens: Option<u64>,
+    #[serde(default)]
+    input: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -184,14 +194,55 @@ enum ConfirmAction {
     },
 }
 
+/// Input types a profile can declare; `ModelDraft.input: None` means the
+/// catalog's default applies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct InputTypes {
+    text: bool,
+    image: bool,
+}
+
+impl InputTypes {
+    fn from_names(names: &[String]) -> Self {
+        Self {
+            text: names.iter().any(|name| name == "text"),
+            image: names.iter().any(|name| name == "image"),
+        }
+    }
+
+    fn names(self) -> Vec<&'static str> {
+        let mut names = Vec::new();
+        if self.text {
+            names.push("text");
+        }
+        if self.image {
+            names.push("image");
+        }
+        names
+    }
+
+    fn empty(self) -> bool {
+        !self.text && !self.image
+    }
+}
+
+/// Stable local identity for a model row, so reordering and delete keep the
+/// row's expanded state without relying on its (editable) id.
+static NEXT_MODEL_KEY: AtomicU64 = AtomicU64::new(1);
+
+fn next_model_key() -> u64 {
+    NEXT_MODEL_KEY.fetch_add(1, Ordering::Relaxed)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct ModelDraft {
+    key: u64,
     id: String,
     name: String,
     context_window: String,
     max_tokens: String,
-    text: bool,
-    image: bool,
+    input: Option<InputTypes>,
+    input_default: Vec<String>,
     reasoning_efforts: Option<Value>,
 }
 
@@ -274,12 +325,13 @@ impl ProviderDraft {
                 .models
                 .iter()
                 .map(|model| ModelDraft {
+                    key: next_model_key(),
                     id: model.id.clone(),
                     name: model.name.clone(),
                     context_window: String::new(),
                     max_tokens: String::new(),
-                    text: true,
-                    image: false,
+                    input: None,
+                    input_default: model.input.clone(),
                     reasoning_efforts: catalog_efforts(&model.reasoning_levels),
                 })
                 .collect(),
@@ -378,6 +430,46 @@ fn reasoning_object_with(entries: &[(String, String)], original: &Option<Value>)
         map.insert(level.clone(), Value::String(value.clone()));
     }
     Value::Object(map)
+}
+
+/// Reasoning rows in escalation order; the stored map is sorted by key, so the
+/// editor imposes the order the model picker uses.
+fn ordered_reasoning_entries(value: &Option<Value>) -> Vec<(String, String)> {
+    let mut rows = reasoning_entries(value);
+    rows.sort_by_key(|(level, _)| {
+        REASONING_LEVELS
+            .iter()
+            .position(|candidate| candidate == level)
+            .unwrap_or(REASONING_LEVELS.len())
+    });
+    rows
+}
+
+/// The value a reasoning row keeps after its level changed.
+///
+/// A value still spelled as the old level follows the new level; a custom
+/// value survives only between two thinking levels (not to or from `off`).
+fn reasoning_value_after_change(old_level: &str, old_value: &str, new_level: &str) -> String {
+    if old_level == "off" || new_level == "off" || old_value == old_level {
+        new_level.to_owned()
+    } else {
+        old_value.to_owned()
+    }
+}
+
+/// The input types a row shows, falling back to the catalog declaration and
+/// then to text.
+fn display_input(model: &ModelDraft) -> InputTypes {
+    model.input.unwrap_or_else(|| {
+        if model.input_default.is_empty() {
+            InputTypes {
+                text: true,
+                image: false,
+            }
+        } else {
+            InputTypes::from_names(&model.input_default)
+        }
+    })
 }
 
 fn reasoning_enabled(value: &Option<Value>) -> bool {
@@ -681,12 +773,20 @@ fn merge_discovered(
         if selected.contains(&candidate.id) {
             if !present {
                 next.push(ModelDraft {
+                    key: next_model_key(),
                     id: candidate.id.clone(),
                     name: candidate.name.clone(),
-                    context_window: String::new(),
-                    max_tokens: String::new(),
-                    text: true,
-                    image: false,
+                    context_window: candidate
+                        .context_window
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                    max_tokens: candidate
+                        .max_tokens
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                    input: (!candidate.input.is_empty())
+                        .then(|| InputTypes::from_names(&candidate.input)),
+                    input_default: Vec::new(),
                     reasoning_efforts: None,
                 });
             }
@@ -702,6 +802,7 @@ fn merge_discovered(
 
 fn model_draft(model: &ModelInfo) -> ModelDraft {
     ModelDraft {
+        key: next_model_key(),
         id: model.id.clone(),
         name: model.name.clone().unwrap_or_default(),
         context_window: model
@@ -712,8 +813,8 @@ fn model_draft(model: &ModelInfo) -> ModelDraft {
             .max_tokens
             .map(|value| value.to_string())
             .unwrap_or_default(),
-        text: model.input.is_empty() || model.input.iter().any(|value| value == "text"),
-        image: model.input.iter().any(|value| value == "image"),
+        input: (!model.input.is_empty()).then(|| InputTypes::from_names(&model.input)),
+        input_default: model.input_default.clone(),
         reasoning_efforts: model.reasoning_efforts.clone(),
     }
 }
@@ -775,13 +876,13 @@ fn draft_body(draft: &ProviderDraft, lang: Lang) -> Result<Value, String> {
                 _ => return Err(lang.models_invalid_reasoning(id)),
             }
         }
-        let mut input = Vec::new();
-        if model.text {
-            input.push("text");
-        }
-        if model.image {
-            input.push("image");
-        }
+        let input = match model.input {
+            None => Vec::new(),
+            Some(types) if types.empty() => {
+                return Err(labels.at_least_one_input.into());
+            }
+            Some(types) => types.names(),
+        };
         models.push(json!({
             "id": id,
             "name": (!model.name.trim().is_empty()).then(|| model.name.trim()),
@@ -930,6 +1031,15 @@ fn event_target_open(event: &web_sys::Event) -> bool {
         .is_some_and(|details| details.open())
 }
 
+/// Moves one model row, keeping every draft field with it.
+fn move_model(models: &mut Vec<ModelDraft>, from: usize, to: usize) {
+    if from >= models.len() || to >= models.len() || from == to {
+        return;
+    }
+    let model = models.remove(from);
+    models.insert(to, model);
+}
+
 fn valid_route(route: &str) -> bool {
     !route.is_empty()
         && route.len() <= 64
@@ -990,6 +1100,8 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
     let card_error = RwSignal::new(String::new());
     let retry_code_input = RwSignal::new(String::new());
     let retry_backoff_open = RwSignal::new(false);
+    let expanded_models = RwSignal::new(std::collections::BTreeSet::<u64>::new());
+    let drag_index = RwSignal::new(None::<usize>);
 
     let open_draft = move |mut draft: ProviderDraft| {
         // The retry editor always works on a draft; all-empty fields still
@@ -1001,6 +1113,8 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
             retry.initial_delay.is_some() || retry.max_delay.is_some() || retry.jitter.is_some()
         }));
         retry_code_input.set(String::new());
+        expanded_models.set(std::collections::BTreeSet::new());
+        drag_index.set(None);
         card_error.set(String::new());
         editing.set(Some(draft));
         candidates.set(None);
@@ -2046,7 +2160,7 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                             <strong>{move || labels.get().models}</strong>
                             <button
                                 on:click=move |_| discover()
-                                disabled=move || busy.get() || discovering.get()
+                                disabled=move || busy.get() || discovering.get() || editing.get().is_some_and(|draft| draft.api_key_removal)
                             >
                                 {move || if discovering.get() { labels.get().fetching } else { labels.get().fetch_available }}
                             </button>
@@ -2137,23 +2251,89 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                 } else {
                                     draft.display_name.clone()
                                 };
+                                let expanded_set = expanded_models.get();
+                                // Duplicate ids are called out on the row before
+                                // the user presses Save.
+                                let mut counts = std::collections::BTreeMap::<String, usize>::new();
+                                for model in &draft.models {
+                                    let id = model.id.trim();
+                                    if !id.is_empty() {
+                                        *counts.entry(id.to_owned()).or_default() += 1;
+                                    }
+                                }
                                 draft.models.iter().enumerate().map(|(index, model)| {
+                                    let model_key = model.key;
+                                    let expanded = expanded_set.contains(&model_key);
                                     let id_value = model.id.clone();
                                     let name_value = model.name.clone();
                                     let context_value = model.context_window.clone();
                                     let output_value = model.max_tokens.clone();
-                                    let text = model.text;
-                                    let image = model.image;
+                                    let types = display_input(model);
+                                    let text = types.text;
+                                    let image = types.image;
                                     let model_id_for_use = model.id.clone();
                                     let provider_for_use = draft.id.clone();
                                     let provider_name = provider_name.clone();
                                     let model_for_remove = model_id_for_use.clone();
                                     let can_use = !custom && !model_id_for_use.trim().is_empty();
+                                    let duplicate = counts
+                                        .get(model.id.trim())
+                                        .is_some_and(|count| *count > 1);
                                     let reasoning_on = reasoning_enabled(&model.reasoning_efforts);
-                                    let level_rows = reasoning_entries(&model.reasoning_efforts);
+                                    let level_rows = ordered_reasoning_entries(&model.reasoning_efforts);
+                                    let toggle = move |_| {
+                                        expanded_models.update(|set| {
+                                            if !set.remove(&model_key) {
+                                                set.insert(model_key);
+                                            }
+                                        });
+                                    };
                                     view! {
-                                        <div class="models-model-block">
+                                        <div class="models-model-block" data-model-key=model_key.to_string()>
                                         <div class="models-model-row">
+                                            <button
+                                                class="models-drag"
+                                                title=move || labels.get().reorder_model
+                                                aria-label=move || labels.get().reorder_model
+                                                draggable="true"
+                                                on:dragstart=move |_| drag_index.set(Some(index))
+                                                on:dragover=move |event| event.prevent_default()
+                                                on:drop=move |event| {
+                                                    event.prevent_default();
+                                                    if let Some(from) = drag_index.get_untracked() {
+                                                        editing.update(|draft| {
+                                                            if let Some(draft) = draft {
+                                                                move_model(&mut draft.models, from, index);
+                                                            }
+                                                        });
+                                                    }
+                                                    drag_index.set(None);
+                                                }
+                                                on:dragend=move |_| drag_index.set(None)
+                                                on:keydown=move |event| {
+                                                    let target = match event.key().as_str() {
+                                                        "ArrowUp" if index > 0 => Some(index - 1),
+                                                        "ArrowDown" => Some(index + 1),
+                                                        _ => None,
+                                                    };
+                                                    if let Some(target) = target {
+                                                        event.prevent_default();
+                                                        editing.update(|draft| {
+                                                            if let Some(draft) = draft
+                                                                && target < draft.models.len()
+                                                            {
+                                                                move_model(&mut draft.models, index, target);
+                                                            }
+                                                        });
+                                                    }
+                                                }
+                                            >"⋮⋮"</button>
+                                            <button
+                                                class="models-expand"
+                                                aria-expanded=expanded
+                                                title=move || if expanded { labels.get().collapse } else { labels.get().expand }
+                                                on:click=toggle
+                                            >{if expanded { "▾" } else { "▸" }}</button>
                                             <input
                                                 class="model-id"
                                                 placeholder=move || labels.get().model_id
@@ -2169,84 +2349,6 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                                     });
                                                 }
                                             />
-                                            <input
-                                                placeholder=move || labels.get().display_name
-                                                prop:value=name_value
-                                                on:input=move |event| {
-                                                    let value = event_target_value(&event);
-                                                    editing.update(|draft| {
-                                                        if let Some(draft) = draft
-                                                            && let Some(model) = draft.models.get_mut(index)
-                                                        {
-                                                            model.name = value;
-                                                        }
-                                                    });
-                                                }
-                                            />
-                                            <input
-                                                class="model-number"
-                                                placeholder=move || labels.get().context
-                                                prop:value=context_value
-                                                on:input=move |event| {
-                                                    let value = event_target_value(&event);
-                                                    editing.update(|draft| {
-                                                        if let Some(draft) = draft
-                                                            && let Some(model) = draft.models.get_mut(index)
-                                                        {
-                                                            model.context_window = value;
-                                                        }
-                                                    });
-                                                }
-                                            />
-                                            <input
-                                                class="model-number"
-                                                placeholder=move || labels.get().max_out
-                                                prop:value=output_value
-                                                on:input=move |event| {
-                                                    let value = event_target_value(&event);
-                                                    editing.update(|draft| {
-                                                        if let Some(draft) = draft
-                                                            && let Some(model) = draft.models.get_mut(index)
-                                                        {
-                                                            model.max_tokens = value;
-                                                        }
-                                                    });
-                                                }
-                                            />
-                                            <label class="models-check">
-                                                <input
-                                                    type="checkbox"
-                                                    prop:checked=text
-                                                    on:change=move |event| {
-                                                        let checked = event_target_checked(&event);
-                                                        editing.update(|draft| {
-                                                            if let Some(draft) = draft
-                                                                && let Some(model) = draft.models.get_mut(index)
-                                                            {
-                                                                model.text = checked;
-                                                            }
-                                                        });
-                                                    }
-                                                />
-                                                "text"
-                                            </label>
-                                            <label class="models-check">
-                                                <input
-                                                    type="checkbox"
-                                                    prop:checked=image
-                                                    on:change=move |event| {
-                                                        let checked = event_target_checked(&event);
-                                                        editing.update(|draft| {
-                                                            if let Some(draft) = draft
-                                                                && let Some(model) = draft.models.get_mut(index)
-                                                            {
-                                                                model.image = checked;
-                                                            }
-                                                        });
-                                                    }
-                                                />
-                                                "image"
-                                            </label>
                                             <button
                                                 title=move || labels.get().make_active
                                                 disabled=move || busy.get() || !can_use
@@ -2271,118 +2373,235 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                                 }
                                             >"×"</button>
                                         </div>
-                                        <div class="models-reasoning">
-                                            <label class="models-check">
-                                                <input
-                                                    type="checkbox"
-                                                    prop:checked=reasoning_on
-                                                    on:change=move |event| {
-                                                        let checked = event_target_checked(&event);
-                                                        let seed = snapshot.get_untracked();
-                                                        editing.update(|draft| {
-                                                            if let Some(draft) = draft
-                                                                && let Some(model) = draft.models.get_mut(index)
-                                                            {
-                                                                let route = draft.id.clone();
-                                                                model.reasoning_efforts = Some(if checked {
-                                                                    reasoning_seed(
-                                                                        seed.as_ref(),
-                                                                        &route,
-                                                                        &model.id,
-                                                                    )
-                                                                } else {
-                                                                    json!(false)
+                                        {duplicate.then(|| view! {
+                                            <p class="models-error">{labels.get().model_id_duplicate}</p>
+                                        })}
+                                        {expanded.then(|| view! {
+                                            <div class="models-model-options">
+                                                <div class="models-field">
+                                                    <label>{move || labels.get().display_name}</label>
+                                                    <input
+                                                        class="model-name"
+                                                        placeholder=move || labels.get().optional
+                                                        prop:value=name_value
+                                                        on:input=move |event| {
+                                                            let value = event_target_value(&event);
+                                                            editing.update(|draft| {
+                                                                if let Some(draft) = draft
+                                                                    && let Some(model) = draft.models.get_mut(index)
+                                                                {
+                                                                    model.name = value;
+                                                                }
+                                                            });
+                                                        }
+                                                    />
+                                                </div>
+                                                <div class="models-row-capacities">
+                                                    <div class="models-field">
+                                                        <label>{move || labels.get().context}</label>
+                                                        <input
+                                                            class="model-number"
+                                                            placeholder="1M"
+                                                            prop:value=context_value
+                                                            on:input=move |event| {
+                                                                let value = event_target_value(&event);
+                                                                editing.update(|draft| {
+                                                                    if let Some(draft) = draft
+                                                                        && let Some(model) = draft.models.get_mut(index)
+                                                                    {
+                                                                        model.context_window = value;
+                                                                    }
                                                                 });
                                                             }
-                                                        });
-                                                    }
-                                                />
-                                                {move || labels.get().reasoning_levels}
-                                            </label>
-                                            {reasoning_on.then(|| view! {
-                                                <div class="models-levels">
-                                                    {level_rows.iter().enumerate().map(|(level_index, (level, value))| {
-                                                        let level_value = level.clone();
-                                                        let api_value = value.clone();
-                                                        view! {
-                                                            <div class="models-level-row">
-                                                                <select
-                                                                    prop:value=level_value
-                                                                    on:change=move |event| {
-                                                                        let selected = event_target_value(&event);
+                                                        />
+                                                    </div>
+                                                    <div class="models-field">
+                                                        <label>{move || labels.get().max_out}</label>
+                                                        <input
+                                                            class="model-number"
+                                                            placeholder="128K"
+                                                            prop:value=output_value
+                                                            on:input=move |event| {
+                                                                let value = event_target_value(&event);
+                                                                editing.update(|draft| {
+                                                                    if let Some(draft) = draft
+                                                                        && let Some(model) = draft.models.get_mut(index)
+                                                                    {
+                                                                        model.max_tokens = value;
+                                                                    }
+                                                                });
+                                                            }
+                                                        />
+                                                    </div>
+                                                </div>
+                                                <div class="models-field">
+                                                    <label>{move || labels.get().input_types}</label>
+                                                    <div class="models-inputs">
+                                                        <label class="models-check">
+                                                            <input
+                                                                type="checkbox"
+                                                                prop:checked=text
+                                                                on:change=move |event| {
+                                                                    let checked = event_target_checked(&event);
+                                                                    let mut next = types;
+                                                                    next.text = checked;
+                                                                    if !next.empty() {
                                                                         editing.update(|draft| {
                                                                             if let Some(draft) = draft
                                                                                 && let Some(model) = draft.models.get_mut(index)
                                                                             {
-                                                                                let mut rows = reasoning_entries(&model.reasoning_efforts);
-                                                                                let duplicate = rows.iter().enumerate().any(|(position, (used, _))| position != level_index && *used == selected);
-                                                                                if !duplicate && let Some(row) = rows.get_mut(level_index) {
-                                                                                    row.0 = selected;
-                                                                                }
-                                                                                let original = model.reasoning_efforts.clone();
-                                                                                model.reasoning_efforts = Some(reasoning_object_with(&rows, &original));
+                                                                                model.input = Some(next);
                                                                             }
                                                                         });
                                                                     }
-                                                                >
-                                                                    {REASONING_LEVELS.iter().map(|choice| view! { <option value=*choice>{*choice}</option> }).collect_view()}
-                                                                </select>
-                                                                <input
-                                                                    placeholder=move || labels.get().api_value
-                                                                    prop:value=api_value
-                                                                    on:input=move |event| {
-                                                                        let value = event_target_value(&event);
+                                                                }
+                                                            />
+                                                            "text"
+                                                        </label>
+                                                        <label class="models-check">
+                                                            <input
+                                                                type="checkbox"
+                                                                prop:checked=image
+                                                                on:change=move |event| {
+                                                                    let checked = event_target_checked(&event);
+                                                                    let mut next = types;
+                                                                    next.image = checked;
+                                                                    if !next.empty() {
                                                                         editing.update(|draft| {
                                                                             if let Some(draft) = draft
                                                                                 && let Some(model) = draft.models.get_mut(index)
                                                                             {
-                                                                                let mut rows = reasoning_entries(&model.reasoning_efforts);
-                                                                                if let Some(row) = rows.get_mut(level_index) {
-                                                                                    row.1 = value;
-                                                                                }
-                                                                                let original = model.reasoning_efforts.clone();
-                                                                                model.reasoning_efforts = Some(reasoning_object_with(&rows, &original));
+                                                                                model.input = Some(next);
                                                                             }
                                                                         });
                                                                     }
-                                                                />
+                                                                }
+                                                            />
+                                                            "image"
+                                                        </label>
+                                                        <span class="tool">{move || labels.get().input_inherited}</span>
+                                                    </div>
+                                                </div>
+                                                <div class="models-reasoning">
+                                                    <label class="models-check">
+                                                        <input
+                                                            type="checkbox"
+                                                            prop:checked=reasoning_on
+                                                            on:change=move |event| {
+                                                                let checked = event_target_checked(&event);
+                                                                let seed = snapshot.get_untracked();
+                                                                editing.update(|draft| {
+                                                                    if let Some(draft) = draft
+                                                                        && let Some(model) = draft.models.get_mut(index)
+                                                                    {
+                                                                        let route = draft.id.clone();
+                                                                        model.reasoning_efforts = Some(if checked {
+                                                                            reasoning_seed(
+                                                                                seed.as_ref(),
+                                                                                &route,
+                                                                                &model.id,
+                                                                            )
+                                                                        } else {
+                                                                            json!(false)
+                                                                        });
+                                                                    }
+                                                                });
+                                                            }
+                                                        />
+                                                        {move || labels.get().reasoning_levels}
+                                                    </label>
+                                                    {reasoning_on.then(|| view! {
+                                                        <div class="models-levels">
+                                                            {level_rows.iter().enumerate().map(|(level_index, (level, value))| {
+                                                                let level_value = level.clone();
+                                                                let api_value = value.clone();
+                                                                let old_level = level.clone();
+                                                                let old_value = value.clone();
+                                                                let off = level == "off";
+                                                                view! {
+                                                                    <div class="models-level-row">
+                                                                        <select
+                                                                            prop:value=level_value
+                                                                            on:change=move |event| {
+                                                                                let selected = event_target_value(&event);
+                                                                                editing.update(|draft| {
+                                                                                    if let Some(draft) = draft
+                                                                                        && let Some(model) = draft.models.get_mut(index)
+                                                                                    {
+                                                                                        let mut rows = ordered_reasoning_entries(&model.reasoning_efforts);
+                                                                                        let duplicate = rows.iter().enumerate().any(|(position, (used, _))| position != level_index && *used == selected);
+                                                                                        if !duplicate && let Some(row) = rows.get_mut(level_index) {
+                                                                                            let value = reasoning_value_after_change(&old_level, &old_value, &selected);
+                                                                                            row.0 = selected;
+                                                                                            row.1 = value;
+                                                                                        }
+                                                                                        let original = model.reasoning_efforts.clone();
+                                                                                        model.reasoning_efforts = Some(reasoning_object_with(&rows, &original));
+                                                                                    }
+                                                                                });
+                                                                            }
+                                                                        >
+                                                                            {REASONING_LEVELS.iter().map(|choice| view! { <option value=*choice>{*choice}</option> }).collect_view()}
+                                                                        </select>
+                                                                        <input
+                                                                            placeholder=move || labels.get().api_value
+                                                                            disabled=off
+                                                                            prop:value=api_value
+                                                                            on:input=move |event| {
+                                                                                let value = event_target_value(&event);
+                                                                                editing.update(|draft| {
+                                                                                    if let Some(draft) = draft
+                                                                                        && let Some(model) = draft.models.get_mut(index)
+                                                                                    {
+                                                                                        let mut rows = ordered_reasoning_entries(&model.reasoning_efforts);
+                                                                                        if let Some(row) = rows.get_mut(level_index) {
+                                                                                            row.1 = value;
+                                                                                        }
+                                                                                        let original = model.reasoning_efforts.clone();
+                                                                                        model.reasoning_efforts = Some(reasoning_object_with(&rows, &original));
+                                                                                    }
+                                                                                });
+                                                                            }
+                                                                        />
+                                                                        <button on:click=move |_| {
+                                                                            editing.update(|draft| {
+                                                                                if let Some(draft) = draft
+                                                                                    && let Some(model) = draft.models.get_mut(index)
+                                                                                {
+                                                                                    let mut rows = ordered_reasoning_entries(&model.reasoning_efforts);
+                                                                                    if level_index < rows.len() {
+                                                                                        let _ = rows.remove(level_index);
+                                                                                    }
+                                                                                    let original = model.reasoning_efforts.clone();
+                                                                                    model.reasoning_efforts = Some(reasoning_object_with(&rows, &original));
+                                                                                }
+                                                                            });
+                                                                        }>"×"</button>
+                                                                    </div>
+                                                                }
+                                                            }).collect_view()}
+                                                            <div class="row">
                                                                 <button on:click=move |_| {
                                                                     editing.update(|draft| {
                                                                         if let Some(draft) = draft
                                                                             && let Some(model) = draft.models.get_mut(index)
                                                                         {
-                                                                            let mut rows = reasoning_entries(&model.reasoning_efforts);
-                                                                            if level_index < rows.len() {
-                                                                                let _ = rows.remove(level_index);
+                                                                            let mut rows = ordered_reasoning_entries(&model.reasoning_efforts);
+                                                                            if let Some(level) = REASONING_LEVELS.iter().find(|candidate| !rows.iter().any(|(used, _)| used == *candidate)) {
+                                                                                rows.push(((*level).to_owned(), (*level).to_owned()));
                                                                             }
                                                                             let original = model.reasoning_efforts.clone();
                                                                             model.reasoning_efforts = Some(reasoning_object_with(&rows, &original));
                                                                         }
                                                                     });
-                                                                }>"×"</button>
+                                                                }>{move || labels.get().add_level}</button>
+                                                                {level_rows.is_empty().then(|| view! { <span class="tool">{move || labels.get().at_least_one_level}</span> })}
                                                             </div>
-                                                        }
-                                                    }).collect_view()}
-                                                    <div class="row">
-                                                        <button on:click=move |_| {
-                                                            editing.update(|draft| {
-                                                                if let Some(draft) = draft
-                                                                    && let Some(model) = draft.models.get_mut(index)
-                                                                {
-                                                                    let mut rows = reasoning_entries(&model.reasoning_efforts);
-                                                                    if let Some(level) = REASONING_LEVELS.iter().find(|candidate| !rows.iter().any(|(used, _)| used == *candidate)) {
-                                                                        rows.push(((*level).to_owned(), (*level).to_owned()));
-                                                                    }
-                                                                    let original = model.reasoning_efforts.clone();
-                                                                    model.reasoning_efforts = Some(reasoning_object_with(&rows, &original));
-                                                                }
-                                                            });
-                                                        }>{move || labels.get().add_level}</button>
-                                                        {level_rows.is_empty().then(|| view! { <span class="tool">{move || labels.get().at_least_one_level}</span> })}
-                                                    </div>
+                                                        </div>
+                                                    })}
                                                 </div>
-                                            })}
-                                        </div>
+                                            </div>
+                                        })}
                                         </div>
                                     }
                                 }).collect_view().into_any()
@@ -2393,12 +2612,13 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                 editing.update(|draft| {
                                     if let Some(draft) = draft {
                                         draft.models.push(ModelDraft {
+                                            key: next_model_key(),
                                             id: String::new(),
                                             name: String::new(),
                                             context_window: String::new(),
                                             max_tokens: String::new(),
-                                            text: true,
-                                            image: false,
+                                            input: None,
+                                            input_default: Vec::new(),
                                             reasoning_efforts: None,
                                         });
                                     }
@@ -2579,12 +2799,16 @@ mod tests {
             api_key_env: "DEEPSEEK_API_KEY".into(),
             key_reference_source: "catalog".into(),
             models: vec![ModelDraft {
+                key: next_model_key(),
                 id: "deepseek-flash".into(),
                 name: "Flash".into(),
                 context_window: "1000000".into(),
                 max_tokens: String::new(),
-                text: true,
-                image: true,
+                input: Some(InputTypes {
+                    text: true,
+                    image: true,
+                }),
+                input_default: Vec::new(),
                 reasoning_efforts: Some(json!({"high": "high"})),
             }],
             retry: None,
@@ -2659,7 +2883,12 @@ mod tests {
         assert_eq!(draft.models.len(), 2);
         assert_eq!(draft.models[1].id, "gpt-4o");
         assert_eq!(draft.api_key_env, "OPENAI_API_KEY");
-        assert!(draft.models.iter().all(|model| model.text));
+        assert!(
+            draft
+                .models
+                .iter()
+                .all(|model| model.input.is_none() && display_input(model).text)
+        );
         // The OpenAI routes declare no levels, so the draft keeps the field
         // absent rather than inventing a declaration.
         assert!(
@@ -2680,6 +2909,7 @@ mod tests {
             models: vec![CatalogModel {
                 id: "deepseek-flash".into(),
                 name: "DeepSeek Flash".into(),
+                input: vec!["text".into()],
                 reasoning_levels: levels.iter().map(|level| (*level).to_owned()).collect(),
             }],
             ..CatalogEntry::default()
@@ -2874,17 +3104,19 @@ mod tests {
         DiscoveredModel {
             id: id.to_owned(),
             name: id.to_owned(),
+            ..DiscoveredModel::default()
         }
     }
 
     fn model_row(id: &str) -> ModelDraft {
         ModelDraft {
+            key: next_model_key(),
             id: id.to_owned(),
             name: String::new(),
             context_window: String::new(),
             max_tokens: String::new(),
-            text: true,
-            image: false,
+            input: None,
+            input_default: Vec::new(),
             reasoning_efforts: None,
         }
     }
@@ -3035,8 +3267,114 @@ mod tests {
             ..ModelInfo::default()
         };
         let draft = model_draft(&model);
-        assert!(draft.text);
-        assert!(!draft.image);
+        // An empty profile field inherits; the editor falls back to text.
+        assert!(draft.input.is_none());
+        let shown = display_input(&draft);
+        assert!(shown.text);
+        assert!(!shown.image);
         assert_eq!(draft.reasoning_efforts, Some(json!({"low": "low"})));
+    }
+
+    #[test]
+    fn input_inheritance_is_preserved_until_the_checkboxes_are_used() {
+        let mut provider = draft();
+        provider.models[0].input = None;
+        let body = draft_body(&provider, Lang::En).expect("body");
+        assert_eq!(body["models"][0]["input"], json!([]));
+
+        provider.models[0].input = Some(InputTypes {
+            text: false,
+            image: true,
+        });
+        let body = draft_body(&provider, Lang::En).expect("body");
+        assert_eq!(body["models"][0]["input"], json!(["image"]));
+
+        provider.models[0].input = Some(InputTypes {
+            text: false,
+            image: false,
+        });
+        assert!(draft_body(&provider, Lang::En).is_err());
+    }
+
+    #[test]
+    fn discovery_keeps_capacities_and_input_types_of_new_rows() {
+        let candidate = DiscoveredModel {
+            id: "new".into(),
+            name: "New".into(),
+            context_window: Some(128_000),
+            max_tokens: Some(8_192),
+            input: vec!["image".into()],
+        };
+        let existing = model_row("kept");
+        let merged = merge_discovered(
+            &[existing],
+            &[candidate],
+            &std::collections::BTreeSet::from(["new".to_owned()]),
+            Lang::En,
+        )
+        .expect("merge");
+        let added = merged
+            .iter()
+            .find(|model| model.id == "new")
+            .expect("new row");
+        assert_eq!(added.context_window, "128000");
+        assert_eq!(added.max_tokens, "8192");
+        assert_eq!(
+            added.input,
+            Some(InputTypes {
+                text: false,
+                image: true
+            })
+        );
+        // Rows the reply does not list keep their fields untouched.
+        let kept = merged
+            .iter()
+            .find(|model| model.id == "kept")
+            .expect("kept");
+        assert!(kept.input.is_none());
+    }
+
+    #[test]
+    fn reordering_keeps_every_model_field() {
+        let mut models = vec![model_row("a"), model_row("b"), model_row("c")];
+        models[0].name = "A".into();
+        move_model(&mut models, 0, 2);
+        let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+        assert_eq!(ids, ["b", "c", "a"]);
+        assert_eq!(models[2].name, "A");
+        move_model(&mut models, 99, 0);
+        assert_eq!(models.len(), 3);
+    }
+
+    #[test]
+    fn reasoning_rows_follow_escalation_and_reset_values_correctly() {
+        let value = Some(json!({
+            "max": "max",
+            "off": "off",
+            "high": "gpt-high",
+            "low": "low"
+        }));
+        let levels: Vec<String> = ordered_reasoning_entries(&value)
+            .into_iter()
+            .map(|(level, _)| level)
+            .collect();
+        assert_eq!(levels, ["off", "low", "high", "max"]);
+        assert_eq!(
+            reasoning_value_after_change("high", "high", "medium"),
+            "medium"
+        );
+        assert_eq!(
+            reasoning_value_after_change("high", "gpt-high", "medium"),
+            "gpt-high"
+        );
+        assert_eq!(
+            reasoning_value_after_change("high", "custom", "medium"),
+            "custom"
+        );
+        assert_eq!(
+            reasoning_value_after_change("medium", "custom", "off"),
+            "off"
+        );
+        assert_eq!(reasoning_value_after_change("off", "off", "low"), "low");
     }
 }

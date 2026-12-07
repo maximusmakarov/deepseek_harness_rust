@@ -163,6 +163,13 @@ pub struct ModelsLabels {
     pub model_options: &'static str,
     pub key_remove_hint: &'static str,
     pub key_will_remove: &'static str,
+    pub at_least_one_input: &'static str,
+    pub reorder_model: &'static str,
+    pub expand: &'static str,
+    pub collapse: &'static str,
+    pub model_id_duplicate: &'static str,
+    pub input_types: &'static str,
+    pub input_inherited: &'static str,
 }
 
 impl Lang {
@@ -950,6 +957,13 @@ impl Lang {
                 model_options: "Параметры моделей",
                 key_remove_hint: "Backspace/Delete на сохранённой маске — удалить ключ при сохранении",
                 key_will_remove: "ключ будет удалён при сохранении",
+                at_least_one_input: "нужен хотя бы один тип входа (text или image)",
+                reorder_model: "перетащите или используйте ↑/↓",
+                expand: "раскрыть",
+                collapse: "свернуть",
+                model_id_duplicate: "этот id модели указан больше одного раза",
+                input_types: "типы входа",
+                input_inherited: "без явного выбора наследуется тип из каталога",
             },
             Self::En => ModelsLabels {
                 err_empty_response: "Empty response",
@@ -1068,6 +1082,13 @@ impl Lang {
                 model_options: "Model options",
                 key_remove_hint: "Backspace/Delete on the saved mask removes the key when you save",
                 key_will_remove: "the key will be removed when you save",
+                at_least_one_input: "at least one input type is required (text or image)",
+                reorder_model: "drag or use ↑/↓",
+                expand: "expand",
+                collapse: "collapse",
+                model_id_duplicate: "this model id is listed more than once",
+                input_types: "input types",
+                input_inherited: "without an explicit choice the catalog's input type applies",
             },
         }
     }
@@ -1498,6 +1519,13 @@ mod tests {
             ("model_options", labels.model_options),
             ("key_remove_hint", labels.key_remove_hint),
             ("key_will_remove", labels.key_will_remove),
+            ("at_least_one_input", labels.at_least_one_input),
+            ("reorder_model", labels.reorder_model),
+            ("expand", labels.expand),
+            ("collapse", labels.collapse),
+            ("model_id_duplicate", labels.model_id_duplicate),
+            ("input_types", labels.input_types),
+            ("input_inherited", labels.input_inherited),
         ]
     }
 
@@ -1507,7 +1535,7 @@ mod tests {
         let en = Lang::En.models_labels();
         let ru_fields = models_fields(&ru);
         let en_fields = models_fields(&en);
-        assert_eq!(ru_fields.len(), 116);
+        assert_eq!(ru_fields.len(), 123);
         for ((name, ru_text), (_, en_text)) in ru_fields.iter().zip(&en_fields) {
             assert!(!ru_text.is_empty(), "{name} is empty in Russian");
             assert!(!en_text.is_empty(), "{name} is empty in English");

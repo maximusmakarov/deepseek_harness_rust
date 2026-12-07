@@ -1,4 +1,4 @@
-# Журнал раундов паритета (1–157)
+# Журнал раундов паритета (1–158)
 
 Цель: довести `dshr` до паритета с DSH 0.2.2-rc.3 / официальным `apps/desktop`
 (и community-плагином `dsh-desktop`). Каждый раунд — код/документация +
@@ -2698,3 +2698,29 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   зелёные.
 - Осталось: этапы 3–6 — модели (expand/capacity/input/reorder), add-card,
   shell-онбординг и live apply; список env-fallback ссылки (R12).
+
+## Раунд 158 — Models: этап 3, список моделей (07.12.2026)
+
+- `ModelDraft` получил стабильный локальный `key` (не уходит на сервер) и
+  `Option<InputTypes>`: `None` наследует input-типы каталога, правка чекбоксов
+  материализует явный набор, пустой набор отвергается. Пустой `input`
+  сохраняется как `[]`, поэтому открытие и сохранение карточки больше не
+  превращает наследование в text-only override.
+- Строка модели: collapsed показывает id и действия, expand раскрывает имя,
+  capacity-поля с placeholders `1M`/`128K`, input-типы и reasoning; состояние
+  раскрытия живёт в `expanded_models` по `key` и переживает reorder.
+- Reorder: drag-handle (HTML5 DnD, `DragEvent`) и ↑/↓ на handle переносят
+  строку целиком; `move_model` сохраняет порядок в `models.yaml`.
+- Reasoning: строки в порядке эскалации, `off`-value disabled, смена уровня
+  переносит value по правилу upstream (значение, совпадающее с уровнем,
+  меняется; custom переносится только между thinking-уровнями, к/от `off` —
+  сбрасывается).
+- Discovery: `DiscoveredModel` несёт capacities/input, merge заполняет только
+  новые строки; pending key removal блокирует Fetch.
+- Дубли model id подсвечиваются inline до Save.
+- Проверки: `dshr-web` 31 (+4: input-наследование, reorder, reasoning-порядок,
+  discovery-метаданные), `dshr-i18n` 8 (123 строки), web-e2e **29/29**
+  (сценарии раскрывают строку перед правкой имени/reasoning), workspace-тесты
+  зелёные; `dist` пересобран.
+- Осталось: этапы 4–6 — add-card, shell-онбординг и live apply; env-fallback
+  ссылки (R12).

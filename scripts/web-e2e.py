@@ -490,11 +490,29 @@ def run(args: argparse.Namespace) -> int:
             dt,
             """(() => {
                 const editor = document.querySelector('.models-editor-card[data-provider="deepseek-official"]');
+                editor.querySelector('.models-model-block .models-expand').click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "!!document.querySelector('.models-editor-card[data-provider=\"deepseek-official\"] .model-name')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="model options expanded",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const editor = document.querySelector('.models-editor-card[data-provider="deepseek-official"]');
                 const fields = editor.querySelectorAll('.models-field input');
                 const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
                 setter.call(fields[0], 'https://gateway.example/anthropic');
                 fields[0].dispatchEvent(new Event('input', {bubbles: true}));
-                const nameInput = editor.querySelectorAll('.models-model-row > input')[1];
+                const nameInput = editor.querySelector('.models-model-options .model-name');
                 setter.call(nameInput, 'E2E Flash');
                 nameInput.dispatchEvent(new Event('input', {bubbles: true}));
                 const save = [...editor.querySelectorAll('button')]
@@ -844,11 +862,29 @@ def run(args: argparse.Namespace) -> int:
             dt,
             """(() => {
                 const card = document.querySelector('.models-editor-card[data-provider="acme-gateway"]');
+                card.querySelector('.models-model-block .models-expand').click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "!!document.querySelector('.models-editor-card[data-provider=\"acme-gateway\"] .models-reasoning')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="custom model options expanded",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const card = document.querySelector('.models-editor-card[data-provider="acme-gateway"]');
                 const input = card.querySelector('.models-model-row > input');
                 const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
                 setter.call(input, 'acme-one');
                 input.dispatchEvent(new Event('input', {bubbles: true}));
-                // The reasoning switch starts from off/low/medium/high.
+                // Rows start collapsed; the caller expands the first one.
                 card.querySelector('.models-reasoning input[type=checkbox]').click();
                 // Choose the explicit normal retry policy; the draft starts
                 // from the upstream defaults.
