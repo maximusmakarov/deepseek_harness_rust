@@ -1,0 +1,23 @@
+{
+  "repository": "https://github.com/deepseek-ai/deepseek-harness.git",
+  "product": "@deepseek-ai/dsh-root",
+  "tag": "dsh-v0.2.3-alpha.4",
+  "version": "0.2.3-alpha.4",
+  "commit": "da0d9842537f4ce472691d53ad9467eaa5a0b0a8",
+  "date": "2026-12-05T20:54:56+08:00",
+  "updated_at": "2026-12-07T18:25:30+03:00",
+  "clone": "reference/dsh-desktop/deepseek-harness",
+  "sparse": [
+    "packages/session",
+    "packages/core/session",
+    "packages/core/session-data",
+    "benchmarks/session-corpus",
+    "benchmarks/session-open",
+    "benchmarks/workspace-startup",
+    ".agents/notes/implemented/architecture",
+    ".agents/notes/implemented/testing",
+    ".agents/notes/archived/architecture",
+    "docs/subsystems"
+  ],
+  "notes": "Reference-only source of facts; not a build dependency. The parity matrix in docs/PARITY.md remains pinned to 39163dd (0.2.2-rc.3); docs/PERF-PLAN.md audits this pin."
+}

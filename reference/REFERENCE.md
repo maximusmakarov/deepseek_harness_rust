@@ -10,14 +10,17 @@
 | Дата клонирования | 12.11.2026 |
 | Лицензия | MIT (файл `LICENSE` в клоне) |
 | Продукт | DSH Desktop 2.0.18 (`dsh-plugin-desktop`) |
-| Upstream-пин | `deepseek-harness` `39163dd30f703a79079e2d2446545cff3c453738` = `0.2.2-rc.3` (master, 13.11.2026) |
-| Установленный DSH | 0.2.2-rc.2 (Desktop, macOS) — на один rc старше пина |
+| Upstream-пин | `deepseek-harness` `da0d9842537f4ce472691d53ad9467eaa5a0b0a8` = `0.2.3-alpha.4` (master, 05.12.2026) |
+| Установленный DSH | 0.2.2-rc.2 (Desktop, macOS) — приложение не обновляется вместе с reference-клоном |
 
 Официальный upstream вырос в отдельную оболочку: в `deepseek-harness` с
 `0.2.2-rc.3` есть `apps/desktop` (Electron), `apps/desktop-host`,
 `apps/desktop-publisher`, `apps/web`, `apps/cli`. Паритет по десктопу сверяется
-с ним, а не только с community-плагином `dsh-plugin-desktop`; предыдущий пин
-`66491b05` = `0.2.2-rc.1` устарел.
+с ним, а не только с community-плагином `dsh-plugin-desktop`; пин обновлён
+07.12.2026 до `0.2.3-alpha.4` (`da0d984`). Матрица паритета в
+[docs/PARITY.md](../docs/PARITY.md) остаётся замороженной на `39163dd`
+(`0.2.2-rc.3`), а аудит производительности ведётся по свежему пину и
+зафиксирован в [docs/PERF-PLAN.md](../docs/PERF-PLAN.md).
 
 ## Что склонировано
 
@@ -36,9 +39,19 @@
 
 ### Официальный upstream
 
-Второй клон — `deepseek-harness` `39163dd` (`0.2.2-rc.3`, полный, 251 МБ),
-используется как источник фактов по клиентской половине и официальной
-десктоп-оболочке:
+Второй клон — `deepseek-harness` `da0d984` (`0.2.3-alpha.4`, разреженный,
+~119 МБ) в `reference/dsh-desktop/deepseek-harness` (путь игнорируется git),
+используется как источник фактов по клиентской половине, официальной
+десктоп-оболочке и производительности:
+
+- `packages/session/session-persistence`, `session-persistence-jsonl`,
+  `session-data-persisted`, `session-store` — handle-модель, metadata-only
+  `stat`/`list`, bounded write batching, кэш проекций;
+- `benchmarks/session-corpus`, `session-open`, `workspace-startup` — обязательные
+  perf-гейты upstream;
+- `.agents/notes/implemented|archived/architecture` — решения по batching,
+  handle-based persistence и workspace startup IO;
+- остальные пути, перечисленные в разделе «Что склонировано» ниже.
 
 - `apps/desktop/` — Electron-оболочка: `src/` (single instance, login-shell
   environment, welcome, recovery, updates, browser guests), `installer/`
@@ -48,7 +61,9 @@
   публикация релизов, `apps/web/`, `apps/cli/`;
 - `packages/client/*` — UI-половина (primitives, store, locale, слоты),
   `packages/host/*` — webserver, authentication-desktop, плагины;
-- `packages/extensions/cordis-client-runner` — реестр слотов.
+- `packages/extensions/cordis-client-runner` — реестр слотов;
+- `packages/session/*` — persistence/handle/storage (sparse-набор);
+- `benchmarks/` — session-corpus, session-open, workspace-startup (sparse).
 
 Рантайм официальной оболочки (bundled Node/pnpm, `app.asar`, runtime
 descriptor) — артефакт Electron; из него переносится поведение, а не код.
@@ -73,6 +88,27 @@ descriptor) — артефакт Electron; из него переносится 
    читает `env -0` логин-шелла и передаёт Host. У `dshr` это
    `crates/desktop/src/login_env.rs`.
 
+## Что нового в 0.2.3-alpha.4 для производительности
+
+- `session-persistence` перешёл на handle-модель: `stat`/`list` отдают снимок
+  header'а, ревизию и hints (`sizeBytes`), не читая тела журналов; list
+  переиспользует закэшированные проекции и ограничивает параллелизм
+  (`listConcurrency=3`).
+- JSONL-backend пишет bounded write-behind batch: фиксированное 200-мс окно от
+  первого события, один durable append на batch, обязательный `flush` перед
+  model request и tool side effects; крах теряет максимум текущий batch.
+- Появились обязательные benchmark-гейты `benchmarks/session-corpus`
+  (list 3000 сессий, search, fork), `session-open` (cold open/resume) и
+  `workspace-startup` (cold list 5300 header-only сессий + call-count gates
+  readdir/realpath).
+- `perf(workspace)` резолвит каждый уникальный cwd один раз с bounded
+  concurrency; `perf(session-persistence-jsonl)` переиспользует обход root для
+  первого listing; `perf(session)` мержит короткие SQLite-фреймы в одной
+  append-транзакции.
+
+Эти изменения — источник наших P1–P3; они не являются зависимостью сборки
+`dshr`.
+
 ## Как обновлять
 
 ```sh
@@ -81,16 +117,17 @@ git -C reference/dsh-desktop fetch --depth 1 origin master
 git -C reference/dsh-desktop checkout FETCH_HEAD
 git -C reference/dsh-desktop rev-parse HEAD   # обновить таблицу выше
 
-# официальный upstream (клиентская половина, apps/desktop)
-git -C /tmp/dsh-upstream fetch --depth 1 origin master
-git -C /tmp/dsh-upstream checkout FETCH_HEAD
-git -C /tmp/dsh-upstream rev-parse HEAD       # обновить таблицу выше
+# официальный upstream (клиентская половина, apps/desktop, session, benchmarks)
+git -C reference/dsh-desktop/deepseek-harness fetch --depth 1 origin master
+git -C reference/dsh-desktop/deepseek-harness checkout FETCH_HEAD
+git -C reference/dsh-desktop/deepseek-harness rev-parse HEAD  # обновить таблицу и pin-json
 ```
 
-После обновления — сверить `upstream.json` и перечитать `docs/architecture.md`;
-расхождения с `docs/ARCHITECTURE.md` и [docs/PARITY.md](../docs/PARITY.md)
-фиксировать в ADR. Клон живёт вне репозитория (`/tmp`), потому что upstream
-тяжелее community-плагина и не нужен сборке.
+После обновления — сверить `reference/deepseek-harness.pin.json`, перечитать
+`docs/architecture.md` и `.agents/notes/**/architecture`; расхождения с
+`docs/ARCHITECTURE.md`, `docs/PARITY.md` и `docs/PERF-PLAN.md` фиксировать в
+ADR. Клон upstream разреженный и живёт в игнорируемом `reference/dsh-desktop/`,
+потому что не нужен сборке.
 
 ## Ограничения использования
 
