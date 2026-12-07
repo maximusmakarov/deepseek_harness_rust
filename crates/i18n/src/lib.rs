@@ -155,6 +155,14 @@ pub struct ModelsLabels {
     pub key_reference: &'static str,
     pub key_invalid_format: &'static str,
     pub provider_display_name: &'static str,
+    pub retry_inherit_hint: &'static str,
+    pub retry_custom_code: &'static str,
+    pub add_code: &'static str,
+    pub retry_backoff: &'static str,
+    pub customized_settings: &'static str,
+    pub model_options: &'static str,
+    pub key_remove_hint: &'static str,
+    pub key_will_remove: &'static str,
 }
 
 impl Lang {
@@ -778,6 +786,14 @@ impl Lang {
     }
 
     #[must_use]
+    pub fn models_key_removed_profile_failed(self, message: &str) -> String {
+        match self {
+            Self::Ru => format!("ключ удалён, но профиль сохранить не удалось: {message}"),
+            Self::En => format!("the key was removed, but the profile did not save: {message}"),
+        }
+    }
+
+    #[must_use]
     pub fn models_key_missing(self, reference: &str) -> String {
         match self {
             Self::Ru => {
@@ -926,6 +942,14 @@ impl Lang {
                 key_reference: "ссылка ключа",
                 key_invalid_format: "ключ: 1–4096 печатных ASCII-символов, без строки NAME=value и без кавычек",
                 provider_display_name: "имя провайдера: до 80 символов без управляющих символов",
+                retry_inherit_hint: "пустые поля наследуют значения адаптера",
+                retry_custom_code: "свой код ошибки",
+                add_code: "добавить",
+                retry_backoff: "Задержки и jitter",
+                customized_settings: "Настроить параметры",
+                model_options: "Параметры моделей",
+                key_remove_hint: "Backspace/Delete на сохранённой маске — удалить ключ при сохранении",
+                key_will_remove: "ключ будет удалён при сохранении",
             },
             Self::En => ModelsLabels {
                 err_empty_response: "Empty response",
@@ -1036,6 +1060,14 @@ impl Lang {
                 key_reference: "key reference",
                 key_invalid_format: "the key must be 1-4096 printable ASCII characters, not a NAME=value line or a quoted value",
                 provider_display_name: "the provider name must be at most 80 characters without control characters",
+                retry_inherit_hint: "empty fields keep the adapter's inherited value",
+                retry_custom_code: "custom error code",
+                add_code: "add",
+                retry_backoff: "Delays and jitter",
+                customized_settings: "Customize provider settings",
+                model_options: "Model options",
+                key_remove_hint: "Backspace/Delete on the saved mask removes the key when you save",
+                key_will_remove: "the key will be removed when you save",
             },
         }
     }
@@ -1458,6 +1490,14 @@ mod tests {
             ("key_reference", labels.key_reference),
             ("key_invalid_format", labels.key_invalid_format),
             ("provider_display_name", labels.provider_display_name),
+            ("retry_inherit_hint", labels.retry_inherit_hint),
+            ("retry_custom_code", labels.retry_custom_code),
+            ("add_code", labels.add_code),
+            ("retry_backoff", labels.retry_backoff),
+            ("customized_settings", labels.customized_settings),
+            ("model_options", labels.model_options),
+            ("key_remove_hint", labels.key_remove_hint),
+            ("key_will_remove", labels.key_will_remove),
         ]
     }
 
@@ -1467,7 +1507,7 @@ mod tests {
         let en = Lang::En.models_labels();
         let ru_fields = models_fields(&ru);
         let en_fields = models_fields(&en);
-        assert_eq!(ru_fields.len(), 108);
+        assert_eq!(ru_fields.len(), 116);
         for ((name, ru_text), (_, en_text)) in ru_fields.iter().zip(&en_fields) {
             assert!(!ru_text.is_empty(), "{name} is empty in Russian");
             assert!(!en_text.is_empty(), "{name} is empty in English");

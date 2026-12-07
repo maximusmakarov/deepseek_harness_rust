@@ -1,4 +1,4 @@
-# Журнал раундов паритета (1–156)
+# Журнал раундов паритета (1–157)
 
 Цель: довести `dshr` до паритета с DSH 0.2.2-rc.3 / официальным `apps/desktop`
 (и community-плагином `dsh-desktop`). Каждый раунд — код/документация +
@@ -2670,3 +2670,31 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   `display_name`), workspace-тесты зелёные.
 - Осталось: этапы 2–6 — key UX/staged removal, retry-наследование, модели
   (expand/capacity/input/reorder), add-card, shell-онбординг и live apply.
+
+## Раунд 157 — Models: этап 2, ключ и retry (07.12.2026)
+
+- Ключ: один ввод API-key (поле «переменная ключа» убрано ещё в 156), сохранённая
+  маска — placeholder, Show/Hide только для непустого черновика, copy/cut на
+  saved-маске блокируются. Backspace/Delete на пустом saved-поле (или очистка
+  замены) копит `api_key_removal` до Save; Cancel ключ сохраняет, Apply удаляет
+  credential до записи профиля (частичный сбой даёт `key removed, profile did
+  not save` и retry настроек).
+- Retry: `RetryDraft` переведён на `Option`-поля — пустое поле означает
+  наследование, placeholder показывает 5/500/10000/0.1, тело шлёт `null` или
+  опускает поле; политика «normal без изменений» уходит как `retry: null`.
+  Добавлены custom code (Add/Enter, trim, дубль не создаётся, последний
+  выбранный код снять нельзя), bounds и cross-field правила, backoff-фолд
+  открывается только при stored-настройках, Save disabled при невалидном retry.
+- Карточка: фолды «Customized settings» (base URL/reference/ключ/retry) и
+  «Model options» (список моделей), `role=alert` внутри карточки, Cancel
+  очищает диагностику.
+- UI-логика теперь создаёт retry-черновик при открытии редактора; все-пустой
+  черновик по-прежнему сериализуется в `null`, поэтому наследование не
+  материализуется.
+- Проверки: `dshr-web` 27 (retry-тест переписан на Option-семантику и
+  наследование; +staged-removal сценарий в e2e), web-e2e **29/29** (+2:
+  «cancel preserves a key staged for removal», «saving a staged removal deletes
+  the credential»), `dshr-i18n` 8 (116 строк ModelsLabels), workspace-тесты
+  зелёные.
+- Осталось: этапы 3–6 — модели (expand/capacity/input/reorder), add-card,
+  shell-онбординг и live apply; список env-fallback ссылки (R12).

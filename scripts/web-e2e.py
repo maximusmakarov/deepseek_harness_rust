@@ -576,6 +576,111 @@ def run(args: argparse.Namespace) -> int:
             written,
         )
 
+        # Backspace on a saved mask stages whole-key removal until Save; Cancel
+        # preserves the key, a second pass removes it.
+        def open_openai_editor():
+            smoke.wait_until(
+                lambda: evaluate(
+                    smoke,
+                    dt,
+                    """(() => {
+                        const row = document.querySelector('.models-row[data-provider="openai"]');
+                        const edit = row && [...row.querySelectorAll('button')]
+                            .find(b => b.textContent.trim() === 'Edit' && !b.disabled);
+                        if (!edit) return false;
+                        edit.click();
+                        return true;
+                    })()""",
+                ),
+                timeout=STEP_TIMEOUT,
+                label="openai edit button",
+            )
+            smoke.wait_until(
+                lambda: evaluate(
+                    smoke,
+                    dt,
+                    "!!document.querySelector('.models-editor-card[data-provider=\"openai\"]')",
+                ),
+                timeout=STEP_TIMEOUT,
+                label="openai editor",
+            )
+
+        def stage_key_removal():
+            evaluate(
+                smoke,
+                dt,
+                """(() => {
+                    const editor = document.querySelector('.models-editor-card[data-provider="openai"]');
+                    const input = editor.querySelector('input[autocomplete="new-password"]');
+                    input.focus();
+                    input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Backspace', bubbles: true, cancelable: true}));
+                    return editor.textContent;
+                })()""",
+            )
+            smoke.wait_until(
+                lambda: evaluate(
+                    smoke,
+                    dt,
+                    """document.querySelector('.models-editor-card[data-provider="openai"]')?.textContent.includes('removed when you save')""",
+                ),
+                timeout=STEP_TIMEOUT,
+                label="staged key removal",
+            )
+
+        open_openai_editor()
+        stage_key_removal()
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const editor = document.querySelector('.models-editor-card[data-provider="openai"]');
+                [...editor.querySelectorAll('.models-actions button')]
+                    .find(b => b.textContent.trim() === 'Cancel').click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "!document.querySelector('.models-editor-card[data-provider=\"openai\"]')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="editor cancelled",
+        )
+        check(
+            "cancel preserves a key staged for removal",
+            "sk-openai-e2e-987654" in credentials_file.read_text(),
+            credentials_file.read_text(),
+        )
+
+        open_openai_editor()
+        stage_key_removal()
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const editor = document.querySelector('.models-editor-card[data-provider="openai"]');
+                [...editor.querySelectorAll('button')]
+                    .find(b => b.textContent.trim() === 'Save').click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "!document.querySelector('.models-editor-card[data-provider=\"openai\"]')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="key removal saved",
+        )
+        check(
+            "saving a staged removal deletes the credential",
+            "sk-openai-e2e-987654" not in credentials_file.read_text(),
+            credentials_file.read_text(),
+        )
+
         # The row offers a deletion confirmation and the write removes the
         # stored profile, restoring the catalog defaults.
         # The status text is written before `busy` clears, so the row buttons can
@@ -751,6 +856,10 @@ def run(args: argparse.Namespace) -> int:
                 const mode = card.querySelector('.models-retry select');
                 mode.value = 'normal';
                 mode.dispatchEvent(new Event('change', {bubbles: true}));
+                const retryMax = card.querySelector('.models-retry .models-field input');
+                const retrySetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                retrySetter.call(retryMax, '4');
+                retryMax.dispatchEvent(new Event('input', {bubbles: true}));
                 [...card.querySelectorAll('button')]
                     .find(b => b.textContent.trim() === 'Save').click();
                 return true;
@@ -776,8 +885,7 @@ def run(args: argparse.Namespace) -> int:
             and "reasoning_efforts" in written
             and "high" in written
             and "retry:" in written
-            and "max_retries: 5" in written
-            and "RATE_LIMIT" in written
+            and "max_retries: 4" in written
             and "sk-acme-e2e-123456" in credentials_file.read_text(),
             written,
         )

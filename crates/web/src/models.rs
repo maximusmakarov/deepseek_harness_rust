@@ -208,6 +208,8 @@ struct ProviderDraft {
     retry: Option<RetryDraft>,
     api_key: String,
     api_key_saved: bool,
+    /// Backspace/Delete on a saved key stages removal until Save.
+    api_key_removal: bool,
     api_key_mask: Option<String>,
     api_key_source: Option<String>,
     /// The variable a confirmed-missing reference names, if any.
@@ -236,6 +238,7 @@ impl ProviderDraft {
             retry: row.retry.as_ref().and_then(RetryDraft::from_value),
             api_key: String::new(),
             api_key_saved: row.credential_configured == Some(true),
+            api_key_removal: false,
             api_key_mask: row.credential_masked.clone(),
             api_key_source: row.credential_source.clone(),
             missing_variable: row.missing_variable.clone(),
@@ -263,6 +266,7 @@ impl ProviderDraft {
             retry: None,
             api_key: String::new(),
             api_key_saved: false,
+            api_key_removal: false,
             api_key_mask: None,
             api_key_source: None,
             missing_variable: None,
@@ -300,6 +304,7 @@ impl ProviderDraft {
             retry: None,
             api_key: String::new(),
             api_key_saved: false,
+            api_key_removal: false,
             api_key_mask: None,
             api_key_source: None,
             missing_variable: None,
@@ -445,95 +450,197 @@ const RETRY_DEFAULT_CODES: [&str; 5] = [
 #[derive(Clone, Debug, PartialEq)]
 struct RetryDraft {
     mode: String,
-    max_retries: String,
-    codes: Vec<String>,
-    initial_delay: String,
-    max_delay: String,
-    jitter: String,
+    /// `None` keeps the adapter's inherited value; an empty string is invalid
+    /// text the user is still typing and is judged when saving.
+    max_retries: Option<String>,
+    /// `None` inherits the five transient codes.
+    codes: Option<Vec<String>>,
+    initial_delay: Option<String>,
+    max_delay: Option<String>,
+    jitter: Option<String>,
 }
 
+/// The adapter defaults the page shows as placeholders and keeps inherited.
+const RETRY_INHERITED_MODE: &str = "normal";
+const RETRY_INHERITED_MAX_RETRIES: u32 = 5;
+const RETRY_INHERITED_INITIAL_DELAY: u64 = 500;
+const RETRY_INHERITED_MAX_DELAY: u64 = 10_000;
+const RETRY_INHERITED_JITTER: f64 = 0.1;
+
 impl RetryDraft {
-    fn defaults() -> Self {
+    fn new(mode: &str) -> Self {
         Self {
-            mode: "normal".into(),
-            max_retries: "5".into(),
-            codes: RETRY_DEFAULT_CODES
-                .iter()
-                .map(|code| (*code).to_owned())
-                .collect(),
-            initial_delay: "500".into(),
-            max_delay: "10000".into(),
-            jitter: "0.1".into(),
+            mode: mode.to_owned(),
+            max_retries: None,
+            codes: None,
+            initial_delay: None,
+            max_delay: None,
+            jitter: None,
         }
     }
 
     fn from_value(value: &Value) -> Option<Self> {
-        let mode = value["mode"].as_str()?;
+        let mode = value["mode"].as_str().unwrap_or(RETRY_INHERITED_MODE);
         if mode != "normal" && mode != "always" {
             return None;
         }
         let backoff = &value["backoff"];
-        let codes = value["retryable_codes"]
-            .as_array()
-            .map(|codes| {
-                codes
-                    .iter()
-                    .filter_map(|code| code.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_else(|| {
-                RETRY_DEFAULT_CODES
-                    .iter()
-                    .map(|code| (*code).to_owned())
-                    .collect()
-            });
         Some(Self {
             mode: mode.to_owned(),
-            max_retries: number_text(&value["max_retries"], 5),
-            codes,
-            initial_delay: number_text(&backoff["initial_delay_ms"], 500),
-            max_delay: number_text(&backoff["max_delay_ms"], 10_000),
+            max_retries: number_text(&value["max_retries"]),
+            codes: value["retryable_codes"].as_array().map(|codes| {
+                codes
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            }),
+            initial_delay: number_text(&backoff["initial_delay_ms"]),
+            max_delay: number_text(&backoff["max_delay_ms"]),
             jitter: backoff["jitter_ratio"]
                 .as_f64()
-                .map(|value| value.to_string())
-                .unwrap_or_else(|| "0.1".to_owned()),
+                .map(|value| value.to_string()),
         })
+    }
+
+    /// Whether the draft would write the inherited policy back unchanged.
+    fn is_inherited(&self) -> bool {
+        self.mode == RETRY_INHERITED_MODE
+            && self.max_retries.is_none()
+            && self.codes.is_none()
+            && self.initial_delay.is_none()
+            && self.max_delay.is_none()
+            && self.jitter.is_none()
+    }
+
+    /// The codes the picker shows checked, inherited ones included.
+    fn effective_codes(&self) -> Vec<String> {
+        self.codes.clone().unwrap_or_else(|| {
+            RETRY_DEFAULT_CODES
+                .iter()
+                .map(|code| (*code).to_owned())
+                .collect()
+        })
+    }
+
+    /// The values the placeholders show and validation falls back to.
+    fn effective(&self) -> RetryEffective {
+        RetryEffective {
+            max_retries: self
+                .max_retries
+                .as_deref()
+                .and_then(parse_optional_u32)
+                .unwrap_or(RETRY_INHERITED_MAX_RETRIES),
+            initial_delay: self
+                .initial_delay
+                .as_deref()
+                .and_then(parse_optional_u64)
+                .unwrap_or(RETRY_INHERITED_INITIAL_DELAY),
+            max_delay: self
+                .max_delay
+                .as_deref()
+                .and_then(parse_optional_u64)
+                .unwrap_or(RETRY_INHERITED_MAX_DELAY),
+            jitter: self
+                .jitter
+                .as_deref()
+                .and_then(parse_optional_f64)
+                .unwrap_or(RETRY_INHERITED_JITTER),
+            codes: self.effective_codes(),
+        }
     }
 }
 
-fn number_text(value: &Value, fallback: u64) -> String {
-    value
-        .as_u64()
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| fallback.to_string())
+struct RetryEffective {
+    max_retries: u32,
+    initial_delay: u64,
+    max_delay: u64,
+    jitter: f64,
+    codes: Vec<String>,
 }
 
-fn retry_body(draft: &RetryDraft, lang: Lang) -> Result<Value, String> {
+fn number_text(value: &Value) -> Option<String> {
+    value.as_u64().map(|value| value.to_string())
+}
+
+fn parse_optional_u64(value: &str) -> Option<u64> {
+    value.trim().parse().ok()
+}
+
+fn parse_optional_u32(value: &str) -> Option<u32> {
+    value.trim().parse().ok()
+}
+
+fn parse_optional_f64(value: &str) -> Option<f64> {
+    value.trim().parse().ok()
+}
+
+/// Checks the retry draft against the bounds the adapter enforces. Empty fields
+/// are inherited, not invalid.
+fn retry_validation(draft: &RetryDraft, lang: Lang) -> Result<(), String> {
     let labels = lang.models_labels();
     if draft.mode != "normal" && draft.mode != "always" {
         return Err(labels.choose_retry_mode.into());
     }
-    let initial = parse_number(&draft.initial_delay, labels.retry_initial_delay, lang)?;
-    let max = parse_number(&draft.max_delay, labels.retry_maximum_delay, lang)?;
-    if initial == 0 || max == 0 {
+    let effective = draft.effective();
+    if effective.initial_delay == 0 || effective.max_delay == 0 {
         return Err(labels.retry_delays_positive.into());
     }
-    if initial > max {
+    if effective.initial_delay > effective.max_delay {
         return Err(labels.retry_initial_exceeds_max.into());
     }
-    let jitter: f64 = draft
-        .jitter
-        .trim()
-        .parse()
-        .map_err(|_| labels.retry_jitter_not_number.to_owned())?;
-    if !(0.0..=1.0).contains(&jitter) {
+    if !(0.0..=1.0).contains(&effective.jitter) {
         return Err(labels.retry_jitter_out_of_range.into());
     }
-    let backoff = json!({
-        "initial_delay_ms": initial,
-        "max_delay_ms": max,
-        "jitter_ratio": jitter,
-    });
+    if draft.mode == "normal" {
+        if effective.codes.is_empty() {
+            return Err(labels.select_retryable_code.into());
+        }
+        if let Some(value) = draft.max_retries.as_deref()
+            && parse_optional_u32(value).is_none()
+        {
+            return Err(lang.models_whole_number(labels.maximum_retries));
+        }
+    }
+    if let Some(field) = draft.initial_delay.as_deref()
+        && parse_optional_u64(field).is_none()
+    {
+        return Err(lang.models_whole_number(labels.retry_initial_delay));
+    }
+    if let Some(field) = draft.max_delay.as_deref()
+        && parse_optional_u64(field).is_none()
+    {
+        return Err(lang.models_whole_number(labels.retry_maximum_delay));
+    }
+    if let Some(value) = draft.jitter.as_deref()
+        && parse_optional_f64(value).is_none()
+    {
+        return Err(labels.retry_jitter_not_number.into());
+    }
+    Ok(())
+}
+
+fn retry_body(draft: &RetryDraft, lang: Lang) -> Result<Value, String> {
+    retry_validation(draft, lang)?;
+    if draft.is_inherited() {
+        return Ok(Value::Null);
+    }
+    let effective = draft.effective();
+    let mut backoff = serde_json::Map::new();
+    if draft.initial_delay.is_some() {
+        backoff.insert("initial_delay_ms".into(), json!(effective.initial_delay));
+    }
+    if draft.max_delay.is_some() {
+        backoff.insert("max_delay_ms".into(), json!(effective.max_delay));
+    }
+    if draft.jitter.is_some() {
+        backoff.insert("jitter_ratio".into(), json!(effective.jitter));
+    }
+    let backoff = if backoff.is_empty() {
+        Value::Null
+    } else {
+        Value::Object(backoff)
+    };
     if draft.mode == "always" {
         return Ok(json!({
             "mode": "always",
@@ -542,24 +649,19 @@ fn retry_body(draft: &RetryDraft, lang: Lang) -> Result<Value, String> {
             "backoff": backoff,
         }));
     }
-    if draft.codes.is_empty() {
-        return Err(labels.select_retryable_code.into());
+    let mut body = serde_json::Map::new();
+    body.insert("mode".into(), json!("normal"));
+    if let Some(value) = draft.max_retries.as_deref() {
+        body.insert(
+            "max_retries".into(),
+            json!(parse_optional_u32(value).unwrap_or(RETRY_INHERITED_MAX_RETRIES)),
+        );
     }
-    let max_retries = parse_number(&draft.max_retries, labels.maximum_retries, lang)?;
-    Ok(json!({
-        "mode": "normal",
-        "max_retries": max_retries,
-        "retryable_codes": draft.codes,
-        "backoff": backoff,
-    }))
-}
-
-fn parse_number(value: &str, label: &str, lang: Lang) -> Result<u64, String> {
-    let value = value.trim();
-    if value.is_empty() {
-        return Err(lang.models_whole_number(label));
+    if let Some(codes) = &draft.codes {
+        body.insert("retryable_codes".into(), json!(codes));
     }
-    value.parse().map_err(|_| lang.models_whole_number(label))
+    body.insert("backoff".into(), backoff);
+    Ok(Value::Object(body))
 }
 
 /// Merge a discovery reply into the drafted model list: checked candidates are
@@ -820,6 +922,14 @@ fn derive_key_ref(route: &str) -> String {
     name
 }
 
+fn event_target_open(event: &web_sys::Event) -> bool {
+    use wasm_bindgen::JsCast;
+    event
+        .target()
+        .and_then(|target| target.dyn_into::<web_sys::HtmlDetailsElement>().ok())
+        .is_some_and(|details| details.open())
+}
+
 fn valid_route(route: &str) -> bool {
     !route.is_empty()
         && route.len() <= 64
@@ -877,6 +987,46 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
     let acknowledging = RwSignal::new(false);
     let api_key_visible = RwSignal::new(false);
     let welcome_key = RwSignal::new(String::new());
+    let card_error = RwSignal::new(String::new());
+    let retry_code_input = RwSignal::new(String::new());
+    let retry_backoff_open = RwSignal::new(false);
+
+    let open_draft = move |mut draft: ProviderDraft| {
+        // The retry editor always works on a draft; all-empty fields still
+        // serialize as `null`, so an untouched policy stays inherited.
+        draft
+            .retry
+            .get_or_insert_with(|| RetryDraft::new(RETRY_INHERITED_MODE));
+        retry_backoff_open.set(draft.retry.as_ref().is_some_and(|retry| {
+            retry.initial_delay.is_some() || retry.max_delay.is_some() || retry.jitter.is_some()
+        }));
+        retry_code_input.set(String::new());
+        card_error.set(String::new());
+        editing.set(Some(draft));
+        candidates.set(None);
+        candidate_checked.set(std::collections::BTreeSet::new());
+        error.set(String::new());
+    };
+
+    let add_retry_code = move || {
+        let code = retry_code_input.get_untracked().trim().to_owned();
+        if code.is_empty() {
+            return;
+        }
+        retry_code_input.set(String::new());
+        editing.update(|draft| {
+            if let Some(draft) = draft {
+                let retry = draft
+                    .retry
+                    .get_or_insert_with(|| RetryDraft::new(RETRY_INHERITED_MODE));
+                let mut codes = retry.effective_codes();
+                if !codes.contains(&code) {
+                    codes.push(code);
+                }
+                retry.codes = Some(codes);
+            }
+        });
+    };
 
     let load = move || {
         let value = token.get_untracked();
@@ -906,13 +1056,14 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
         let Some(mut draft) = editing.get_untracked() else {
             return;
         };
+        card_error.set(String::new());
         let revision = snapshot
             .get_untracked()
             .map(|value| value.revision)
             .unwrap_or_default();
         if draft.custom {
             if !valid_route(&draft.id) {
-                error.set(
+                card_error.set(
                     lang.get_untracked()
                         .models_labels()
                         .provider_id_format
@@ -924,13 +1075,13 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                 .get_untracked()
                 .is_some_and(|value| value.providers.iter().any(|row| row.id == draft.id));
             if taken {
-                error.set(lang.get_untracked().models_provider_exists(&draft.id));
+                card_error.set(lang.get_untracked().models_provider_exists(&draft.id));
                 return;
             }
         }
         if draft.declared {
             if draft.base_url.trim().is_empty() {
-                error.set(
+                card_error.set(
                     lang.get_untracked()
                         .models_labels()
                         .custom_needs_base_url
@@ -939,7 +1090,7 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                 return;
             }
             if draft.models.is_empty() {
-                error.set(
+                card_error.set(
                     lang.get_untracked()
                         .models_labels()
                         .custom_needs_model
@@ -948,7 +1099,7 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                 return;
             }
             if draft.models.iter().any(|model| model.id.trim().is_empty()) {
-                error.set(
+                card_error.set(
                     lang.get_untracked()
                         .models_labels()
                         .every_model_needs_id
@@ -959,7 +1110,7 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
         }
         let typed_key = draft.api_key.trim().to_owned();
         if !typed_key.is_empty() && !valid_api_key(&typed_key) {
-            error.set(
+            card_error.set(
                 lang.get_untracked()
                     .models_labels()
                     .key_invalid_format
@@ -971,10 +1122,11 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
             draft.api_key_env = derive_key_ref(&draft.id);
         }
         let key_reference = draft.api_key_env.trim().to_owned();
+        let removal = draft.api_key_removal && draft.api_key_saved;
         let mut body = match draft_body(&draft, lang.get_untracked()) {
             Ok(body) => body,
             Err(message) => {
-                error.set(message);
+                card_error.set(message);
                 return;
             }
         };
@@ -987,6 +1139,27 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
             .unwrap_or_default();
         busy.set(true);
         spawn_local(async move {
+            // The page-owned credential goes first on removal, mirroring the
+            // provider delete: a failed settings write leaves a retryable gap,
+            // not a key the page can no longer prove it owns.
+            if removal {
+                let path = format!(
+                    "/v1/credentials/{key_reference}?expected_revision={credentials_revision}"
+                );
+                if let Err(message) = send("DELETE", &path, &value, None).await {
+                    card_error.set(message);
+                    busy.set(false);
+                    return;
+                }
+                editing.update(|draft| {
+                    if let Some(draft) = draft {
+                        draft.api_key_saved = false;
+                        draft.api_key_removal = false;
+                        draft.api_key_mask = None;
+                        draft.api_key_source = None;
+                    }
+                });
+            }
             match send(
                 "PUT",
                 &format!("/v1/config/providers/{route}"),
@@ -996,7 +1169,7 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
             .await
             {
                 Ok(_) => {
-                    if !typed_key.is_empty() {
+                    if !removal && !typed_key.is_empty() {
                         let key_body = json!({
                             "value": typed_key,
                             "expected_revision": credentials_revision,
@@ -1009,7 +1182,7 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                         )
                         .await
                         {
-                            error.set(
+                            card_error.set(
                                 lang.get_untracked()
                                     .models_profile_saved_key_failed(&message),
                             );
@@ -1027,44 +1200,16 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                     error.set(String::new());
                     load();
                 }
-                Err(message) => error.set(message),
-            }
-            busy.set(false);
-        });
-    };
-
-    let remove_saved_key = move || {
-        let Some(draft) = editing.get_untracked() else {
-            return;
-        };
-        let reference = if draft.api_key_env.trim().is_empty() {
-            derive_key_ref(&draft.id)
-        } else {
-            draft.api_key_env.trim().to_owned()
-        };
-        let revision = snapshot
-            .get_untracked()
-            .map(|value| value.credentials_revision)
-            .unwrap_or_default();
-        let value = token.get_untracked();
-        busy.set(true);
-        spawn_local(async move {
-            let path = format!("/v1/credentials/{reference}?expected_revision={revision}");
-            match send("DELETE", &path, &value, None).await {
-                Ok(_) => {
-                    editing.update(|draft| {
-                        if let Some(draft) = draft {
-                            draft.api_key_saved = false;
-                            draft.api_key_mask = None;
-                            draft.api_key_source = None;
-                        }
-                    });
-                    busy.set(false);
-                    status.set(lang.get_untracked().models_key_removed(&reference));
-                    error.set(String::new());
-                    load();
+                Err(message) => {
+                    if removal {
+                        card_error.set(
+                            lang.get_untracked()
+                                .models_key_removed_profile_failed(&message),
+                        );
+                    } else {
+                        card_error.set(message);
+                    }
                 }
-                Err(message) => error.set(message),
             }
             busy.set(false);
         });
@@ -1266,16 +1411,10 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
         else {
             return;
         };
-        editing.set(Some(ProviderDraft::from_catalog(&entry)));
-        candidates.set(None);
-        candidate_checked.set(std::collections::BTreeSet::new());
-        error.set(String::new());
+        open_draft(ProviderDraft::from_catalog(&entry));
     };
     let add_custom = move || {
-        editing.set(Some(ProviderDraft::new_custom()));
-        candidates.set(None);
-        candidate_checked.set(std::collections::BTreeSet::new());
-        error.set(String::new());
+        open_draft(ProviderDraft::new_custom());
     };
 
     view! {
@@ -1428,12 +1567,7 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                             })}
                                             {editable.then(|| view! {
                                                 <button
-                                                    on:click=move |_| {
-                                                        editing.set(Some(draft_for_edit.clone()));
-                                                        candidates.set(None);
-                                                        candidate_checked.set(std::collections::BTreeSet::new());
-                                                        error.set(String::new());
-                                                    }
+                                                    on:click=move |_| open_draft(draft_for_edit.clone())
                                                     disabled=move || busy.get()
                                                 >{move || labels.get().edit}</button>
                                                 <button
@@ -1514,6 +1648,7 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                             <span class="models-actions">
                                 <button on:click=move |_| {
                                 editing.set(None);
+                                card_error.set(String::new());
                                 candidates.set(None);
                                 candidate_checked.set(std::collections::BTreeSet::new());
                                 confirm.set(None);
@@ -1521,6 +1656,9 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                             }>{move || labels.get().cancel}</button>
                             </span>
                         </div>
+                        {move || (!card_error.get().is_empty()).then(|| view! {
+                            <p class="models-error" role="alert">{move || card_error.get()}</p>
+                        })}
                         {custom.then(|| view! {
                             <div class="models-field">
                                 <label>{move || labels.get().provider_id}</label>
@@ -1561,6 +1699,8 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                 </select>
                             </div>
                         })}
+                        <details class="models-advanced" open>
+                            <summary>{move || labels.get().customized_settings}</summary>
                         <div class="models-field">
                             <label>{move || labels.get().base_url}</label>
                             <input
@@ -1602,14 +1742,19 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                             } else {
                                 current.models_labels().not_configured.to_owned()
                             };
-                            let status = if draft.api_key_saved {
+                            let status = if draft.api_key_removal {
+                                current.models_labels().key_will_remove.to_owned()
+                            } else if draft.api_key_saved {
                                 current.models_saved_env_wins(
                                     &draft.api_key_mask.clone().unwrap_or_default(),
                                     &draft.api_key_source.clone().unwrap_or_default(),
                                 )
-                            } else {
+                            } else if draft.api_key.trim().is_empty() {
                                 current.models_labels().no_saved_key.to_owned()
+                            } else {
+                                String::new()
                             };
+                            let typed = !draft.api_key.is_empty();
                             view! {
                                 <div class="models-field">
                                     <label>{move || labels.get().api_key}</label>
@@ -1620,27 +1765,67 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                         prop:value=move || editing.get().map(|draft| draft.api_key).unwrap_or_default()
                                         on:input=move |event| {
                                             let value = event_target_value(&event);
-                                            editing.update(|draft| { if let Some(draft) = draft { draft.api_key = value; } });
+                                            editing.update(|draft| {
+                                                if let Some(draft) = draft {
+                                                    draft.api_key = value.clone();
+                                                    if value.is_empty() {
+                                                        if draft.api_key_saved {
+                                                            draft.api_key_removal = true;
+                                                        }
+                                                    } else {
+                                                        draft.api_key_removal = false;
+                                                    }
+                                                }
+                                            });
+                                        }
+                                        on:keydown=move |event| {
+                                            let stage_removal = matches!(event.key().as_str(), "Backspace" | "Delete");
+                                            if stage_removal {
+                                                let saved = editing
+                                                    .get_untracked()
+                                                    .is_some_and(|draft| draft.api_key_saved && draft.api_key.is_empty());
+                                                if saved {
+                                                    event.prevent_default();
+                                                    editing.update(|draft| {
+                                                        if let Some(draft) = draft {
+                                                            draft.api_key_removal = true;
+                                                        }
+                                                    });
+                                                }
+                                            }
+                                        }
+                                        on:copy=move |event| {
+                                            let saved = editing
+                                                .get_untracked()
+                                                .is_some_and(|draft| draft.api_key_saved && draft.api_key.is_empty());
+                                            if saved {
+                                                event.prevent_default();
+                                            }
+                                        }
+                                        on:cut=move |event| {
+                                            let saved = editing
+                                                .get_untracked()
+                                                .is_some_and(|draft| draft.api_key_saved && draft.api_key.is_empty());
+                                            if saved {
+                                                event.prevent_default();
+                                            }
                                         }
                                     />
-                                    <button
-                                        type="button"
-                                        on:click=move |_| api_key_visible.update(|visible| *visible = !*visible)
-                                    >
-                                        {move || if api_key_visible.get() { labels.get().hide } else { labels.get().show }}
-                                    </button>
+                                    {typed.then(|| view! {
+                                        <button
+                                            type="button"
+                                            on:click=move |_| api_key_visible.update(|visible| *visible = !*visible)
+                                        >
+                                            {move || if api_key_visible.get() { labels.get().hide } else { labels.get().show }}
+                                        </button>
+                                    })}
                                 </div>
                                 <p class="tool">{status}</p>
+                                {draft.api_key_saved.then(|| view! {
+                                    <p class="tool">{move || current.models_labels().key_remove_hint}</p>
+                                })}
                                 {draft.missing_variable.clone().map(|reference| view! {
                                     <p class="tool warning">{current.models_key_missing(&reference)}</p>
-                                })}
-                                {draft.api_key_saved.then(|| view! {
-                                    <div class="row">
-                                        <button
-                                            on:click=move |_| remove_saved_key()
-                                            disabled=move || busy.get()
-                                        >{move || labels.get().remove_saved_key}</button>
-                                    </div>
                                 })}
                             }.into_any()
                         }}
@@ -1652,62 +1837,88 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                         {move || editing.get()
                                             .and_then(|draft| draft.retry)
                                             .map(|retry| retry.mode)
-                                            .unwrap_or_else(|| "inherited".to_owned())}
+                                            .unwrap_or_else(|| RETRY_INHERITED_MODE.to_owned())}
                                     </span>
                                 </summary>
-                                <div class="models-field">
-                                    <label>{move || labels.get().mode}</label>
-                                    <select
-                                        prop:value=move || editing.get()
-                                            .and_then(|draft| draft.retry)
-                                            .map(|retry| retry.mode)
-                                            .unwrap_or_else(|| "inherit".to_owned())
-                                        on:change=move |event| {
-                                            let selected = event_target_value(&event);
-                                            editing.update(|draft| {
-                                                if let Some(draft) = draft {
-                                                    if selected == "inherit" {
-                                                        draft.retry = None;
-                                                    } else {
-                                                        let retry = draft.retry.get_or_insert_with(RetryDraft::defaults);
-                                                        retry.mode = selected;
-                                                    }
-                                                }
-                                            });
-                                        }
-                                    >
-                                        <option value="inherit">{move || labels.get().inherited_adapter}</option>
-                                        <option value="normal">{move || labels.get().transient_only}</option>
-                                        <option value="always">{move || labels.get().always_retry}</option>
-                                    </select>
-                                </div>
+                                <p class="tool">{move || labels.get().retry_inherit_hint}</p>
                                 {move || {
-                                    let Some(retry) = editing.get().and_then(|draft| draft.retry) else {
+                                    let Some(draft) = editing.get() else {
                                         return view! { <span></span> }.into_any();
                                     };
+                                    let retry = draft
+                                        .retry
+                                        .clone()
+                                        .unwrap_or_else(|| RetryDraft::new(RETRY_INHERITED_MODE));
+                                    let effective = retry.effective();
+                                    let mut codes = effective.codes.clone();
+                                    for code in RETRY_CODE_CHOICES {
+                                        if !codes.iter().any(|used| used == code) {
+                                            codes.push(code.to_owned());
+                                        }
+                                    }
+                                    let current_lang = lang.get_untracked();
+                                    let validation = draft
+                                        .retry
+                                        .as_ref()
+                                        .and_then(|retry| retry_validation(retry, current_lang).err());
                                     view! {
+                                        <div class="models-field">
+                                            <label>{move || labels.get().mode}</label>
+                                            <select
+                                                prop:value=retry.mode.clone()
+                                                on:change=move |event| {
+                                                    let selected = event_target_value(&event);
+                                                    editing.update(|draft| {
+                                                        if let Some(draft) = draft {
+                                                            match draft.retry.as_mut() {
+                                                                Some(retry) => {
+                                                                    retry.mode = selected.clone();
+                                                                    if selected == "always" {
+                                                                        retry.max_retries = None;
+                                                                        retry.codes = None;
+                                                                    }
+                                                                }
+                                                                None => {
+                                                                    if selected != RETRY_INHERITED_MODE {
+                                                                        draft.retry = Some(RetryDraft::new(&selected));
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    });
+                                                }
+                                            >
+                                                <option value="normal">{move || labels.get().transient_only}</option>
+                                                <option value="always">{move || labels.get().always_retry}</option>
+                                            </select>
+                                        </div>
                                         {(retry.mode == "normal").then(|| view! {
                                             <div class="models-field">
                                                 <label>{move || labels.get().max_retries}</label>
                                                 <input
-                                                    prop:value=retry.max_retries.clone()
+                                                    placeholder=effective.max_retries.to_string()
+                                                    prop:value=retry.max_retries.clone().unwrap_or_default()
                                                     on:input=move |event| {
                                                         let value = event_target_value(&event);
                                                         editing.update(|draft| {
                                                             if let Some(draft) = draft
                                                                 && let Some(retry) = draft.retry.as_mut()
                                                             {
-                                                                retry.max_retries = value;
+                                                                retry.max_retries = (!value.trim().is_empty()).then_some(value);
                                                             }
                                                         });
                                                     }
                                                 />
                                             </div>
                                             <div class="models-codes">
-                                                {RETRY_CODE_CHOICES.iter().map(|code| {
-                                                    let code_value = (*code).to_owned();
-                                                    let checked = retry.codes.iter().any(|selected| selected == code);
-                                                    let label = retry_code_label(code, &labels.get());
+                                                {codes.into_iter().map(|code| {
+                                                    let code_value = code.clone();
+                                                    let checked = effective.codes.iter().any(|selected| selected == &code);
+                                                    let label = if RETRY_CODE_CHOICES.contains(&code.as_str()) {
+                                                        retry_code_label(&code, &labels.get()).to_owned()
+                                                    } else {
+                                                        code.clone()
+                                                    };
                                                     view! {
                                                         <label class="models-check">
                                                             <input
@@ -1720,13 +1931,20 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                                                         if let Some(draft) = draft
                                                                             && let Some(retry) = draft.retry.as_mut()
                                                                         {
+                                                                            let mut codes = retry.effective_codes();
                                                                             if checked {
-                                                                                if !retry.codes.contains(&code) {
-                                                                                    retry.codes.push(code.clone());
+                                                                                if !codes.contains(&code) {
+                                                                                    codes.push(code.clone());
                                                                                 }
                                                                             } else {
-                                                                                retry.codes.retain(|selected| selected != &code);
+                                                                                // The last ticked code cannot be cleared.
+                                                                                if codes.len() <= 1 {
+                                                                                    return;
+                                                                                }
+                                                                                codes.retain(|selected| selected != &code);
                                                                             }
+                                                                            let inherited: Vec<String> = RETRY_DEFAULT_CODES.iter().map(|code| (*code).to_owned()).collect();
+                                                                            retry.codes = (codes != inherited).then_some(codes);
                                                                         }
                                                                     });
                                                                 }
@@ -1735,60 +1953,95 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                                         </label>
                                                     }
                                                 }).collect_view()}
+                                                <div class="row">
+                                                    <input
+                                                        placeholder=move || labels.get().retry_custom_code
+                                                        prop:value=move || retry_code_input.get()
+                                                        on:input=move |event| retry_code_input.set(event_target_value(&event))
+                                                        on:keydown=move |event| {
+                                                            if event.key() == "Enter" {
+                                                                event.prevent_default();
+                                                                add_retry_code();
+                                                            }
+                                                        }
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        on:click=move |_| add_retry_code()
+                                                    >{move || labels.get().add_code}</button>
+                                                </div>
                                             </div>
                                         })}
-                                        <div class="models-field">
-                                            <label>{move || labels.get().initial_delay_ms}</label>
-                                            <input
-                                                prop:value=retry.initial_delay.clone()
-                                                on:input=move |event| {
-                                                    let value = event_target_value(&event);
-                                                    editing.update(|draft| {
-                                                        if let Some(draft) = draft
-                                                            && let Some(retry) = draft.retry.as_mut()
-                                                        {
-                                                            retry.initial_delay = value;
-                                                        }
-                                                    });
-                                                }
-                                            />
-                                        </div>
-                                        <div class="models-field">
-                                            <label>{move || labels.get().max_delay_ms}</label>
-                                            <input
-                                                prop:value=retry.max_delay.clone()
-                                                on:input=move |event| {
-                                                    let value = event_target_value(&event);
-                                                    editing.update(|draft| {
-                                                        if let Some(draft) = draft
-                                                            && let Some(retry) = draft.retry.as_mut()
-                                                        {
-                                                            retry.max_delay = value;
-                                                        }
-                                                    });
-                                                }
-                                            />
-                                        </div>
-                                        <div class="models-field">
-                                            <label>{move || labels.get().jitter_ratio}</label>
-                                            <input
-                                                prop:value=retry.jitter.clone()
-                                                on:input=move |event| {
-                                                    let value = event_target_value(&event);
-                                                    editing.update(|draft| {
-                                                        if let Some(draft) = draft
-                                                            && let Some(retry) = draft.retry.as_mut()
-                                                        {
-                                                            retry.jitter = value;
-                                                        }
-                                                    });
-                                                }
-                                            />
-                                        </div>
+                                        <details
+                                            class="models-backoff"
+                                            open=move || retry_backoff_open.get()
+                                            on:toggle=move |event| {
+                                                retry_backoff_open.set(event_target_open(&event));
+                                            }
+                                        >
+                                            <summary>{move || labels.get().retry_backoff}</summary>
+                                            <div class="models-field">
+                                                <label>{move || labels.get().initial_delay_ms}</label>
+                                                <input
+                                                    placeholder=effective.initial_delay.to_string()
+                                                    prop:value=retry.initial_delay.clone().unwrap_or_default()
+                                                    on:input=move |event| {
+                                                        let value = event_target_value(&event);
+                                                        editing.update(|draft| {
+                                                            if let Some(draft) = draft
+                                                                && let Some(retry) = draft.retry.as_mut()
+                                                            {
+                                                                retry.initial_delay = (!value.trim().is_empty()).then_some(value);
+                                                            }
+                                                        });
+                                                    }
+                                                />
+                                            </div>
+                                            <div class="models-field">
+                                                <label>{move || labels.get().max_delay_ms}</label>
+                                                <input
+                                                    placeholder=effective.max_delay.to_string()
+                                                    prop:value=retry.max_delay.clone().unwrap_or_default()
+                                                    on:input=move |event| {
+                                                        let value = event_target_value(&event);
+                                                        editing.update(|draft| {
+                                                            if let Some(draft) = draft
+                                                                && let Some(retry) = draft.retry.as_mut()
+                                                            {
+                                                                retry.max_delay = (!value.trim().is_empty()).then_some(value);
+                                                            }
+                                                        });
+                                                    }
+                                                />
+                                            </div>
+                                            <div class="models-field">
+                                                <label>{move || labels.get().jitter_ratio}</label>
+                                                <input
+                                                    placeholder=effective.jitter.to_string()
+                                                    prop:value=retry.jitter.clone().unwrap_or_default()
+                                                    on:input=move |event| {
+                                                        let value = event_target_value(&event);
+                                                        editing.update(|draft| {
+                                                            if let Some(draft) = draft
+                                                                && let Some(retry) = draft.retry.as_mut()
+                                                            {
+                                                                retry.jitter = (!value.trim().is_empty()).then_some(value);
+                                                            }
+                                                        });
+                                                    }
+                                                />
+                                            </div>
+                                        </details>
+                                        {validation.map(|message| view! {
+                                            <p class="models-error" role="alert">{message}</p>
+                                        })}
                                     }.into_any()
                                 }}
                             </details>
                         </div>
+                        </details>
+                        <details class="models-options" open>
+                            <summary>{move || labels.get().model_options}</summary>
                         <div class="models-models-head">
                             <strong>{move || labels.get().models}</strong>
                             <button
@@ -2157,11 +2410,16 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
                                 }>{move || labels.get().restore_catalog}</button>
                             })}
                         </div>
+                        </details>
                         <div class="row">
                             <button
                                 class="primary"
                                 on:click=move |_| save()
-                                disabled=move || busy.get()
+                                disabled=move || busy.get() || editing.get().is_some_and(|draft| {
+                                    draft.retry.as_ref().is_some_and(|retry| {
+                                        retry_validation(retry, lang.get_untracked()).is_err()
+                                    })
+                                })
                             >{move || labels.get().save}</button>
                             <button on:click=move |_| {
                                 editing.set(None);
@@ -2332,6 +2590,7 @@ mod tests {
             retry: None,
             api_key: String::new(),
             api_key_saved: false,
+            api_key_removal: false,
             api_key_mask: None,
             api_key_source: None,
             missing_variable: None,
@@ -2702,7 +2961,7 @@ mod tests {
     }
 
     #[test]
-    fn retry_drafts_round_trip_and_refuse_invalid_values() {
+    fn retry_drafts_round_trip_and_keep_inherited_fields_absent() {
         let stored = json!({
             "mode": "normal",
             "max_retries": 3,
@@ -2711,23 +2970,52 @@ mod tests {
         });
         let draft = RetryDraft::from_value(&stored).expect("retry draft");
         assert_eq!(draft.mode, "normal");
-        assert_eq!(draft.max_retries, "3");
-        assert_eq!(draft.codes, vec!["RATE_LIMIT", "SERVER"]);
-        assert_eq!(draft.initial_delay, "250");
-        assert_eq!(draft.jitter, "0.2");
+        assert_eq!(draft.max_retries.as_deref(), Some("3"));
+        assert_eq!(
+            draft.codes,
+            Some(vec!["RATE_LIMIT".to_owned(), "SERVER".to_owned()])
+        );
+        assert_eq!(draft.initial_delay.as_deref(), Some("250"));
+        assert_eq!(draft.max_delay.as_deref(), Some("2500"));
+        assert_eq!(draft.jitter.as_deref(), Some("0.2"));
         let body = retry_body(&draft, Lang::En).expect("valid retry");
         assert_eq!(body["mode"], "normal");
+        assert_eq!(body["max_retries"], 3);
         assert_eq!(body["backoff"]["initial_delay_ms"], 250);
 
+        // A draft with no stored fields writes the inherited policy back as
+        // `null`, so the adapter defaults keep applying.
+        let inherited = RetryDraft::new("normal");
+        assert!(inherited.is_inherited());
+        assert!(
+            retry_body(&inherited, Lang::En)
+                .expect("inherited")
+                .is_null()
+        );
+
+        // A single changed field stays explicit; the rest remains inherited.
+        let mut partial = RetryDraft::new("normal");
+        partial.max_retries = Some("7".into());
+        let body = retry_body(&partial, Lang::En).expect("partial");
+        assert_eq!(body["max_retries"], 7);
+        assert!(body.get("retryable_codes").is_none());
+        assert!(body["backoff"].is_null());
+
         let mut invalid = draft.clone();
-        invalid.codes.clear();
-        assert!(retry_body(&invalid, Lang::En).is_err());
+        invalid.codes = Some(Vec::new());
+        assert!(matches!(
+            retry_body(&invalid, Lang::En),
+            Err(message) if message.contains("at least one")
+        ));
         let mut invalid = draft.clone();
-        invalid.initial_delay = "5000".into();
-        invalid.max_delay = "1000".into();
-        assert!(retry_body(&invalid, Lang::En).is_err());
+        invalid.initial_delay = Some("5000".into());
+        invalid.max_delay = Some("1000".into());
+        assert!(matches!(
+            retry_body(&invalid, Lang::En),
+            Err(message) if message.contains("exceed")
+        ));
         let mut invalid = draft.clone();
-        invalid.jitter = "2".into();
+        invalid.jitter = Some("2".into());
         assert!(retry_body(&invalid, Lang::En).is_err());
 
         let always = RetryDraft {
