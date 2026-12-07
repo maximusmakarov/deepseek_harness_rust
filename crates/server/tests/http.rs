@@ -632,6 +632,93 @@ async fn creating_a_session_pushes_it_to_the_internal_feed() {
 }
 
 #[tokio::test]
+async fn the_session_list_cache_updates_after_create_and_turn() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+
+    let (status, first) = call(
+        &app,
+        "GET",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["sessions"], json!([]));
+
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::from("{}"),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().expect("id").to_owned();
+    let (_, listed) = call(
+        &app,
+        "GET",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(listed["sessions"].as_array().map(Vec::len), Some(1));
+    assert_eq!(listed["sessions"][0]["id"], id);
+
+    // A second create must be visible without waiting for the cache TTL.
+    let (_, second) = call(
+        &app,
+        "POST",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::from("{}"),
+    )
+    .await;
+    let second_id = second["session"]["id"].as_str().expect("id").to_owned();
+    let (_, listed) = call(
+        &app,
+        "GET",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(listed["sessions"].as_array().map(Vec::len), Some(2));
+    assert!(
+        listed["sessions"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["id"] == second_id))
+    );
+
+    let (status, accepted) = call(
+        &app,
+        "POST",
+        &format!("/v1/sessions/{id}/turns"),
+        Some("test-token"),
+        Body::from(r#"{"prompt":"hi"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+    // Let the turn task publish its summary.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let (_, listed) = call(
+        &app,
+        "GET",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    let row = listed["sessions"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["id"] == id))
+        .expect("session row");
+    assert_eq!(row["turns"], 1);
+}
+
+#[tokio::test]
 async fn a_finished_turn_pushes_usage_to_the_internal_feed() {
     let dir = tempfile::tempdir().expect("tempdir");
     let app = router(state_with_bridge(dir.path(), Some("bridge-secret")));

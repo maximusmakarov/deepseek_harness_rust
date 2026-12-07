@@ -16,6 +16,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use dshr_core::{DshrError, Result};
 use dshr_llm::ContentBlock;
@@ -25,10 +26,46 @@ use dshr_session::{
 
 const HEADER_FILE: &str = "header.json";
 const EVENTS_FILE: &str = "session.v1.jsonl";
+const SUMMARY_FILE: &str = "summary.json";
+const SUMMARY_VERSION: u32 = 2;
+
+#[cfg(test)]
+std::thread_local! {
+    static READ_EVENTS_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn read_events_calls() -> usize {
+    READ_EVENTS_CALLS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+fn reset_read_events_calls() {
+    READ_EVENTS_CALLS.with(|calls| calls.set(0));
+}
 
 #[derive(Debug, Clone)]
 pub struct SessionStore {
     root: PathBuf,
+}
+
+/// Cached turn/event counts for a session, keyed by the journal's length and
+/// modification time. It lets `list` stay a header-only operation like the
+/// upstream `stat`/`list` contract; a stale sidecar falls back to a full scan.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct SummaryCache {
+    version: u32,
+    created_at: String,
+    provider: String,
+    model: String,
+    title: Option<String>,
+    turns: usize,
+    events: usize,
+    last_seq: u64,
+    journal_len: u64,
+    journal_mtime_ns: u64,
+    #[serde(default)]
+    header_mtime_ns: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -82,6 +119,7 @@ impl SessionStore {
                 cwd: cwd.to_owned(),
             },
         )?;
+        refresh_summary(&session.dir, &session);
         Ok(session)
     }
 
@@ -104,35 +142,66 @@ impl SessionStore {
             )));
         }
         let events = read_events(&dir.join(EVENTS_FILE))?;
-        Ok(Session {
+        let session = Session {
             header,
             events,
             dir,
-        })
+        };
+        if !read_summary(&session.dir)
+            .is_some_and(|summary| summary_is_fresh(&session.dir, &summary))
+        {
+            refresh_summary(&session.dir, &session);
+        }
+        Ok(session)
     }
 
     pub fn append(&self, session: &mut Session, event: SessionEvent) -> Result<()> {
+        self.append_batch(session, vec![event])
+    }
+
+    /// Appends a contiguous batch of events with one `sync_data`.
+    ///
+    /// The agent batches the events produced by one step (assistant settlement
+    /// plus tool results) and writes them together; previous turns stay
+    /// durable, while a crash can lose at most the in-flight batch.
+    pub fn append_batch(&self, session: &mut Session, events: Vec<SessionEvent>) -> Result<()> {
+        if events.is_empty() {
+            return Ok(());
+        }
         let expected = session.next_seq();
-        if event.seq() != expected {
-            return Err(DshrError::invalid_input(format!(
-                "event seq {} does not follow {}",
-                event.seq(),
-                expected - 1
-            )));
+        for (offset, event) in events.iter().enumerate() {
+            let seq = expected + offset as u64;
+            if event.seq() != seq {
+                return Err(DshrError::invalid_input(format!(
+                    "event seq {} does not follow {}",
+                    event.seq(),
+                    seq - 1
+                )));
+            }
         }
 
-        let mut line = serde_json::to_vec(&event)
-            .map_err(|err| DshrError::config(format!("serialize event: {err}")))?;
-        line.push(b'\n');
+        let mut bytes = Vec::new();
+        for event in &events {
+            let line = serde_json::to_vec(event)
+                .map_err(|err| DshrError::config(format!("serialize event: {err}")))?;
+            bytes.extend_from_slice(&line);
+            bytes.push(b'\n');
+        }
 
         let mut file = OpenOptions::new()
             .create(true)
             .append(true)
             .open(session.dir.join(EVENTS_FILE))?;
-        file.write_all(&line)?;
+        file.write_all(&bytes)?;
         file.sync_data()?;
 
-        session.events.push(event);
+        let closes_turn = events
+            .iter()
+            .any(|event| matches!(event, SessionEvent::TurnEnd { .. }));
+        session.events.extend(events);
+        if closes_turn {
+            refresh_summary(&session.dir, session);
+        }
         Ok(())
     }
 
@@ -150,6 +219,29 @@ impl SessionStore {
             if !dir.join(HEADER_FILE).is_file() {
                 continue;
             }
+            // Warm path reads only the sidecar; the header and journal are
+            // touched only when it is absent or stale.
+            if let Some(summary) = read_summary(&dir)
+                && summary_is_fresh(&dir, &summary)
+            {
+                let id = dir
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let Ok(id) = id.parse() else {
+                    continue;
+                };
+                summaries.push(SessionSummary {
+                    id,
+                    created_at: summary.created_at,
+                    provider: summary.provider,
+                    model: summary.model,
+                    title: summary.title,
+                    turns: summary.turns,
+                    events: summary.events,
+                });
+                continue;
+            }
             let Ok(header) = read_header(&dir) else {
                 continue;
             };
@@ -159,6 +251,7 @@ impl SessionStore {
                 events,
                 dir,
             };
+            refresh_summary(&session.dir, &session);
             summaries.push(session.summary());
         }
         summaries.sort_by(|left, right| right.created_at.cmp(&left.created_at));
@@ -169,6 +262,7 @@ impl SessionStore {
         let mut session = self.open(id)?;
         session.header.title = Some(title.to_owned());
         write_header(&session.dir, &session.header)?;
+        refresh_summary(&session.dir, &session);
         Ok(session)
     }
 
@@ -212,12 +306,13 @@ impl SessionStore {
         };
         write_header(&dir, &header)?;
         write_events(&dir.join(EVENTS_FILE), &events)?;
-
-        Ok(Session {
+        let session = Session {
             header,
             events,
             dir,
-        })
+        };
+        refresh_summary(&session.dir, &session);
+        Ok(session)
     }
 
     /// Keeps only the first `keep_turns` turns; the previous log is backed up.
@@ -343,6 +438,65 @@ impl SessionStore {
     }
 }
 
+fn file_mtime_ns(path: &Path) -> Option<u64> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    let nanos = modified.duration_since(UNIX_EPOCH).ok()?.as_nanos();
+    Some(u64::try_from(nanos).unwrap_or(u64::MAX))
+}
+
+fn journal_metadata(dir: &Path) -> Option<(u64, u64)> {
+    let metadata = fs::metadata(dir.join(EVENTS_FILE)).ok()?;
+    let mtime = file_mtime_ns(&dir.join(EVENTS_FILE))?;
+    Some((metadata.len(), mtime))
+}
+
+fn read_summary(dir: &Path) -> Option<SummaryCache> {
+    let text = fs::read_to_string(dir.join(SUMMARY_FILE)).ok()?;
+    let summary: SummaryCache = serde_json::from_str(&text).ok()?;
+    (summary.version == SUMMARY_VERSION).then_some(summary)
+}
+
+fn summary_is_fresh(dir: &Path, summary: &SummaryCache) -> bool {
+    journal_metadata(dir).is_some_and(|(len, mtime)| {
+        summary.journal_len == len
+            && summary.journal_mtime_ns == mtime
+            && summary.header_mtime_ns != 0
+            && file_mtime_ns(&dir.join(HEADER_FILE)) == Some(summary.header_mtime_ns)
+    })
+}
+
+/// Writes the counts sidecar after the journal it describes; best-effort, so a
+/// cache failure never fails the durable event append.
+fn refresh_summary(dir: &Path, session: &Session) {
+    let Some((journal_len, journal_mtime_ns)) = journal_metadata(dir) else {
+        return;
+    };
+    let Some(header_mtime_ns) = file_mtime_ns(&dir.join(HEADER_FILE)) else {
+        return;
+    };
+    let summary = SummaryCache {
+        version: SUMMARY_VERSION,
+        created_at: session.header.created_at.clone(),
+        provider: session.header.provider.clone(),
+        model: session.header.model.clone(),
+        title: session.header.title.clone(),
+        turns: session.turn_count(),
+        events: session.events.len(),
+        last_seq: session.events.last().map_or(0, SessionEvent::seq),
+        journal_len,
+        journal_mtime_ns,
+        header_mtime_ns,
+    };
+    let Ok(text) = serde_json::to_vec(&summary) else {
+        return;
+    };
+    let path = dir.join(SUMMARY_FILE);
+    let temporary = dir.join("summary.json.tmp");
+    if fs::write(&temporary, text).is_ok() {
+        let _ = fs::rename(&temporary, &path);
+    }
+}
+
 fn write_events(path: &Path, events: &[SessionEvent]) -> Result<()> {
     let temporary = path.with_extension("jsonl.tmp");
     let mut text = String::new();
@@ -393,6 +547,8 @@ fn read_header(dir: &Path) -> Result<SessionHeader> {
 }
 
 fn read_events(path: &Path) -> Result<Vec<SessionEvent>> {
+    #[cfg(test)]
+    READ_EVENTS_CALLS.with(|calls| calls.set(calls.get() + 1));
     let bytes = fs::read(path)?;
     let valid_len = bytes
         .iter()
@@ -598,6 +754,66 @@ mod tests {
         let summaries = store.list().expect("list");
         assert_eq!(summaries.len(), 1);
         assert_eq!(summaries[0].id, session.header.id);
+    }
+
+    #[test]
+    fn a_fresh_sidecar_keeps_list_metadata_only() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = SessionStore::new(dir.path());
+        let mut session = create(&store);
+        round_trip(&store, &mut session);
+        reset_read_events_calls();
+
+        let summaries = store.list().expect("list");
+        assert_eq!(summaries[0].turns, 1);
+        assert_eq!(
+            read_events_calls(),
+            0,
+            "a fresh sidecar must not read the journal"
+        );
+
+        // An event written without a TurnEnd (as an older binary or a crash
+        // would) makes the sidecar stale; list falls back once and rewrites it.
+        let turn = TurnId::new();
+        let seq = session.next_seq();
+        store
+            .append(
+                &mut session,
+                SessionEvent::AssistantMessage {
+                    seq,
+                    at: now_rfc3339(),
+                    turn,
+                    content: vec![ContentBlock::text("partial")],
+                    usage: Usage::default(),
+                    stop_reason: None,
+                    latency_ms: None,
+                },
+            )
+            .expect("append");
+        reset_read_events_calls();
+        let summaries = store.list().expect("list");
+        assert_eq!(summaries[0].events, session.events.len());
+        assert!(
+            read_events_calls() >= 1,
+            "a stale sidecar must scan the journal"
+        );
+    }
+
+    #[test]
+    fn opening_heals_a_missing_sidecar() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = SessionStore::new(dir.path());
+        let mut session = create(&store);
+        round_trip(&store, &mut session);
+        fs::remove_file(session.dir.join(SUMMARY_FILE)).expect("remove summary");
+
+        let reopened = store.open(session.header.id.as_str()).expect("open");
+        assert!(session.dir.join(SUMMARY_FILE).is_file());
+        assert_eq!(reopened.summary().turns, 1);
+        reset_read_events_calls();
+        let summaries = store.list().expect("list");
+        assert_eq!(summaries[0].events, reopened.events.len());
+        assert_eq!(read_events_calls(), 0);
     }
 
     #[test]

@@ -75,12 +75,24 @@ pub struct ServerConfig {
     pub language: String,
 }
 
+/// How long a warm session list is served without re-reading the store.
+const SESSION_LIST_TTL: Duration = Duration::from_secs(2);
+
+/// Metadata-only session list cache. `publish_session`/`create_session` update
+/// one entry after a turn, so the Web UI's post-turn refresh does not rescan
+/// every journal.
+struct SessionListCache {
+    loaded_at: Instant,
+    summaries: Vec<dshr_session::SessionSummary>,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     config: Arc<ServerConfig>,
     provider: Arc<dyn LlmProvider>,
     tools: Arc<ToolRegistry>,
     store: Arc<SessionStore>,
+    sessions: Arc<Mutex<Option<SessionListCache>>>,
     runtimes: Arc<Mutex<HashMap<String, Arc<Runtime>>>>,
     rate_limit: Arc<RateLimit>,
     /// Capabilities that let one sandboxed frame read one plugin package.
@@ -136,11 +148,56 @@ impl AppState {
             provider,
             tools,
             store,
+            sessions: Arc::new(Mutex::new(None)),
             runtimes: Arc::new(Mutex::new(HashMap::new())),
             rate_limit: Arc::new(RateLimit::new(rate_limit_per_min)),
             assets: Arc::new(std::sync::Mutex::new(HashMap::new())),
             feed: broadcast::channel(256).0,
         }
+    }
+
+    /// Session summaries from the warm cache, or one metadata-only scan.
+    async fn session_summaries(&self) -> dshr_core::Result<Vec<dshr_session::SessionSummary>> {
+        {
+            let cache = self.sessions.lock().await;
+            if let Some(cache) = cache.as_ref()
+                && cache.loaded_at.elapsed() < SESSION_LIST_TTL
+            {
+                return Ok(cache.summaries.clone());
+            }
+        }
+        let store = Arc::clone(&self.store);
+        let summaries = tokio::task::spawn_blocking(move || store.list())
+            .await
+            .map_err(|error| DshrError::config(format!("session list task: {error}")))?
+            .map_err(|error| DshrError::config(error.to_string()))?;
+        let mut cache = self.sessions.lock().await;
+        *cache = Some(SessionListCache {
+            loaded_at: Instant::now(),
+            summaries: summaries.clone(),
+        });
+        Ok(summaries)
+    }
+
+    /// Updates one cached entry after a create/turn/title, if the list is warm.
+    async fn cache_session(&self, summary: dshr_session::SessionSummary) {
+        let mut cache = self.sessions.lock().await;
+        let Some(cache) = cache.as_mut() else {
+            return;
+        };
+        if let Some(existing) = cache
+            .summaries
+            .iter_mut()
+            .find(|existing| existing.id == summary.id)
+        {
+            *existing = summary;
+        } else {
+            cache.summaries.push(summary);
+        }
+        cache
+            .summaries
+            .sort_by(|left, right| right.created_at.cmp(&left.created_at));
+        cache.loaded_at = Instant::now();
     }
 
     async fn runtime(&self, id: &str) -> Arc<Runtime> {
@@ -1831,23 +1888,29 @@ async fn internal_session_snapshot(
 ) -> Result<Json<Value>, StatusCode> {
     internal_token_matches(&state, &headers)?;
     let summaries = state
-        .store
-        .list()
+        .session_summaries()
+        .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let sessions: Vec<Value> = summaries
-        .iter()
-        .take(50)
-        .filter_map(|summary| session_summary_entry(&state.store, summary))
-        .collect();
+    let store = Arc::clone(&state.store);
+    let sessions = tokio::task::spawn_blocking(move || {
+        summaries
+            .iter()
+            .take(50)
+            .filter_map(|summary| {
+                store
+                    .open(summary.id.as_str())
+                    .ok()
+                    .map(|session| session_summary_entry(&session))
+            })
+            .collect::<Vec<Value>>()
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(json!({ "sessions": sessions })))
 }
 
 /// C5.3: one session entry in the internal snapshot shape.
-fn session_summary_entry(
-    store: &SessionStore,
-    summary: &dshr_session::SessionSummary,
-) -> Option<Value> {
-    let session = store.open(summary.id.as_str()).ok()?;
+fn session_summary_entry(session: &dshr_session::Session) -> Value {
     let mut usage_events = Vec::new();
     let mut llm_ms = 0_u64;
     let mut turns_detail: Vec<Value> = Vec::new();
@@ -1898,8 +1961,8 @@ fn session_summary_entry(
             }
         }
     }
-    Some(json!({
-        "id": summary.id.as_str(),
+    json!({
+        "id": session.header.id.as_str(),
         "title": session.header.title,
         "created_at": session.header.created_at,
         "model": session.header.model,
@@ -1908,7 +1971,7 @@ fn session_summary_entry(
         "llm_ms": llm_ms,
         "turns_detail": turns_detail,
         "usage_events": usage_events,
-    }))
+    })
 }
 
 /// C5.3: pushes the current summary of one session to every listener.
@@ -1916,16 +1979,18 @@ fn session_summary_entry(
 /// Called after a session is created, renamed or finishes a turn, so the
 /// internal feed carries the same shape as the snapshot and the sidecar can
 /// apply it incrementally.
-fn publish_session(state: &AppState, id: &str) {
-    let Ok(summaries) = state.store.list() else {
+async fn publish_session(state: &AppState, id: &str) {
+    let store = Arc::clone(&state.store);
+    let id = id.to_owned();
+    let Ok(Some((summary, entry))) = tokio::task::spawn_blocking(move || {
+        let session = store.open(&id).ok()?;
+        Some((session.summary(), session_summary_entry(&session)))
+    })
+    .await
+    else {
         return;
     };
-    let Some(summary) = summaries.iter().find(|summary| summary.id.as_str() == id) else {
-        return;
-    };
-    let Some(entry) = session_summary_entry(&state.store, summary) else {
-        return;
-    };
+    state.cache_session(summary).await;
     let _ = state
         .feed
         .send(json!({"type": "session", "session": entry}));
@@ -2835,7 +2900,7 @@ async fn create_session(
             .map_err(not_found)?;
     }
     let _ = state.runtime(session.header.id.as_str()).await;
-    publish_session(&state, session.header.id.as_str());
+    publish_session(&state, session.header.id.as_str()).await;
     Ok(Json(json!({"session": session.header})))
 }
 
@@ -2844,7 +2909,10 @@ async fn list_sessions(
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&state, &headers, None)?;
-    let sessions = state.store.list().map_err(not_found)?;
+    let sessions = state
+        .session_summaries()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(json!({"sessions": sessions})))
 }
 
@@ -2953,7 +3021,7 @@ async fn start_turn(
                 dshr_agent::generate_title(provider.as_ref(), &title_prompt).await
             {
                 let _ = store.set_title(&title_session, &title);
-                publish_session(&title_state, &title_session);
+                publish_session(&title_state, &title_session).await;
             }
         });
     }
@@ -3037,7 +3105,7 @@ async fn start_turn(
         }
         runtime.busy.store(false, Ordering::SeqCst);
         *runtime.cancel.lock().await = None;
-        publish_session(&turn_state, &session_id);
+        publish_session(&turn_state, &session_id).await;
     });
 
     Ok(Json(json!({"accepted": true, "session_id": id})))
