@@ -14,4 +14,5 @@ dshr-prompt.workspace = true
 dshr-search.workspace = true
 dshr-session.workspace = true
 dshr-session-jsonl.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true

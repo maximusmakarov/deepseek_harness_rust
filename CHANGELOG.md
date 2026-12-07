@@ -2,6 +2,36 @@
 
 ## 0.1.0 — current
 
+- Session listing is metadata-only now. Each session carries a `summary.json`
+  sidecar with turn/event counts and the journal/header revision it describes;
+  `list` reads only that sidecar, falling back to a full scan (and rewriting the
+  cache) when it is missing or stale. `publish_session` no longer calls
+  `store.list()` after every turn: it opens the one finished session in
+  `spawn_blocking`, and `GET /v1/sessions` serves a two-second warm cache that
+  is updated point-wise by create/turn/title. On a synthetic 1000-session store
+  a warm `SessionStore::list` dropped from ~100 ms to 17.7–19.5 ms p95, and the warm
+  HTTP list to ~0.9 ms; the first list on an upgraded store pays a one-time scan
+  to warm the sidecars.
+- Journal appends are grouped per agent step. `SessionStore::append_batch`
+  writes a contiguous batch with one `write_all` and one `sync_data`; the agent
+  batches turn start, assistant settlement plus tool results, and the final
+  assistant/turn-end pair. A four-step tool turn dropped from 40–50 ms to ~30 ms
+  on APFS; previous turns stay durable, while a crash can lose at most the
+  in-flight batch (ADR-045).
+- `grep`, `glob`, and `apply_patch` run their filesystem walk and writes in
+  `tokio::task::spawn_blocking` instead of blocking the async executor, check
+  the cancellation token inside the loop, and surface a `JoinError` as a tool
+  failure. Limits, output shape, and behavior are unchanged.
+- Dependency advisories that appeared while this work was in flight were cleared
+  to keep `cargo deny check` green: `wasmtime` 50.0.3 → 50.0.4
+  (RUSTSEC-2026-0648), `serde_json` 1.0.154 → 1.0.157, `wasmi`/`wasmi_core`/
+  `wasmi_ir` 2.0.2 → 2.0.5, `pin-project-lite` 0.2.17 → 0.2.19, and `calamine`
+  0.38 → 0.39 in `dshr-office` (RUSTSEC-2026-0628). No behavior change.
+- The Models port is deferred: stage 5 (onboarding) is checkpointed on the
+  `models-port-wip` branch, and the remaining R26–R30/stages 5–7 work is recorded
+  in `docs/MODELS-PORT.md`. The reference upstream was refreshed to
+  `deepseek-harness@da0d984` (`0.2.3-alpha.4`); the parity matrix stays pinned to
+  `39163dd`, while `docs/PERF-PLAN.md` audits the new pin.
 - Turning reasoning on in the Models editor now seeds the level list from the
   catalog instead of a fixed `off`/`low`/`medium`/`high` set. For a DeepSeek
   model the old behaviour offered `medium`, which the endpoint rejects, and

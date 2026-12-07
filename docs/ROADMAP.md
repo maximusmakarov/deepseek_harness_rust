@@ -255,11 +255,11 @@ Reference-клон обновлён до `deepseek-harness@da0d984` (`0.2.3-alph
 
 | Этап | Содержание | Статус |
 |---|---|---|
-| P0 | WIP Models в `models-port-wip`, upstream-пин, docs | ⏳ |
-| P1 | Sidecar summary, metadata-only list, publish одной сессии, серверный кэш | ⏳ |
-| P2 | `grep`/`glob`/`apply_patch` в `spawn_blocking` | ⏳ |
-| P3 | `append_batch`/group commit по шагам, ADR-045 | ⏳ |
-| P4 | Perf-бюджеты list/open/batch, доки, гейты | ⏳ |
+| P0 | WIP Models в `models-port-wip`, upstream-пин `da0d984`, docs | ✅ |
+| P1 | Sidecar summary, metadata-only list, publish одной сессии, серверный кэш | ✅ раунд 160 |
+| P2 | `grep`/`glob`/`apply_patch` в `spawn_blocking` | ✅ раунд 160 |
+| P3 | `append_batch`/group commit по шагам, ADR-045 | ✅ раунд 160 |
+| P4 | Perf-бюджеты list/open/batch, доки, гейты | ✅ раунд 160 |
 
 ---
 

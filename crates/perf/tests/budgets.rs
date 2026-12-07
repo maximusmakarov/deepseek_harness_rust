@@ -6,12 +6,12 @@
 
 use std::time::{Duration, Instant};
 
-use dshr_core::TurnId;
+use dshr_core::{SessionId, TurnId};
 use dshr_llm::{ContentBlock, Usage};
 use dshr_perf::{percentile, rss_kb, usage, within_budget};
 use dshr_prompt::PromptContext;
 use dshr_search::SessionSearchIndex;
-use dshr_session::SessionEvent;
+use dshr_session::{SESSION_FORMAT_VERSION, SessionEvent};
 use dshr_session_jsonl::SessionStore;
 
 const PROMPT_BUDGET: Duration = Duration::from_millis(10);
@@ -25,6 +25,9 @@ const APPEND_BUDGET: Duration = Duration::from_millis(10);
 #[cfg(not(target_os = "macos"))]
 const APPEND_BUDGET: Duration = Duration::from_millis(5);
 const SEARCH_BUDGET: Duration = Duration::from_millis(100);
+const LIST_WARM_BUDGET: Duration = Duration::from_millis(30);
+const OPEN_BUDGET: Duration = Duration::from_millis(5);
+const BATCH_BUDGET: Duration = Duration::from_millis(10);
 const TURN_BUDGET: Duration = Duration::from_millis(50);
 const MEMORY_BUDGET_MB: u64 = 200;
 
@@ -89,6 +92,34 @@ fn hundred_k_session(store: &SessionStore) -> dshr_session::Session {
         store.append(&mut session, event).expect("append");
     }
     session
+}
+
+/// Writes raw header/JSONL sessions without fsync, so the listing budget does
+/// not spend minutes creating its fixture.
+fn synthetic_sessions(root: &std::path::Path, count: usize, events: usize) {
+    std::fs::create_dir_all(root).expect("root");
+    for _ in 0..count {
+        let id = SessionId::new();
+        let dir = root.join(id.as_str());
+        std::fs::create_dir_all(&dir).expect("session dir");
+        let header = serde_json::json!({
+            "version": SESSION_FORMAT_VERSION,
+            "id": id.as_str(),
+            "created_at": "2026-11-14T00:00:00Z",
+            "provider": "deepseek-account",
+            "model": "deepseek-flash",
+            "cwd": "/workspace",
+        });
+        std::fs::write(dir.join("header.json"), header.to_string()).expect("header");
+        let turn = TurnId::new();
+        let mut text = String::new();
+        for seq in 1..=events as u64 {
+            let event = text_event(seq, &turn, "synthetic session event body".repeat(4));
+            text.push_str(&serde_json::to_string(&event).expect("event"));
+            text.push('\n');
+        }
+        std::fs::write(dir.join("session.v1.jsonl"), text).expect("events");
+    }
 }
 
 fn check(name: &str, samples: &mut [Duration], budget: Duration, failures: &mut Vec<String>) {
@@ -172,7 +203,83 @@ fn perf_budgets_hold() {
         &mut failures,
     );
 
-    // 3. Session search over 10k events.
+    // 3. Metadata-only session listing over a large synthetic corpus.
+    let list_dir = tempfile::tempdir().expect("tempdir");
+    synthetic_sessions(list_dir.path(), 1_000, 50);
+    let list_store = SessionStore::new(list_dir.path());
+    let cold_started = Instant::now();
+    let listed = list_store.list().expect("cold list");
+    let cold = cold_started.elapsed();
+    assert_eq!(listed.len(), 1_000, "cold list covers every session");
+    assert!(cold < Duration::from_millis(500), "cold list took {cold:?}");
+    let mut samples: Vec<Duration> = (0..20)
+        .map(|_| {
+            let started = Instant::now();
+            let summaries = list_store.list().expect("warm list");
+            std::hint::black_box(summaries.len());
+            started.elapsed()
+        })
+        .collect();
+    check(
+        "session list warm (1000 sessions)",
+        &mut samples,
+        LIST_WARM_BUDGET,
+        &mut failures,
+    );
+
+    // 4. Opening one long session stays sub-5ms.
+    let open_dir = tempfile::tempdir().expect("tempdir");
+    let open_store = SessionStore::new(open_dir.path());
+    let long_session = hundred_k_session(&open_store);
+    let open_id = long_session.header.id.as_str().to_owned();
+    let mut samples: Vec<Duration> = (0..10)
+        .map(|_| {
+            let started = Instant::now();
+            let opened = open_store.open(&open_id).expect("open");
+            std::hint::black_box(opened.events.len());
+            started.elapsed()
+        })
+        .collect();
+    check(
+        "session open (100k tokens)",
+        &mut samples,
+        OPEN_BUDGET,
+        &mut failures,
+    );
+
+    // 5. Batched append writes eight events with one fsync.
+    let batch_dir = tempfile::tempdir().expect("tempdir");
+    let batch_store = SessionStore::new(batch_dir.path());
+    let mut batch_session = batch_store
+        .create("deepseek-account", "deepseek-flash", "/workspace")
+        .expect("create");
+    let turn = TurnId::new();
+    let mut samples = Vec::with_capacity(20);
+    for _ in 0..20 {
+        let mut events = Vec::with_capacity(8);
+        let base = batch_session.next_seq();
+        for offset in 0..8 {
+            events.push(SessionEvent::UserMessage {
+                seq: base + offset,
+                at: "2026-11-14T00:00:00Z".to_owned(),
+                turn: turn.clone(),
+                content: vec![ContentBlock::text("batched append sample")],
+            });
+        }
+        let started = Instant::now();
+        batch_store
+            .append_batch(&mut batch_session, events)
+            .expect("batch");
+        samples.push(started.elapsed());
+    }
+    check(
+        "event append batch (8 events)",
+        &mut samples,
+        BATCH_BUDGET,
+        &mut failures,
+    );
+
+    // 6. Session search over 10k events.
     let search_dir = tempfile::tempdir().expect("tempdir");
     let search_store = SessionStore::new(search_dir.path());
     for session_index in 0..100 {
@@ -207,7 +314,7 @@ fn perf_budgets_hold() {
         &mut failures,
     );
 
-    // 4. Turn-context assembly without an LLM: derive messages + prompt.
+    // 7. Turn-context assembly without an LLM: derive messages + prompt.
     let session_dir = tempfile::tempdir().expect("tempdir");
     let session_store = SessionStore::new(session_dir.path());
     let before = rss_kb();
@@ -229,7 +336,7 @@ fn perf_budgets_hold() {
         &mut failures,
     );
 
-    // 5. Resident memory of the loaded 100k-token session.
+    // 8. Resident memory of the loaded 100k-token session.
     match (before, after) {
         (Some(before), Some(after)) => {
             let delta_mb = after.saturating_sub(before) / 1024;

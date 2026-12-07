@@ -1,4 +1,4 @@
-# Журнал раундов паритета (1–159)
+# Журнал раундов паритета (1–160)
 
 Цель: довести `dshr` до паритета с DSH 0.2.2-rc.3 / официальным `apps/desktop`
 (и community-плагином `dsh-desktop`). Каждый раунд — код/документация +
@@ -2740,3 +2740,41 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   Add); web-e2e **30/30**.
 - Осталось: этапы 5–6 — shell-онбординг/слоты и live apply; env-fallback ссылки
   (R12).
+
+## Раунд 160 — Perf: свежий upstream, metadata-only list, group commit (07.12.2026)
+
+- P0: Models-порт отложен; этап 5 сохранён в ветке `models-port-wip`, остаток
+  R26–R30/stages 5–7 зафиксирован в [MODELS-PORT](MODELS-PORT.md). Reference-клон
+  `deepseek-harness` обновлён до `dsh-v0.2.3-alpha.4` (`da0d984`, 05.12.2026):
+  `reference/REFERENCE.md`, `reference/deepseek-harness.pin.json`, `PARITY`/
+  `README` получили пометку, что матрица паритета остаётся на `39163dd`, а
+  perf-аудит — на новом пине. Новый [PERF-PLAN](PERF-PLAN.md) фиксирует
+  upstream-аудит (handle-based persistence, metadata-only `stat`/`list`,
+  bounded write batching, benchmarks session-corpus/session-open) и три
+  выбранные цели.
+- P1: `<session>/summary.json` (v2: created/provider/model/title/turns/events/
+  last_seq/journal_len/mtime/header_mtime) пишется после `TurnEnd`; `list`
+  читает только sidecar, при staleness/отсутствии — fallback-скан и
+  перезапись. `open` лечит sidecar; `set_title` обновляет. `publish_session`
+  больше не вызывает `store.list()`, открывает одну сессию в `spawn_blocking`;
+  `GET /v1/sessions` — двухсекундный серверный кэш с точечным обновлением после
+  create/turn/title. `internal_session_snapshot` — один `spawn_blocking`.
+- P2: `grep`/`glob`/`apply_patch` перенесены в `tokio::task::spawn_blocking`,
+  проверяют `CancellationToken` в цикле, `JoinError` → `ToolError::Failed`;
+  добавлены тесты отмены для glob/grep/apply_patch.
+- P3: `SessionStore::append_batch` — один `write_all` + один `sync_data`;
+  агент батчит `[TurnStart, UserMessage]`, `[AssistantMessage, ToolResult…]`,
+  финальный `[AssistantMessage, TurnEnd]`, ошибки — `[AssistantAttempt,
+  TurnEnd]`. ADR-045 фиксирует durability-семантику (теряется максимум
+  текущий шаг, предыдущие turn'ы целы).
+- Замеры (macOS/APFS, release): `SessionStore::list` warm 1000 сессий —
+  **17.7–19.5 мс p95** (было 97–108 мс); `GET /v1/sessions` warm — **0.8–0.9 мс**;
+  cold после обновления — 370 мс один раз (перезапись sidecar); `dshr sessions
+  list` warm — ~20–30 мс; open 100k — 2.2 мс; append batch 8 событий — 5.98 мс
+  p95; turn 4 шага/инструменты — ~30 мс (было 40–50 мс).
+- Проверки: `dshr-session-jsonl` 11, `dshr-tools` 38, `dshr-agent` 26,
+  `dshr-server` все, `dshr-perf` 8 бюджетов PASS, workspace-тесты, clippy,
+  web-e2e **30/30**.
+- Осталось: измерить эффект на реальном большом сторе; при необходимости —
+  bounded list concurrency (как upstream `listConcurrency=3`); Models-порт — по
+  отдельному решению.
