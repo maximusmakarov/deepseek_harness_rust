@@ -865,6 +865,12 @@ pub fn router(state: AppState) -> Router {
             "/v1/sessions/{id}/permission",
             get(session_permission).put(set_session_permission),
         )
+        .route(
+            "/v1/sessions/{id}/queue",
+            get(get_session_queue)
+                .put(set_session_queue)
+                .layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
         .route("/v1/sessions/events", get(session_feed))
         .route("/v1/sessions/{id}/events", get(session_events))
         .route("/v1/sessions/{id}/cancel", post(cancel_turn))
@@ -3748,7 +3754,7 @@ async fn get_session(
     })))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 struct AttachmentRequest {
     /// Original file name; used only as a label for non-image attachments.
     #[serde(default)]
@@ -3757,7 +3763,7 @@ struct AttachmentRequest {
     data: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 struct TurnRequest {
     prompt: String,
     /// Slash-selected role preset; absent keeps the legacy behavior.
@@ -3995,6 +4001,75 @@ fn permission_json(preset: Option<TurnPreset>, access: Option<PermissionMode>) -
         "preset": preset.map(TurnPreset::key),
         "access": access.map(PermissionMode::key),
     })
+}
+
+fn session_queue_path(state: &AppState, id: &str) -> Result<std::path::PathBuf, StatusCode> {
+    let session = state.store.open(id).map_err(not_found)?;
+    Ok(session.dir.join("queue.json"))
+}
+
+fn read_session_queue(path: &std::path::Path) -> Vec<TurnRequest> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<TurnRequest>>(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_session_queue(dir: &std::path::Path, turns: &[TurnRequest]) -> std::io::Result<()> {
+    let path = dir.join("queue.json");
+    let text = serde_json::to_vec_pretty(turns)
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, text)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&temp, &path)
+}
+
+/// Follow-ups queued by the shell while a turn runs. The shell owns the list
+/// and PUTs it whole; the server only persists it next to the journal, so a
+/// reload or a server restart does not lose the queue.
+async fn get_session_queue(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&state, &headers, None)?;
+    let path = session_queue_path(&state, &id)?;
+    Ok(Json(json!({ "turns": read_session_queue(&path) })))
+}
+
+#[derive(Debug, Deserialize)]
+struct QueueRequest {
+    #[serde(default)]
+    turns: Vec<TurnRequest>,
+}
+
+async fn set_session_queue(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<QueueRequest>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&state, &headers, None)?;
+    if body.turns.len() > 20 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    for turn in &body.turns {
+        if turn.prompt.trim().is_empty() && turn.attachments.is_empty() {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        if turn.attachments.len() > MAX_ATTACHMENTS {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    }
+    let session = state.store.open(&id).map_err(not_found)?;
+    write_session_queue(&session.dir, &body.turns)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(json!({ "turns": body.turns.len() })))
 }
 
 async fn session_permission(

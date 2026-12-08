@@ -45,6 +45,8 @@ dshr serve --bind 127.0.0.1 --port 55678
 | GET | `/v1/sessions/{id}` | — | `{session, messages}` |
 | POST | `/v1/sessions/{id}/turns` | `{prompt, preset?, access?, attachments?}` | `{accepted: true}` (при `session.auto_title` заголовок генерируется в фоне); `preset` — `plan`/`coding`/`question`/`orchestration`; `access` — `read_only`/`workspace_write`/`danger_full`/`auto_review` (решения по approvals принимает LLM-ревьюер, каждое — строка в `<home>/review-audit.jsonl`) |
 | GET | `/v1/sessions/{id}/events` | SSE | поток `ServerEvent` |
+| GET | `/v1/sessions/{id}/queue` | — | `{turns: [{prompt, preset?, access?, attachments?}]}` — сохранённая очередь follow-up'ов |
+| PUT | `/v1/sessions/{id}/queue` | `{turns: [...]}` (≤ 20, ≤ 64 МиБ) | `{turns: n}` — атомарная запись `<session>/queue.json` (0600) |
 | POST | `/v1/sessions/{id}/cancel` | `{}` | `{cancelled}` |
 | POST | `/v1/sessions/{id}/approvals/{approval_id}` | `{approved}` | `{resolved}` |
 | POST | `/v1/sessions/{id}/questions/{question_id}` | `{answer}` | `{resolved}` |

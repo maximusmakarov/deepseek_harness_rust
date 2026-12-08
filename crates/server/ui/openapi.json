@@ -130,6 +130,18 @@
         "responses": {"200": {"description": "Turn accepted"}, "429": {"description": "Rate limited"}}
       }
     },
+    "/v1/sessions/{id}/queue": {
+      "get": {
+        "summary": "Read the persisted follow-up queue",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {"200": {"description": "turns"}}
+      },
+      "put": {
+        "summary": "Replace the persisted follow-up queue",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {"200": {"description": "stored count"}, "400": {"description": "invalid turn or too many"}}
+      }
+    },
     "/v1/sessions/{id}/events": {
       "get": {
         "summary": "Server-sent events for a session",

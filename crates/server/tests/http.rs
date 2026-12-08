@@ -181,6 +181,77 @@ async fn new_sessions_inherit_the_configured_default_preset() {
 }
 
 #[tokio::test]
+async fn session_queue_persists_and_validates() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::from("{}"),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().expect("id");
+
+    let (status, stored) = call(
+        &app,
+        "PUT",
+        &format!("/v1/sessions/{id}/queue"),
+        Some("test-token"),
+        Body::from(
+            json!({"turns": [{"prompt": "queued follow-up", "preset": "coding"}]}).to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    assert_eq!(stored["turns"], 1);
+    let (_, listed) = call(
+        &app,
+        "GET",
+        &format!("/v1/sessions/{id}/queue"),
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(listed["turns"][0]["prompt"], "queued follow-up", "{listed}");
+
+    // A new AppState over the same home reads the same queue file.
+    let restarted = router(state(dir.path()));
+    let (_, reloaded) = call(
+        &restarted,
+        "GET",
+        &format!("/v1/sessions/{id}/queue"),
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(
+        reloaded["turns"][0]["prompt"], "queued follow-up",
+        "{reloaded}"
+    );
+
+    let (status, _) = call(
+        &app,
+        "PUT",
+        &format!("/v1/sessions/{id}/queue"),
+        Some("test-token"),
+        Body::from(json!({"turns": [{"prompt": "  "}]}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(
+        &app,
+        "PUT",
+        &format!("/v1/sessions/{id}/queue"),
+        Some("test-token"),
+        Body::from(json!({"turns": vec![json!({"prompt": "x"}); 21]}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn a_large_text_attachment_passes_the_body_limit() {
     use base64::Engine as _;
 

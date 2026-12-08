@@ -2681,6 +2681,76 @@ struct QueuedTurn {
     attachments: Vec<UiAttachment>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+struct SessionQueueResponse {
+    #[serde(default)]
+    turns: Vec<Value>,
+}
+
+fn queued_turn_value(item: &QueuedTurn) -> Value {
+    serde_json::json!({
+        "prompt": item.text,
+        "preset": item.preset,
+        "access": item.access,
+        "attachments": item
+            .attachments
+            .iter()
+            .map(|attachment| serde_json::json!({
+                "name": attachment.name,
+                "media_type": attachment.media_type,
+                "data": attachment.data,
+            }))
+            .collect::<Vec<_>>(),
+    })
+}
+
+fn queued_turn_from_value(value: &Value, id: u32) -> Option<QueuedTurn> {
+    let text = value["prompt"].as_str().unwrap_or_default().to_owned();
+    let attachments: Vec<UiAttachment> = value["attachments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(index, attachment)| {
+            let media_type = attachment["media_type"].as_str()?.to_owned();
+            let data = attachment["data"].as_str()?.to_owned();
+            let name = attachment["name"].as_str().unwrap_or_default().to_owned();
+            let preview = if media_type.starts_with("image/") {
+                format!("data:{media_type};base64,{data}")
+            } else {
+                String::new()
+            };
+            Some(UiAttachment {
+                id: index as u32 + 1,
+                name,
+                media_type,
+                data,
+                preview,
+            })
+        })
+        .collect();
+    if text.trim().is_empty() && attachments.is_empty() {
+        return None;
+    }
+    let preset = value["preset"]
+        .as_str()
+        .filter(|preset| PRESET_OPTIONS.iter().any(|option| option.key == *preset))
+        .unwrap_or("coding")
+        .to_owned();
+    let access = value["access"]
+        .as_str()
+        .filter(|access| ACCESS_OPTIONS.iter().any(|option| option.key == *access))
+        .unwrap_or("workspace_write")
+        .to_owned();
+    Some(QueuedTurn {
+        id,
+        text,
+        preset,
+        access,
+        attachments,
+    })
+}
+
 #[derive(Clone, PartialEq)]
 struct TodoItemView {
     content: String,
@@ -2731,6 +2801,9 @@ fn dispatch_turn(
     busy: RwSignal<bool>,
     streaming: RwSignal<bool>,
     status: RwSignal<String>,
+    queue: RwSignal<Vec<QueuedTurn>>,
+    retry: Option<QueuedTurn>,
+    queue_paused: RwSignal<bool>,
 ) {
     let images = attachment_previews(&attachments);
     nodes.update(|items| {
@@ -2774,6 +2847,20 @@ fn dispatch_turn(
         )
         .await;
         if let Err(error) = result {
+            // A queued turn that cannot start (typically a 409 after a reload
+            // while the server is still running) goes back to the front of the
+            // queue; the next finished turn retries it.
+            if let Some(item) = retry {
+                queue.update(|list| {
+                    if !list.iter().any(|entry| entry.id == item.id) {
+                        list.insert(0, item);
+                    }
+                });
+                // The server is still busy (e.g. this page reloaded mid-turn):
+                // wait for the next finished turn instead of retrying in a
+                // tight 409 loop.
+                queue_paused.set(true);
+            }
             status.set(format!("error: {error}"));
             busy.set(false);
         }
@@ -3055,6 +3142,12 @@ fn App() -> impl IntoView {
     let at_bottom = RwSignal::new(true);
     let queue = RwSignal::new(Vec::<QueuedTurn>::new());
     let queue_next_id = RwSignal::new(1u32);
+    // False between selecting a session and reading its persisted queue: the
+    // persistence effect must not overwrite the file with the empty local list.
+    let queue_synced = RwSignal::new(true);
+    // Set when a restored queued turn hit 409 (server still busy); cleared by
+    // the next settled turn so the queue does not retry on every render.
+    let queue_paused = RwSignal::new(false);
     // Bumped on every settled turn (done/cancelled/error) so the queue drains
     // exactly once per finished turn instead of polling the server.
     let turns_finished = RwSignal::new(0u32);
@@ -3651,9 +3744,10 @@ fn App() -> impl IntoView {
 
     let open_session = move |id: String| {
         let value = token.get_untracked();
+        // Do not persist the empty list over the previous session's queue
+        // while the session switch is in flight.
+        queue_synced.set(false);
         current.set(Some(id.clone()));
-        // Queued messages belong to the conversation they were typed in; a
-        // switch drops them rather than replaying them into another session.
         queue.set(Vec::new());
         nodes.set(Vec::new());
         streaming.set(false);
@@ -3694,6 +3788,36 @@ fn App() -> impl IntoView {
                 Err(error) => status.set(format!("error: {error}")),
             }
         });
+        // Restore the persisted follow-up queue for this session; local turns
+        // queued before the read completes are kept after it.
+        let queue_id = id.clone();
+        let queue_token = value.clone();
+        spawn_local(async move {
+            let restored: Vec<QueuedTurn> = get_json::<SessionQueueResponse>(
+                &format!("/v1/sessions/{queue_id}/queue"),
+                &queue_token,
+            )
+            .await
+            .ok()
+            .map(|data| {
+                data.turns
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, value)| queued_turn_from_value(value, index as u32 + 1))
+                    .collect()
+            })
+            .unwrap_or_default();
+            queue.update(|list| {
+                let mut merged = restored;
+                merged.append(list);
+                for (index, item) in merged.iter_mut().enumerate() {
+                    item.id = index as u32 + 1;
+                }
+                *list = merged;
+            });
+            queue_next_id.set(queue.get_untracked().len() as u32 + 1);
+            queue_synced.set(true);
+        });
         connect_events(
             id,
             value,
@@ -3724,7 +3848,9 @@ fn App() -> impl IntoView {
                     // appears after a refresh.
                     nodes.set(Vec::new());
                     streaming.set(false);
+                    queue_synced.set(false);
                     queue.set(Vec::new());
+                    queue_synced.set(true);
                     approval.set(None);
                     usage.set(UsageView::default());
                     current.set(Some(id.clone()));
@@ -3792,6 +3918,9 @@ fn App() -> impl IntoView {
             busy,
             streaming,
             status,
+            queue,
+            None,
+            queue_paused,
         );
     };
 
@@ -3801,7 +3930,7 @@ fn App() -> impl IntoView {
         let _ = turns_finished.get();
         let queued = queue.get();
         let _ = current.get();
-        if busy.get() || queued.is_empty() {
+        if busy.get() || queue_paused.get() || queued.is_empty() {
             return;
         }
         let Some(session) = current.get_untracked() else {
@@ -3811,6 +3940,7 @@ fn App() -> impl IntoView {
         queue.update(|list| {
             list.remove(0);
         });
+        let retry = item.clone();
         dispatch_turn(
             session,
             token.get_untracked(),
@@ -3822,7 +3952,41 @@ fn App() -> impl IntoView {
             busy,
             streaming,
             status,
+            queue,
+            Some(retry),
+            queue_paused,
         );
+    });
+
+    // A settled turn unpauses a queue that hit 409 while the page was reloading.
+    Effect::new(move |_| {
+        let finished = turns_finished.get();
+        if finished > 0 {
+            queue_paused.set(false);
+        }
+    });
+
+    // Persist the follow-up queue next to the session journal, so a reload or a
+    // server restart does not lose it. The shell owns the list and PUTs it whole.
+    Effect::new(move |_| {
+        let items = queue.get();
+        let synced = queue_synced.get();
+        let Some(session) = current.get() else {
+            return;
+        };
+        if !synced {
+            return;
+        }
+        let token_value = token.get_untracked();
+        spawn_local(async move {
+            let turns: Vec<Value> = items.iter().map(queued_turn_value).collect();
+            let _ = put_json::<Value>(
+                &format!("/v1/sessions/{session}/queue"),
+                &token_value,
+                &serde_json::json!({ "turns": turns }),
+            )
+            .await;
+        });
     });
 
     // One window listener for the whole page: every mounted plugin iframe —
@@ -6396,5 +6560,57 @@ mod session_search_tests {
         assert!(session_matches(&session, "ses_01"));
         assert!(session_matches(&session, "flash"));
         assert!(!session_matches(&session, "zzz"));
+    }
+}
+
+#[cfg(test)]
+mod queue_persist_tests {
+    use super::*;
+
+    #[test]
+    fn a_queued_turn_round_trips_through_the_persisted_shape() {
+        let turn = QueuedTurn {
+            id: 1,
+            text: "follow-up".to_owned(),
+            preset: "plan".to_owned(),
+            access: "auto_review".to_owned(),
+            attachments: vec![
+                UiAttachment {
+                    id: 1,
+                    name: "pixel.png".to_owned(),
+                    media_type: "image/png".to_owned(),
+                    data: "AAAA".to_owned(),
+                    preview: "data:image/png;base64,AAAA".to_owned(),
+                },
+                UiAttachment {
+                    id: 2,
+                    name: "notes.txt".to_owned(),
+                    media_type: "text/plain".to_owned(),
+                    data: "aGk=".to_owned(),
+                    preview: String::new(),
+                },
+            ],
+        };
+        let value = queued_turn_value(&turn);
+        let back = queued_turn_from_value(&value, 7).expect("turn");
+        assert_eq!(back.id, 7);
+        assert_eq!(back.text, "follow-up");
+        assert_eq!(back.preset, "plan");
+        assert_eq!(back.access, "auto_review");
+        assert_eq!(back.attachments.len(), 2);
+        assert_eq!(back.attachments[0].preview, "data:image/png;base64,AAAA");
+        assert!(back.attachments[1].preview.is_empty());
+    }
+
+    #[test]
+    fn empty_and_unknown_fields_fall_back_to_defaults() {
+        assert!(queued_turn_from_value(&serde_json::json!({"prompt": "  "}), 1).is_none());
+        let back = queued_turn_from_value(
+            &serde_json::json!({"prompt": "x", "preset": "nope", "access": "nope"}),
+            1,
+        )
+        .expect("turn");
+        assert_eq!(back.preset, "coding");
+        assert_eq!(back.access, "workspace_write");
     }
 }

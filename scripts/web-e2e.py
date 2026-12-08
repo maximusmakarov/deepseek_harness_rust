@@ -1098,6 +1098,20 @@ def run(args: argparse.Namespace) -> int:
             except OSError:
                 return False
 
+        def queue_file_contains(fragment: str) -> bool:
+            try:
+                files = list((home / "sessions").glob("*/queue.json"))
+                return any(fragment in path.read_text() for path in files)
+            except OSError:
+                return False
+
+        def queue_file_is_empty() -> bool:
+            try:
+                files = list((home / "sessions").glob("*/queue.json"))
+                return bool(files) and all(path.read_text().strip() == "[]" for path in files)
+            except OSError:
+                return False
+
         evaluate(
             smoke,
             dt,
@@ -2559,6 +2573,12 @@ def run(args: argparse.Namespace) -> int:
             queued_state["label"] == "Queue",
             queued_state,
         )
+        smoke.wait_until(
+            lambda: queue_file_contains("queued second"),
+            timeout=STEP_TIMEOUT,
+            label="queued turn persisted",
+        )
+        check("the queued turn is persisted next to the journal", True)
         evaluate(
             smoke,
             dt,
@@ -2578,6 +2598,12 @@ def run(args: argparse.Namespace) -> int:
             "[...document.querySelectorAll('.chat-node.message.user')].map(n => n.textContent).join('|')",
         )
         check("the queued message is sent after the running turn", "queued second" in users, users)
+        smoke.wait_until(
+            lambda: queue_file_is_empty(),
+            timeout=STEP_TIMEOUT,
+            label="queue file drained",
+        )
+        check("the persisted queue drains after sending", True)
         check("the running message keeps its own turn", "queued first" in users, users)
         smoke.wait_until(
             lambda: evaluate(smoke, dt, "!!document.querySelector('[data-testid=todo-panel]')"),
