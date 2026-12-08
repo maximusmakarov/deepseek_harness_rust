@@ -2983,6 +2983,18 @@ fn App() -> impl IntoView {
     let token = RwSignal::new(initial_token());
     let status = RwSignal::new(String::from("offline"));
     let sessions = RwSignal::new(Vec::<SessionSummary>::new());
+    let session_query = RwSignal::new(String::new());
+    // Client-side filter over the loaded sidebars: title, id or model.
+    let visible_sessions = Memo::new(move |_| {
+        let query = session_query.get().trim().to_lowercase();
+        let all = sessions.get();
+        if query.is_empty() {
+            return all;
+        }
+        all.into_iter()
+            .filter(|session| session_matches(session, &query))
+            .collect()
+    });
     let nodes = RwSignal::new(Vec::<ChatNode>::new());
     let providers = RwSignal::new(Vec::<ProviderInfo>::new());
     let active_model = RwSignal::new(ActiveModel::default());
@@ -4514,13 +4526,36 @@ fn App() -> impl IntoView {
                     class="sidebar-new"
                     on:click=move |_| new_session()
                 ><Icon name="plus" /><span>"New session"</span></button>
+                <label class="sidebar-search">
+                    <Icon name="search" />
+                    <input
+                        type="search"
+                        placeholder="Search sessions"
+                        aria-label="Search sessions"
+                        prop:value=move || session_query.get()
+                        on:input=move |event| session_query.set(event_target_value(&event))
+                    />
+                    {move || (!session_query.get().is_empty()).then(|| view! {
+                        <button
+                            type="button"
+                            class="sidebar-search-clear"
+                            title="Clear search"
+                            on:click=move |_| session_query.set(String::new())
+                        ><Icon name="x" /></button>
+                    })}
+                </label>
                 <div id="sessions" class="sidebar-sessions">
                 <SlotRegion region="sidebar.top" />
+                {move || {
+                    (visible_sessions.get().is_empty() && !sessions.get().is_empty()).then(|| view! {
+                        <p class="sidebar-empty">"No matching sessions"</p>
+                    })
+                }}
                 <For
                     each=move || {
                         let mut groups = Vec::new();
                         let mut previous = String::new();
-                        for session in sessions.get() {
+                        for session in visible_sessions.get() {
                             let day = session_day(&session.created_at);
                             let header = (day != previous).then(|| day.clone());
                             previous = day;
@@ -6060,6 +6095,18 @@ mod renderer_tests {
     }
 }
 
+/// Case-insensitive session filter over title, id and model.
+fn session_matches(session: &SessionSummary, query: &str) -> bool {
+    let title = session
+        .title
+        .clone()
+        .unwrap_or_default()
+        .to_lowercase();
+    title.contains(query)
+        || session.id.to_lowercase().contains(query)
+        || session.model.to_lowercase().contains(query)
+}
+
 #[cfg(test)]
 mod session_feed_tests {
     use super::*;
@@ -6329,5 +6376,25 @@ mod attachment_tests {
         assert_eq!(attachment_kind("application/pdf", "a.pdf"), "PDF");
         assert_eq!(attachment_kind("text/plain", "a.txt"), "TXT");
         assert_eq!(attachment_kind("image/jpeg", "a.jpg"), "IMG");
+    }
+}
+
+#[cfg(test)]
+mod session_search_tests {
+    use super::*;
+
+    #[test]
+    fn search_matches_title_id_and_model() {
+        let session = SessionSummary {
+            id: "ses_01a2".to_owned(),
+            title: Some("Release notes".to_owned()),
+            created_at: "2026-12-08T10:00:00Z".to_owned(),
+            model: "deepseek-flash".to_owned(),
+            turns: 2,
+        };
+        assert!(session_matches(&session, "release"));
+        assert!(session_matches(&session, "ses_01"));
+        assert!(session_matches(&session, "flash"));
+        assert!(!session_matches(&session, "zzz"));
     }
 }

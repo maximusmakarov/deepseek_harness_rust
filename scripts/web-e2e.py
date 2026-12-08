@@ -974,6 +974,36 @@ def run(args: argparse.Namespace) -> int:
         messages = evaluate(smoke, dt, "document.querySelector('#messages')?.textContent || ''")
         check("tool card is rendered for bash", "bash" in messages, messages)
 
+        # Sidebar search filters the loaded sessions client-side.
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const input = document.querySelector('.sidebar-search input');
+                const setter = Object.getOwnPropertyDescriptor(
+                    window.HTMLInputElement.prototype, 'value').set;
+                setter.call(input, 'zzz-no-such-session');
+                input.dispatchEvent(new Event('input', {bubbles: true}));
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.sidebar-empty')"),
+            timeout=STEP_TIMEOUT,
+            label="empty session search",
+        )
+        check(
+            "session search hides non-matching sessions",
+            evaluate(smoke, dt, "document.querySelectorAll('.session').length === 0") is True,
+        )
+        evaluate(smoke, dt, "document.querySelector('.sidebar-search-clear')?.click()")
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "document.querySelectorAll('.session').length > 0"),
+            timeout=STEP_TIMEOUT,
+            label="session search cleared",
+        )
+        check("clearing the search restores the sessions", True)
+
         # Models settings: provider rows, the editor, a saved profile and a
         # provider added from the catalog, all persisted in models.yaml.
         evaluate(
