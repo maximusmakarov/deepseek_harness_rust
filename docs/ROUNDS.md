@@ -3854,3 +3854,25 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - Проверки: `dshr-attachment` **4**, web **59** (было 61: два теста переехали),
   server 11, web-e2e **100/100**, fmt/clippy; `dist` пересобран и проверен
   прогоном e2e против финальной сборки.
+
+## Раунд 227 — P3: chat-rendering вынесен из `main.rs`
+
+- Первый срез долга `P3 UI: view-компоненты shell в main.rs`: новые
+  `crates/web/src/ui/chat_node.rs` (547 строк) и `main.rs` 7092 → **6486** строк.
+- Переехали: `ChatNodeRow`, `ChatTurnTail`, `ToolCallCard`, `ToolCallList`,
+  `ChatReasoning`, `ChatImages`, `ChatNodeRenderer` с `chat_node_renderer`/
+  `is_core_chat_kind`/`CORE_RENDERER_PRIORITY`, `chat_node_owner`,
+  `copy_node_text` и тесты выборов рендерера (`renderer_tests`).
+- Компоненты уже читали снапшот из `expect_context::<UiState>()` и принимали
+  только `index`/`turn`, поэтому вынос — перемещение кода: ни классы, ни
+  `data-*`, ни имена слотов (`conversation.chat.node`, `chat.turnTail`,
+  `chat.assistant-actions`, `message.action`) не менялись. Видимость:
+  `UiState`/`ClientSlot`/`SlotRegion`/`slot_token` стали `pub(crate)`.
+- Попутно снят дубль импортов в шапке `main.rs` (`ToolCallView` теперь нужен
+  только основному модулю, `diff_line_class`/`Markdown` — новому).
+- Проверки: web **59** (тесты рендерера едут с модулем), web-e2e **100/100**
+  против пересобранного `dist`, `cargo check --tests` без предупреждений;
+  `main.rs` по-прежнему проходит корневой `fmt`-гейт (crates/web вне workspace,
+  дрейф в 31 хунке остаётся прежним и не в этом модуле).
+- Остаток долга записан в TECH-DEBT: composer, settings-секции, plugin-панели,
+  слот-фреймы, `UiState`.
