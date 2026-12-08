@@ -2978,3 +2978,14 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Проверки: web 40, web-e2e **39/39** (+2: drag 280→360 и обратно),
   fmt/clippy/wasm-check; `dist` пересобран. Остаток Phase 2 — группировка
   сессий по датам.
+
+## Раунд 170 — UI parity A: сессии по датам, Phase 2 закрыт (08.12.2026)
+
+- Sidebar-список сессий группируется по дате (`session-group`), заголовок
+  показывается один раз на календарный день; ключом `For` остаётся id сессии,
+  поэтому live-обновление списка не теряет active/selection.
+- Этим закрыт Phase 2: grid 280/56, sidebar, header, collapse, mobile drawer,
+  width drag (264–420), date grouping и icons.
+- Проверки: web 40, web-e2e **40/40** (+grouping), fmt/clippy/wasm-check;
+  `dist` пересобран. Остаток: Phase 3 stats/turn navigator, Phase 4 context
+  meter, Phase 5 точные карточки, Phase 6 visual regression/полировка.

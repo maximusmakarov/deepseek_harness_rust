@@ -316,6 +316,10 @@ def run(args: argparse.Namespace) -> int:
             timeout=STEP_TIMEOUT,
             label="session listed in the sidebar",
         )
+        check(
+            "sessions are grouped by day",
+            evaluate(smoke, dt, "!!document.querySelector('.session-group')") is True,
+        )
 
         # Phase 2: the sidebar collapses to the 56px rail and reopens without
         # losing the session list.

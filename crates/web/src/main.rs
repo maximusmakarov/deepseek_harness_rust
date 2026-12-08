@@ -2438,6 +2438,10 @@ fn scroll_messages_to_bottom() {
     }
 }
 
+fn session_day(created_at: &str) -> String {
+    created_at.get(..10).unwrap_or("Older").to_owned()
+}
+
 #[component]
 fn App() -> impl IntoView {
     let token = RwSignal::new(initial_token());
@@ -3607,9 +3611,19 @@ fn App() -> impl IntoView {
                 <div id="sessions" class="sidebar-sessions">
                 <SlotRegion region="sidebar.top" />
                 <For
-                    each=move || sessions.get()
-                    key=|session| session.id.clone()
-                    children=move |session| {
+                    each=move || {
+                        let mut groups = Vec::new();
+                        let mut previous = String::new();
+                        for session in sessions.get() {
+                            let day = session_day(&session.created_at);
+                            let header = (day != previous).then(|| day.clone());
+                            previous = day;
+                            groups.push((header, session));
+                        }
+                        groups
+                    }
+                    key=|(_, session)| session.id.clone()
+                    children=move |(header, session)| {
                         let id = session.id.clone();
                         let occurrence = session.id.clone();
                         let title = session
@@ -3621,6 +3635,7 @@ fn App() -> impl IntoView {
                         let active = current.get().as_deref() == Some(session.id.as_str());
                         let context = serde_json::json!({ "session": session.id }).to_string();
                         view! {
+                            {header.map(|day| view! { <div class="session-group">{day}</div> })}
                             <div class="session-row">
                                 <button
                                     class="session"
