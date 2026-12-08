@@ -19,6 +19,10 @@ fn state(dir: &std::path::Path) -> AppState {
 }
 
 fn state_with_bridge(dir: &std::path::Path, internal_token: Option<&str>) -> AppState {
+    state_with_bind(dir, internal_token, 0)
+}
+
+fn state_with_bind(dir: &std::path::Path, internal_token: Option<&str>, port: u16) -> AppState {
     let provider = Arc::new(ScriptedProvider::new(
         "test-model",
         vec![vec![
@@ -35,7 +39,7 @@ fn state_with_bridge(dir: &std::path::Path, internal_token: Option<&str>) -> App
     ));
     AppState::new(
         ServerConfig {
-            bind: "127.0.0.1:0".parse().expect("addr"),
+            bind: format!("127.0.0.1:{port}").parse().expect("addr"),
             token: "test-token".into(),
             workspace: PathBuf::from(dir),
             mode: PermissionMode::DangerFull,
@@ -178,6 +182,82 @@ async fn new_sessions_inherit_the_configured_default_preset() {
     )
     .await;
     assert_eq!(permission["preset"], "plan", "{permission}");
+}
+
+#[tokio::test]
+async fn a_drain_starts_the_queued_turn_through_the_self_endpoint() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listener");
+    let port = listener.local_addr().expect("addr").port();
+    let app = router(state_with_bind(dir.path(), None, port));
+    let serving = app.clone();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, serving).await;
+    });
+
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::from("{}"),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().expect("id").to_owned();
+    let queue_path = dir
+        .path()
+        .join("sessions")
+        .join(&id)
+        .join("queue.json");
+    std::fs::write(
+        &queue_path,
+        json!([{"prompt": "queued via drain", "preset": "coding"}]).to_string(),
+    )
+    .expect("queue");
+
+    let (status, drained) = call(
+        &app,
+        "POST",
+        &format!("/v1/sessions/{id}/queue/drain"),
+        Some("test-token"),
+        Body::from("{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{drained}");
+    assert_eq!(drained["started"], true, "{drained}");
+
+    let mut messages = Value::Null;
+    for _ in 0..50 {
+        let (_, session) = call(
+            &app,
+            "GET",
+            &format!("/v1/sessions/{id}"),
+            Some("test-token"),
+            Body::empty(),
+        )
+        .await;
+        messages = session["messages"].clone();
+        if messages.to_string().contains("queued via drain") && messages.to_string().contains("pong") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        messages.to_string().contains("queued via drain") && messages.to_string().contains("pong"),
+        "{messages}"
+    );
+    let (_, queue) = call(
+        &app,
+        "GET",
+        &format!("/v1/sessions/{id}/queue"),
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(queue["turns"].as_array().expect("turns").len(), 0, "{queue}");
+    server.abort();
 }
 
 #[tokio::test]
