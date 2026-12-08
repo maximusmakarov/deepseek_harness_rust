@@ -3429,3 +3429,17 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 **54** (+1 previews), e2e **80/80** (+1 unsupported-file note), desktop 50+3,
 `cargo deny` зелёный, fmt/clippy чисто; `dist` и binary пересобраны.
 Мелочи-смелы (дубликация таблиц типов, 9–10 сигналов) записаны в TECH-DEBT P3.
+
+## Раунд 201 — `wide` по геометрии и актуализация C1-долга (после ревью)
+
+- `host-state.wide` больше не константа `true`: шелл считает его как
+  `!sidebar_collapsed && sidebar_width >= 200` (`host_wide`), поэтому
+  адаптивные компоненты плагинов видят реальный layout; unit-тест на границы
+  (280/200/150/collapsed).
+- TECH-DEBT приведён в соответствие с кодом: SSE/chunked-стриминг
+  plugin-маршрутов закрыт ещё в раунде 137 (строка «без стриминга» помечена
+  Done), строка C1 больше не утверждает обратное; `wide`-строка сужена до
+  реального остатка (статический `owner_props` у `sidebar.session.action`).
+- Проверки: web **55** (+1 `host_wide`), web-e2e 80/80, plugin-smoke не
+  затрагивался (его `wide: true` при дефолтном сайдбаре остаётся верным),
+  fmt/clippy; `dist`/binary пересобраны.

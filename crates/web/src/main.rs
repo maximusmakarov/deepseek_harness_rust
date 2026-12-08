@@ -945,7 +945,17 @@ fn push_theme_all(theme: &str) {
 /// into every frame. `ctx.get('sessions')` and the `useTheme`/`useSession`/
 /// `useSessions` hook props read it, so a React slot component re-renders when
 /// the shell switches sessions or themes.
-fn push_host_state_all(theme: &str, session: Option<&str>, sessions: &[(String, String)]) {
+/// The reference `wide` layout: an expanded sidebar at least 200 px wide.
+fn host_wide(collapsed: bool, width: i32) -> bool {
+    !collapsed && width >= 200
+}
+
+fn push_host_state_all(
+    theme: &str,
+    session: Option<&str>,
+    sessions: &[(String, String)],
+    wide: bool,
+) {
     let Some(document) = web_sys::window().and_then(|window| window.document()) else {
         return;
     };
@@ -954,7 +964,7 @@ fn push_host_state_all(theme: &str, session: Option<&str>, sessions: &[(String, 
     };
     let state = serde_json::json!({
         "theme": theme,
-        "wide": true,
+        "wide": wide,
         "session": session.map(|id| serde_json::json!({ "id": id, "title": id })),
         "sessions": sessions
             .iter()
@@ -3493,7 +3503,10 @@ fn App() -> impl IntoView {
     let broadcast_host_state = move || {
         let entries = session_entries();
         let current_session = current.get_untracked();
-        push_host_state_all(&theme.get_untracked(), current_session.as_deref(), &entries);
+        // `wide` follows the real sidebar geometry: a collapsed rail or a
+        // dragged-narrow sidebar is not the reference "wide" layout.
+        let wide = host_wide(sidebar_collapsed.get_untracked(), sidebar_width.get_untracked());
+        push_host_state_all(&theme.get_untracked(), current_session.as_deref(), &entries, wide);
     };
     {
         let token_value = token.get_untracked();
@@ -6226,6 +6239,14 @@ mod access_tests {
                 .find(|option| option.key == "auto_review")
                 .is_some_and(|option| option.experimental)
         );
+    }
+
+    #[test]
+    fn wide_tracks_the_sidebar_geometry() {
+        assert!(host_wide(false, 280));
+        assert!(!host_wide(true, 280));
+        assert!(!host_wide(false, 150));
+        assert!(host_wide(false, 200));
     }
 
     #[test]
