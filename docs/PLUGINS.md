@@ -301,7 +301,13 @@ Cordis-sidecar больше не требует системного `node`: е�
 | `agentDefaultModel` | честная заглушка | `null` — модель выбирает хост |
 | `fs` | работает (гранты) | чтение/запись/`readdir` в пределах workspace + grants |
 | `exec`, `net` | отказ | capability-шина бросает ошибку |
-| `llm`, `conversation`, `attachments`, `inputTriggers`, `spillStore`, `sandboxPolicy`, `directoryPicker`, `configEditor`, `connection` | нет | `undefined`; плагины деградируют по своим проверкам |
+| `llm`, `conversation`, `attachments`, `inputTriggers`, `spillStore`, `sandboxPolicy`, `directoryPicker`, `configEditor`, `connection`, `skills` | нет | `undefined`; плагины деградируют по своим проверкам |
+
+`skills` добавлен в список в раунде 222 после триажа `@michengai/dsh-skills-manager@1.4.8`: плагин
+зовёт `ctx.skills.registerProvider(control => ({name, list, get}))` из `ctx.effect`, получает TypeError,
+`effect` логирует его и глотает, и плагин продолжает работать без внешних skill-провайдеров. Пустая
+заглушка тут не подходит: провайдер никогда не вызовут, и плагин будет врать о своих навыках — нужен
+мост к реестру `dshr-skills` (маршрут + протокол `list`/`get`/`invalidate`).
 
 ## Cordis hot reload
 

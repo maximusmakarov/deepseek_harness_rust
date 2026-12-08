@@ -3714,3 +3714,33 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   Windows не проверялся — нужен Windows-хост (остаётся в LIMITATIONS).
 - Доки: TECH-DEBT (строка → Done), PLUGINS (ограничения и `--from`),
   CONFORMANCE (команда), PARITY (строка про Node-runtime).
+
+## Раунд 222 — триаж `@michengai/dsh-skills-manager` (запись не воспроизводится)
+
+- Долг `P2 Падение @michengai/dsh-skills-manager на инициализации бандла`
+  закрыт как **не воспроизводимый**; вместо него записан настоящий разрыв —
+  отсутствующий сервис `skills`.
+- Что проверено на текущем дереве:
+  - `dshr plugin npm add @michengai/dsh-skills-manager@1.4.8` — ставится
+    (357 пакетов в прогретый home, 395 в чистом; ~4 мин из-за peer-конфликтов
+    `@deepseek-ai/cordis`, `@opentelemetry/api`);
+  - `dshr serve` + `GET /v1/plugins/status` — `running: true`, tool
+    `cordis__@michengai/dsh-skills-manager__create_skill`;
+  - `printf 'say ok\n' | dshr prompt` — тот же `create_skill` в списке
+    инструментов.
+- Падения нет и в тексте бандла: все `Object.assign` в `lib/client.js` зовутся с
+  объектом-целью, а client-половина требует только `react` и
+  `@deepseek-ai/dsh-client-ui-primitives` — оба даёт общий рантайм.
+- **Реальный разрыв:** в `lib/index.js` плагин делает
+  `ctx.effect(() => ctx.skills.registerProvider(control => ({name, list, get})))`.
+  Сервиса `skills` в sidecar нет (`serviceMap` в `bootstrap.mjs`), поэтому
+  `apply` бросает `TypeError`; `ctx.effect` логирует его (`[cordis] effect failed`)
+  и глотает, после чего плагин продолжает применяться и регистрирует свой
+  инструмент — но внешние skill-провайдеры не появляются. Это тихая
+  функциональная дырка, а не краш.
+- **Побочное наблюдение:** `scripts/conformance.py` на «холодном» home даёт для
+  этого плагина `tools=0`, хотя на прогретом home `dshr prompt` печатает
+  `create_skill`; причина не выяснена, набор матрицы (n=11) не менялся.
+- Доки: TECH-DEBT (строка → Done; `skills` добавлен в строку отсутствующих
+  сервисов с потребителем и контрактом), PLUGINS (матрица сервисов + пояснение),
+  CONFORMANCE (раздел «Триаж вне матрицы» с командами). Код не менялся.

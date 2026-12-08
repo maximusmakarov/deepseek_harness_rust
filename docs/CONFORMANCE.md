@@ -41,6 +41,29 @@ Node: pack `node@22.11.0` (кроме случая, отмеченного ни�
   опубликованном пакете остались `workspace:^` и `link:` спеки. Резолвер
   отказывает с внятной ошибкой, а не ставит мусор.
 
+## Триаж вне матрицы (раунд 222)
+
+`@michengai/dsh-skills-manager@1.4.8` раньше значился падающим на инициализации.
+Проверка на текущем sidecar:
+
+```sh
+dshr plugin npm add @michengai/dsh-skills-manager@1.4.8   # 357–395 пакетов
+dshr serve --port <port>                                  # GET /v1/plugins/status
+printf 'say ok\n' | dshr prompt                           # список инструментов
+```
+
+Плагин применяется и регистрирует `cordis__@michengai/dsh-skills-manager__create_skill`
+(видно и в `/v1/plugins/status`, и в выводе `dshr prompt`). Настоящий разрыв —
+не падение: sidecar не даёт сервис `skills`, поэтому
+`ctx.skills.registerProvider(...)` бросает TypeError, а `ctx.effect` логирует его
+(`[cordis] effect failed`) и продолжает — внешние skill-провайдеры плагина не
+регистрируются. Записано в [TECH-DEBT](../TECH-DEBT.md) вместе с остальными
+отсутствующими сервисами.
+
+Отдельное наблюдение по харнессу: на «холодном» home `conformance.py` показал
+для этого плагина `tools=0`, хотя на прогретом home тот же `dshr prompt` печатает
+`create_skill`; причина не выяснена, поэтому набор матрицы (n=11) не менялся.
+
 ## Как повторить
 
 ```sh
