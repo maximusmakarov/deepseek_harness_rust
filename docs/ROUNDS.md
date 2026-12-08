@@ -3022,3 +3022,11 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Проверки: web 40, web-e2e **40/40**, `dist` пересобран. Stats/turn navigator
   и context meter остаются вне реализации: в `SessionResponse`/`Message` нет
   usage-данных, а API по плану не меняем.
+
+## Раунд 174 — UI parity A: scroll-to-latest (08.12.2026)
+
+- Chat отслеживает `at_bottom` по scroll-событию `#messages`; если читатель
+  ушёл вверх, появляется круглая кнопка «Scroll to latest» (chevron-down),
+  возвращающая к последнему сообщению. Auto-follow при этом по-прежнему не
+  дёргает пользователя, который читает историю.
+- Проверки: web 40, web-e2e **40/40**, `dist` пересобран.

@@ -357,3 +357,29 @@ dialog.question-dialog button:hover {
   color: var(--dsw-alias-label-secondary);
   font-size: 13px;
 }
+
+.conversation {
+  position: relative;
+}
+
+.scroll-bottom {
+  position: absolute;
+  right: 24px;
+  bottom: 118px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 50%;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 16%);
+}
+
+.scroll-bottom:hover {
+  color: var(--dsw-alias-label-primary);
+}

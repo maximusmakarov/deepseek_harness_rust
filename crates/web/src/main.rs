@@ -2454,6 +2454,7 @@ fn App() -> impl IntoView {
     let prompt = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let streaming = RwSignal::new(false);
+    let at_bottom = RwSignal::new(true);
     let approval = RwSignal::new(None::<ApprovalInfo>);
     let question = RwSignal::new(None::<QuestionInfo>);
     let answer = RwSignal::new(String::new());
@@ -3712,7 +3713,20 @@ fn App() -> impl IntoView {
                         </div>
                         <SlotRegion region="conversation.header" />
                     </div>
-                    <div id="messages">
+                    <div
+                        id="messages"
+                        on:scroll=move |event: web_sys::Event| {
+                            if let Some(target) = event
+                                .current_target()
+                                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                            {
+                                let distance = target.scroll_height()
+                                    - target.scroll_top()
+                                    - target.client_height();
+                                at_bottom.set(distance < 120);
+                            }
+                        }
+                    >
                     {move || current.get().is_none().then(|| view! {
                         <div class="empty-hero">
                             <h2>"What can I help you with?"</h2>
@@ -3838,6 +3852,16 @@ fn App() -> impl IntoView {
                         }}
                     </div>
                 </form>
+                {move || (!at_bottom.get()).then(|| view! {
+                    <button
+                        class="scroll-bottom"
+                        title="Scroll to latest"
+                        on:click=move |_| {
+                            scroll_messages_to_bottom();
+                            at_bottom.set(true);
+                        }
+                    ><Icon name="chevron-down" /></button>
+                })}
                 </section>
             </main>
         </div>
