@@ -15,7 +15,7 @@ dshr serve --bind 127.0.0.1 --port 55678
 
 | Метод | Путь | Тело / параметры | Ответ |
 |---|---|---|---|
-| GET | `/v1/health` | — | `{status, version, language, desktop, credential_onboarding, default_preset, permission_mode, home, workspace, profile, license}` |
+| GET | `/v1/health` | — | `{status, version, language, desktop, credential_onboarding, default_preset, enter_to_send, permission_mode, home, workspace, profile, license}` |
 | GET | `/v1/tools` | — | `{tools: [{name, description, input_schema}]}` |
 | GET | `/v1/plugins/search` | `?q=` | `{packages: [{name, version, description}]}` (npm registry) |
 | GET | `/v1/plugins/info` | `?name=` | npm metadata (version/description/homepage/repository) |
@@ -32,8 +32,8 @@ dshr serve --bind 127.0.0.1 --port 55678
 | POST | `/v1/plugins/update` | `{name}` | `{ok, output, package?, version?}` — `plugin npm update <name>` (сохраняет alias; неизвестный плагин → 404) |
 | GET | `/v1/config/model` | — | `{provider, active_provider, model, base_url, routes, note}` (`active_provider` — живой адаптер) |
 | POST | `/v1/config/model` | `{provider, model, base_url?, reasoning_effort?}` | `{ok, restart_required: false, applied, active_provider, apply_error, provider, model}` (пишет user-слой `config.yaml`, 0600; ключи не принимает; reload — сразу) |
-| GET | `/v1/config/ui` | — | `{language, credential_onboarding, default_preset}` (`ui.*` из user-слоя) |
-| POST | `/v1/config/ui` | `{language?, credential_onboarding?, default_preset?}` | `{ok, language, default_preset}` (язык — `en`/`ru`, preset — `plan`/`coding`/`question`/`orchestration`; пишет `config.yaml`, 0600; следующее рукопожатие/перезагрузка видит новое значение) |
+| GET | `/v1/config/ui` | — | `{language, credential_onboarding, default_preset, enter_to_send}` (`ui.*` из user-слоя) |
+| POST | `/v1/config/ui` | `{language?, credential_onboarding?, default_preset?, enter_to_send?}` | `{ok, language, default_preset}` (язык — `en`/`ru`, preset — `plan`/`coding`/`question`/`orchestration`; пишет `config.yaml`, 0600; следующее рукопожатие/перезагрузка видит новое значение) |
 | GET | `/v1/config/providers` | — | `{revision, credentials_revision, active, catalog, providers[], note}`; строка несёт `key_reference`, `key_env_fallbacks`, `missing_variable`, `credential_*` |
 | GET | `/v1/config/providers/events` | `?token=` | SSE: `providers` (snapshot), `apply_error`, `resync` |
 | PUT/DELETE | `/v1/config/providers/{id}` | профиль / `?expected_revision=` | `{ok, revision, applied, active_provider, apply_error}` (`409` при устаревшей ревизии) |

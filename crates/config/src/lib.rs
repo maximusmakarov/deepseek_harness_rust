@@ -152,6 +152,9 @@ pub struct UiConfig {
     /// Default role preset for new sessions: `plan`, `coding`, `question` or
     /// `orchestration`. Existing sessions keep their persisted preset.
     pub default_preset: String,
+    /// Enter sends the composer text; off makes Enter a newline and leaves
+    /// Ctrl/Cmd+Enter as the send shortcut.
+    pub enter_to_send: bool,
 }
 
 impl Default for UiConfig {
@@ -160,6 +163,7 @@ impl Default for UiConfig {
             language: "ru".to_owned(),
             credential_onboarding: true,
             default_preset: "coding".to_owned(),
+            enter_to_send: true,
         }
     }
 }

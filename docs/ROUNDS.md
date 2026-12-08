@@ -3363,3 +3363,15 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   для binary), web **52** (+3: классификация типов и метки чипов), e2e
   **76/76** (+2: текстовый чип и его удаление), `cargo deny` зелёный,
   fmt/clippy; `dist` и binary пересобраны.
+
+## Раунд 198 — Enter-to-send в General (08.12.2026)
+
+- `ui.enter_to_send` (по умолчанию `true`) добавлен в user-слой: `GET/POST
+  /v1/config/ui` и `/v1/health`; Settings → General получил переключатель.
+- При `false` Enter в composer'е вставляет перевод строки, `Ctrl/Cmd+Enter`
+  всегда отправляет; Shift+Enter — всегда newline, IME-композиция не
+  отправляет. Значение применяется live, без reload.
+- Проверки: server http **35** (+health), `ui_config` 3 (+persist), web **53**
+  (+1 матрица `sends_on_enter`), e2e **78/78** (+2: Enter не отправляет при
+  выключенном тумблере, round-trip в `config.yaml`), fmt/clippy; OpenAPI/API/
+  CONFIG обновлены, `dist` и binary пересобраны.

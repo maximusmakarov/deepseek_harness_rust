@@ -1602,6 +1602,7 @@ struct UiConfigRequest {
     language: Option<String>,
     credential_onboarding: Option<bool>,
     default_preset: Option<String>,
+    enter_to_send: Option<bool>,
 }
 
 /// The General and Agent-presets sections read `ui.*` from the user layer; the
@@ -1617,6 +1618,7 @@ async fn get_ui_config(
         "language": ui["language"].as_str().unwrap_or(&state.config.language),
         "credential_onboarding": ui["credential_onboarding"].as_bool().unwrap_or(true),
         "default_preset": ui["default_preset"].as_str().unwrap_or("coding"),
+        "enter_to_send": ui["enter_to_send"].as_bool().unwrap_or(true),
     })))
 }
 
@@ -1632,6 +1634,7 @@ async fn set_ui_config(
     if body.language.is_none()
         && body.credential_onboarding.is_none()
         && body.default_preset.is_none()
+        && body.enter_to_send.is_none()
     {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -1665,6 +1668,9 @@ async fn set_ui_config(
     }
     if let Some(flag) = body.credential_onboarding {
         ui.insert("credential_onboarding".into(), json!(flag));
+    }
+    if let Some(flag) = body.enter_to_send {
+        ui.insert("enter_to_send".into(), json!(flag));
     }
     if let Some(value) = body.default_preset {
         let preset = TurnPreset::from_key(value.trim()).ok_or(StatusCode::BAD_REQUEST)?;
@@ -3457,6 +3463,7 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
         // The new-session default lives in the user layer like the language, so
         // the shell applies it on the next handshake without a restart.
         "default_preset": config["ui"]["default_preset"].as_str().unwrap_or("coding"),
+        "enter_to_send": config["ui"]["enter_to_send"].as_bool().unwrap_or(true),
         "permission_mode": state.config.mode.key(),
         // The Account section is the local identity of this dshr home; dshr has
         // no cloud account, so these are the fields it can honestly report.

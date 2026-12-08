@@ -87,6 +87,7 @@ async fn reads_defaults_and_writes_ui_settings() {
     assert_eq!(value["language"], "ru", "{value}");
     assert_eq!(value["credential_onboarding"], true, "{value}");
     assert_eq!(value["default_preset"], "coding", "{value}");
+    assert_eq!(value["enter_to_send"], true, "{value}");
 
     let (status, value) = call(
         &app,
@@ -136,6 +137,20 @@ async fn reads_defaults_and_writes_ui_settings() {
     assert_eq!(value["default_preset"], "plan", "{value}");
     let (_, health) = call(&app, "GET", "/v1/health", None).await;
     assert_eq!(health["credential_onboarding"], false, "{health}");
+    assert_eq!(health["enter_to_send"], true, "{health}");
+
+    let (status, value) = call(
+        &app,
+        "POST",
+        "/v1/config/ui",
+        Some(json!({"enter_to_send": false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let (_, value) = call(&app, "GET", "/v1/config/ui", None).await;
+    assert_eq!(value["enter_to_send"], false, "{value}");
+    let (_, health) = call(&app, "GET", "/v1/health", None).await;
+    assert_eq!(health["enter_to_send"], false, "{health}");
 }
 
 #[tokio::test]

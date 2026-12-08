@@ -25,6 +25,7 @@ ui:
   language: ru                  # ru | en
   credential_onboarding: true   # first-run API-key step in the web shell
   default_preset: coding        # plan | coding | question | orchestration
+  enter_to_send: true           # false: Enter = newline, Cmd/Ctrl+Enter sends
 plugins:
   trusted_keys: []           # Ed25519 public keys (32-byte hex)
   cordis:                    # JS/npm plugins через node-sidecar
@@ -51,6 +52,11 @@ first-run шагом API-ключа в веб-оболочке: welcome-notice �
 новая сессия в веб-оболочке; открытая сессия сохраняет свой режим и уровень
 доступа в `session.json`. Значение читается из user-слоя на каждый запрос
 `GET /v1/health`, поэтому Settings → Agent presets применяет его без рестарта.
+
+`ui.enter_to_send` (по умолчанию `true`) — отправляет ли Enter сообщение в
+composer'е. При `false` Enter вставляет перевод строки, а `Ctrl/Cmd+Enter`
+всегда отправляет; настройка тоже приезжает с `GET /v1/health` и меняется из
+Settings → General без рестарта.
 
 `plugins.trusted_keys` включает режим подписи WASM-плагинов. Пустой список — подписи не проверяются (подписанный плагин без ключей отклоняется); непустой список — каждый WASM-плагин обязан иметь `signature` в манифесте, которая проверяется по одному из ключей. Отсутствие подписи или чужой ключ означает отказ загрузки. Ключи и подписи создаются командами `dshr plugin keygen` и `dshr plugin sign` — см. [PLUGINS.md](PLUGINS.md).
 

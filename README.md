@@ -260,7 +260,7 @@ docs/adr              001–041
 ## 9. Что дальше
 
 Текущий пост-паритетный backlog (P0/P1) — [POST-PARITY](docs/POST-PARITY.md):
-settings Account/General (✅ раунд 193) / Agent presets (✅ раунд 194), версии/обновления
+settings Account/General (✅ раунды 193, 198) / Agent presets (✅ раунд 194), версии/обновления
 плагинов (✅ раунд 195), queue/plan docks (✅ раунд 192), auto review
 (✅ раунд 196), PDF/произвольные вложения (✅ раунд 197), desktop updater; notarization заблокирована отсутствием Apple
 Developer ID/сертификата.

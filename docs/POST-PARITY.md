@@ -15,7 +15,7 @@ e2e. Внешние блокеры (Apple Developer ID) не считаются 
 | № | Задача | Статус | DoD |
 |---|---|---|---|
 | P1.1 | **Settings: Account** | ✅ раунд 193 | Локальная идентичность: home, workspace, profile, версия, лицензия, permission, desktop-маркер; пустое состояние/текст объясняют, почему account-модели DSH нет. CLI-launcher остаётся в desktop-настройках. |
-| P1.2 | **Settings: General** | 🟡 раунд 193 | Сделаны тема, `ui.language` (live через `/v1/config/ui`) и credential-onboarding; остаются переключатель Enter/Shift+Enter и поведение desktop-канала. |
+| P1.2 | **Settings: General** | ✅ раунды 193, 198 | Тема, `ui.language` (live), credential-onboarding и `ui.enter_to_send` (Enter = newline при off, Ctrl/Cmd+Enter всегда шлёт). Desktop-канал естественно входит в P0.1 (updater), потому что без него нечего показывать. |
 | P1.3 | **Settings: Agent presets** | ✅ раунд 194 | Четыре роли с описанием/режимом доступа и серверный default (`ui.default_preset`) для новых сессий; `/v1/config/ui` валидирует `plan`/`coding`/`question`/`orchestration`, открытая сессия сохраняет свой режим. Редактирование prompt'ов остаётся вне среза. |
 | P1.4 | **Плагины: версии и обновления** | ✅ раунд 195 | Installed показывает package + версию из манифеста; «Check for updates» сравнивает с npm latest и показывает Update/Up to date/failed; Update идёт через `POST /v1/plugins/update` (`plugin npm update`, alias сохраняется). Ошибка сети — заметка на карточке, список не блокируется. |
 | P1.5 | **Queue / plan docks** | ✅ раунд 192 | Очередь follow-up'ов во время turn'а (Send ↔ Queue, снятие, Clear, очистка при смене сессии) и панель `Plan` по последнему `todo`-вызову. Границы: очередь локальная, не durable; порядок/редактирование очереди — нет. |
@@ -31,7 +31,6 @@ e2e. Внешние блокеры (Apple Developer ID) не считаются 
 
 ## Порядок
 
-1. P1.1–P1.7 закрыты раундами 193–197; остаток P1.2 (Enter-переключатель,
-   desktop-канал).
-2. P0.1 (updater) — независимо от P1; P0.2 — только при появлении учётных
-   данных Apple.
+1. Все P1 закрыты раундами 192–198.
+2. P0.1 (updater + канал Stable/Beta в General) — следующий срез; P0.2 — только
+   при появлении учётных данных Apple.

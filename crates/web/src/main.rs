@@ -171,6 +171,9 @@ struct HealthResponse {
     /// Default role preset for new sessions; absent on older servers.
     #[serde(default)]
     default_preset: Option<String>,
+    /// Enter sends the composer text; absent means enabled.
+    #[serde(default = "enabled_by_default")]
+    enter_to_send: bool,
 }
 
 fn enabled_by_default() -> bool {
@@ -205,6 +208,7 @@ fn apply_health(
     default_preset: RwSignal<String>,
     preset: RwSignal<String>,
     current: RwSignal<Option<String>>,
+    enter_to_send: RwSignal<bool>,
 ) {
     version.set(health.version.clone());
     if let Some(code) = &health.language {
@@ -216,6 +220,7 @@ fn apply_health(
         .filter(|value| PRESET_OPTIONS.iter().any(|option| option.key == value))
         .unwrap_or_else(|| "coding".to_owned());
     default_preset.set(preset_default.clone());
+    enter_to_send.set(health.enter_to_send);
     // The default is the *new-session* preset: an already open session keeps
     // the mode the user picked (and persisted) for it.
     if current.get_untracked().is_none() {
@@ -250,6 +255,8 @@ struct UiConfigResponse {
     language: String,
     #[serde(default = "coding_preset")]
     default_preset: String,
+    #[serde(default = "enabled_by_default")]
+    enter_to_send: bool,
 }
 
 fn coding_preset() -> String {
@@ -2865,6 +2872,12 @@ fn access_available(server: &str, key: &str) -> bool {
     }
 }
 
+/// Enter submits when the setting is on; Ctrl/Cmd+Enter always submits so
+/// turning the setting off never removes the keyboard shortcut.
+fn sends_on_enter(enabled: bool, shift: bool, meta: bool, ctrl: bool, composing: bool) -> bool {
+    !shift && !composing && (enabled || meta || ctrl)
+}
+
 fn initial_access() -> String {
     web_sys::window()
         .and_then(|window| window.local_storage().ok().flatten())
@@ -2934,6 +2947,8 @@ fn App() -> impl IntoView {
     // Server-side default for new sessions (`ui.default_preset`); separate from
     // `preset`, which is the mode of the session currently open.
     let default_preset = RwSignal::new(String::from("coding"));
+    // Enter sends by default; General can turn it into a plain newline.
+    let enter_to_send = RwSignal::new(true);
     let access = RwSignal::new(initial_access());
     let server_access = RwSignal::new(String::from("workspace_write"));
     let access_menu_open = RwSignal::new(false);
@@ -3203,12 +3218,30 @@ fn App() -> impl IntoView {
                     if PRESET_OPTIONS.iter().any(|option| option.key == config.default_preset) {
                         default_preset.set(config.default_preset.clone());
                     }
+                    enter_to_send.set(config.enter_to_send);
                     settings_ui_status.set(format!(
                         "language: {} · default: {}",
                         config.language, config.default_preset
                     ));
                 }
                 Err(error) => settings_ui_status.set(format!("error: {error}")),
+            }
+        });
+    };
+    let save_enter_to_send = move |enabled: bool| {
+        let token_value = token.get_untracked();
+        let status = settings_ui_status;
+        spawn_local(async move {
+            let body = serde_json::json!({"enter_to_send": enabled});
+            match post_json::<Value>("/v1/config/ui", &token_value, &body).await {
+                Ok(_) => {
+                    enter_to_send.set(enabled);
+                    status.set(format!(
+                        "Enter {}",
+                        if enabled { "sends" } else { "inserts a newline" }
+                    ));
+                }
+                Err(error) => status.set(format!("error: {error}")),
             }
         });
     };
@@ -3284,6 +3317,7 @@ fn App() -> impl IntoView {
                     default_preset,
                     preset,
                     current,
+                    enter_to_send,
                 );
             }
         });
@@ -3425,6 +3459,7 @@ fn App() -> impl IntoView {
                     default_preset,
                     preset,
                     current,
+                    enter_to_send,
                 );
             }
         });
@@ -3452,6 +3487,7 @@ fn App() -> impl IntoView {
                     default_preset,
                     preset,
                     current,
+                    enter_to_send,
                 );
                     }
                     if let Ok(data) =
@@ -4902,8 +4938,13 @@ fn App() -> impl IntoView {
                                 }
                             }
                             if event.key() == "Enter"
-                                && !event.shift_key()
-                                && !event.is_composing()
+                                && sends_on_enter(
+                                    enter_to_send.get_untracked(),
+                                    event.shift_key(),
+                                    event.meta_key(),
+                                    event.ctrl_key(),
+                                    event.is_composing(),
+                                )
                             {
                                 event.prevent_default();
                                 send();
@@ -5279,7 +5320,22 @@ fn App() -> impl IntoView {
                                     ><span class="switch-knob"></span></button>
                                     <span class="tool">"Applies to the next page load."</span>
                                 </div>
-                                <p class="tool">"Enter sends, Shift+Enter inserts a newline."</p>
+                                <div class="settings-field">
+                                    <span class="settings-field-label">"Enter"</span>
+                                    <button
+                                        type="button"
+                                        class="switch"
+                                        class:on=move || enter_to_send.get()
+                                        role="switch"
+                                        aria-checked=move || enter_to_send.get().to_string()
+                                        data-setting="enter-to-send"
+                                        title="Enter sends the message"
+                                        on:click=move |_| save_enter_to_send(!enter_to_send.get_untracked())
+                                    ><span class="switch-knob"></span></button>
+                                    <span class="tool">
+                                        "On: Enter sends, Shift+Enter is a newline. Off: Enter is a newline, Ctrl/Cmd+Enter sends."
+                                    </span>
+                                </div>
                             </div>
                         })}
                         {move || (settings_tab.get() == "presets").then(|| view! {
@@ -6082,6 +6138,20 @@ mod access_tests {
                 .find(|option| option.key == "auto_review")
                 .is_some_and(|option| option.experimental)
         );
+    }
+
+    #[test]
+    fn enter_submits_only_when_allowed() {
+        // Default: plain Enter sends, Shift+Enter is a newline.
+        assert!(sends_on_enter(true, false, false, false, false));
+        assert!(!sends_on_enter(true, true, false, false, false));
+        // Toggle off: plain Enter is a newline, Ctrl/Cmd+Enter still sends.
+        assert!(!sends_on_enter(false, false, false, false, false));
+        assert!(sends_on_enter(false, false, true, false, false));
+        assert!(sends_on_enter(false, false, false, true, false));
+        // IME composition and Shift never submit.
+        assert!(!sends_on_enter(true, false, false, false, true));
+        assert!(!sends_on_enter(false, true, true, true, false));
     }
 }
 

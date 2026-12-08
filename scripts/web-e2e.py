@@ -1099,6 +1099,124 @@ def run(args: argparse.Namespace) -> int:
         )
         check("language switches back without a reload", True)
 
+        # Enter-to-send: General owns the toggle; off makes Enter a newline and
+        # keeps Cmd/Ctrl+Enter as the shortcut.
+        evaluate(
+            smoke,
+            dt,
+            "document.querySelector('[data-setting=enter-to-send]')?.click()",
+        )
+        smoke.wait_until(
+            lambda: config_has("enter_to_send: false"),
+            timeout=STEP_TIMEOUT,
+            label="enter-to-send disabled",
+        )
+        evaluate(smoke, dt, "document.querySelector('.settings-close')?.click()")
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!document.querySelector('dialog.settings-dialog')"),
+            timeout=STEP_TIMEOUT,
+            label="settings closed for enter test",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const ta = document.querySelector('textarea');
+                const setter = Object.getOwnPropertyDescriptor(
+                    window.HTMLTextAreaElement.prototype, 'value').set;
+                setter.call(ta, 'enter keeps newline');
+                ta.dispatchEvent(new Event('input', {bubbles: true}));
+                ta.focus();
+                return document.activeElement === ta;
+            })()""",
+        )
+        dt.call("Input.dispatchKeyEvent", {
+            "type": "keyDown",
+            "key": "Enter",
+            "code": "Enter",
+            "windowsVirtualKeyCode": 13,
+            "nativeVirtualKeyCode": 13,
+        })
+        dt.call("Input.dispatchKeyEvent", {
+            "type": "keyUp",
+            "key": "Enter",
+            "code": "Enter",
+            "windowsVirtualKeyCode": 13,
+            "nativeVirtualKeyCode": 13,
+        })
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "document.querySelector('textarea')?.value.includes('enter keeps newline')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="enter left the draft",
+        )
+        check(
+            "with the toggle off, Enter does not send",
+            evaluate(
+                smoke,
+                dt,
+                "!document.querySelector('#messages')?.textContent.includes('enter keeps newline')",
+            )
+            is True,
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const ta = document.querySelector('textarea');
+                const setter = Object.getOwnPropertyDescriptor(
+                    window.HTMLTextAreaElement.prototype, 'value').set;
+                setter.call(ta, '');
+                ta.dispatchEvent(new Event('input', {bubbles: true}));
+                return true;
+            })()""",
+        )
+        # Reopen General and restore the default before the preset flow.
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const button = [...document.querySelectorAll('header button')]
+                    .find(b => b.textContent.trim() === 'Settings');
+                button.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('dialog.settings-dialog')"),
+            timeout=STEP_TIMEOUT,
+            label="settings reopened for enter test",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const tab = [...document.querySelectorAll('.settings-nav button')]
+                    .find(b => b.textContent.trim() === 'General');
+                tab.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('[data-setting=enter-to-send]')"),
+            timeout=STEP_TIMEOUT,
+            label="general settings for enter test",
+        )
+        evaluate(
+            smoke,
+            dt,
+            "document.querySelector('[data-setting=enter-to-send]')?.click()",
+        )
+        smoke.wait_until(
+            lambda: config_has("enter_to_send: true"),
+            timeout=STEP_TIMEOUT,
+            label="enter-to-send restored",
+        )
+        check("the enter toggle round-trips through config.yaml", True)
+
         # Agent presets: four roles, one server-side default for new sessions.
         evaluate(
             smoke,
