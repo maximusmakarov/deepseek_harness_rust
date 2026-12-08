@@ -54,6 +54,22 @@
         "responses": {"200": {"description": "Stored UI settings"}, "400": {"description": "Invalid language/preset or empty body"}}
       }
     },
+    "/v1/plugins/installed": {
+      "get": {
+        "summary": "Installed Cordis plugins with their npm package and manifest version",
+        "responses": {"200": {"description": "Installed plugin list"}}
+      }
+    },
+    "/v1/plugins/update": {
+      "post": {
+        "summary": "Update one plugin through the npm resolver (keeps its alias)",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}}}
+        },
+        "responses": {"200": {"description": "Update output and resolved version"}, "404": {"description": "Unknown plugin"}}
+      }
+    },
     "/v1/sessions": {
       "get": {
         "summary": "List sessions",

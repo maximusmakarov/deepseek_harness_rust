@@ -535,6 +535,18 @@ async fn rejects_invalid_plugin_info_names() {
 #[tokio::test]
 async fn lists_installed_cordis_plugins() {
     let dir = tempfile::tempdir().expect("tempdir");
+    let install = dir.path().join("cordis/packages/demo");
+    std::fs::create_dir_all(install.join("node_modules/demo-plugin")).expect("dirs");
+    std::fs::write(
+        install.join("package.json"),
+        r#"{"name":"demo","private":true,"dependencies":{"demo-plugin":"^1.0.0"}}"#,
+    )
+    .expect("wrapper");
+    std::fs::write(
+        install.join("node_modules/demo-plugin/package.json"),
+        r#"{"name":"demo-plugin","version":"1.4.2"}"#,
+    )
+    .expect("package");
     let app = router(state(dir.path()));
     let (status, body) = call(
         &app,
@@ -547,6 +559,32 @@ async fn lists_installed_cordis_plugins() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["plugins"][0]["name"], "demo");
     assert_eq!(body["plugins"][0]["enabled"], true);
+    assert_eq!(body["plugins"][0]["package"], "demo-plugin", "{body}");
+    assert_eq!(body["plugins"][0]["version"], "1.4.2", "{body}");
+}
+
+#[tokio::test]
+async fn plugin_update_rejects_unknown_and_unsafe_names() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/v1/plugins/update",
+        Some("test-token"),
+        Body::from(json!({"name": "ghost"}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/v1/plugins/update",
+        Some("test-token"),
+        Body::from(json!({"name": "../escape"}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

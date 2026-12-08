@@ -3306,3 +3306,20 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   (+4: четыре роли в списке, default-бейдж `coding`, запись `plan` и перенос
   бейджа, после reload composer показывает Plan), fmt/clippy; `dist`, binary,
   OpenAPI/CONFIG/API/SERVER обновлены.
+
+## Раунд 195 — версии и обновления плагинов (08.12.2026)
+
+- `/v1/plugins/installed` теперь отдаёт `package`/`version`: wrapper
+  `package.json` → dependency → `node_modules/<pkg>/package.json`; каталог
+  профиле-зависимый (`packages[/profile]/<name>`), имя валидируется от
+  traversal, файловые плагины дают `null`.
+- Новый `POST /v1/plugins/update {name}`: проверяет имя и наличие плагина в
+  конфиге (400/404), запускает `plugin npm update <name>` (alias сохраняется,
+  это не reinstall) и возвращает output + новый version/package.
+- Plugins → Installed: карточка показывает `package vX.Y.Z`; кнопка
+  **Check for updates** опрашивает npm info по каждому package и показывает
+  Up to date / Update to X / Update check failed; **Update** вызывает новый
+  endpoint, обновляет список и live-статусы. Ошибка сети не блокирует список.
+- Проверки: server http **34** (+version из манифеста, update 404/400), web
+  **48** (+4 `update_state`), e2e **72/72** (+2: seeded `demo` с v1.4.2 и
+  кнопка проверки), fmt/clippy; OpenAPI/API обновлены, `dist`/binary.

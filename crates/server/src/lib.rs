@@ -689,6 +689,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/v1/plugins/toggle", post(toggle_plugin))
         .route("/v1/plugins/remove", post(remove_plugin))
+        .route("/v1/plugins/update", post(update_plugin))
         .route("/v1/workspace/file", get(workspace_file))
         .route("/v1/sessions", get(list_sessions).post(create_session))
         .route("/v1/sessions/{id}", get(get_session))
@@ -1623,20 +1624,124 @@ async fn installed_plugins(
     authorize_service(&state, &headers)?;
     // Prefer the live supervisor: it also knows plugins added or toggled while
     // the server was running (the config watcher reconciles them).
-    let plugins: Vec<Value> = match state.config.plugins.as_ref() {
+    let entries: Vec<(String, bool)> = match state.config.plugins.as_ref() {
         Some(manager) => manager
             .statuses()
             .into_iter()
-            .map(|plugin| json!({"name": plugin.name, "enabled": plugin.enabled}))
+            .map(|plugin| (plugin.name, plugin.enabled))
             .collect(),
-        None => state
-            .config
-            .cordis_plugins
-            .iter()
-            .map(|(name, enabled)| json!({"name": name, "enabled": enabled}))
-            .collect(),
+        None => state.config.cordis_plugins.clone(),
     };
+    let plugins: Vec<Value> = entries
+        .into_iter()
+        .map(|(name, enabled)| {
+            installed_plugin_json(&state.config.home, &state.config.profile, &name, enabled)
+        })
+        .collect();
     Ok(Json(json!({"plugins": plugins})))
+}
+
+/// The installed view of one plugin: the wrapper manifest carries the npm
+/// package name, and that package's own `package.json` carries the version.
+/// File plugins have neither, so both fields stay null.
+fn installed_plugin_json(
+    home: &std::path::Path,
+    profile: &str,
+    name: &str,
+    enabled: bool,
+) -> Value {
+    let manifest = plugin_manifest(home, profile, name);
+    json!({
+        "name": name,
+        "enabled": enabled,
+        "package": manifest.as_ref().map(|(package, _)| package.clone()),
+        "version": manifest.map(|(_, version)| version),
+    })
+}
+
+fn plugin_install_dir(
+    home: &std::path::Path,
+    profile: &str,
+    name: &str,
+) -> Option<std::path::PathBuf> {
+    if name.is_empty()
+        || name.starts_with('/')
+        || name.contains('\\')
+        || name
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return None;
+    }
+    let packages = home.join("cordis").join("packages");
+    Some(if profile == "default" {
+        packages.join(name)
+    } else {
+        packages.join(profile).join(name)
+    })
+}
+
+/// Reads `(package, version)` from an npm-installed plugin: the wrapper
+/// package.json lists exactly one dependency and the installed copy next to it
+/// owns the concrete version.
+fn plugin_manifest(home: &std::path::Path, profile: &str, name: &str) -> Option<(String, String)> {
+    let dir = plugin_install_dir(home, profile, name)?;
+    let body = std::fs::read_to_string(dir.join("package.json")).ok()?;
+    let value: Value = serde_json::from_str(&body).ok()?;
+    let dependencies = value.get("dependencies")?.as_object()?;
+    for package in dependencies.keys() {
+        let manifest = dir.join("node_modules").join(package).join("package.json");
+        let Ok(body) = std::fs::read_to_string(manifest) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&body) else {
+            continue;
+        };
+        if let Some(version) = value.get("version").and_then(Value::as_str) {
+            return Some((package.clone(), version.to_owned()));
+        }
+    }
+    None
+}
+
+fn plugin_configured(state: &AppState, name: &str) -> bool {
+    read_user_config(&state.config.home)["plugins"]["cordis"]
+        .as_array()
+        .is_some_and(|list| {
+            list.iter()
+                .any(|plugin| plugin["name"].as_str() == Some(name))
+        })
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdatePlugin {
+    name: String,
+}
+
+/// Updates one plugin through the same resolver `plugin npm update` uses: it
+/// keeps aliases intact, unlike re-installing the package name.
+async fn update_plugin(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<UpdatePlugin>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize_service(&state, &headers)?;
+    if !valid_plugin_name(&body.name)
+        || plugin_install_dir(&state.config.home, &state.config.profile, &body.name).is_none()
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if !plugin_configured(&state, &body.name) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let Json(mut value) = run_plugin_cli(&state, &["plugin", "npm", "update", &body.name]).await?;
+    if let Some((package, version)) =
+        plugin_manifest(&state.config.home, &state.config.profile, &body.name)
+    {
+        value["package"] = json!(package);
+        value["version"] = json!(version);
+    }
+    Ok(Json(value))
 }
 
 #[derive(Debug, Deserialize)]

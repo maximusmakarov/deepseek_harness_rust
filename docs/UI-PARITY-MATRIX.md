@@ -55,7 +55,7 @@
 | Appearance | `ui-theme` | theme переехал в General (раунд 193) | — | 7 |
 | Models | `ui-settings-models` | [models.rs](../crates/web/src/models.rs) | функционально близко, нужен новый shell | 5 |
 | Web search | `ui-settings-web-search` | простая форма | стилизация | 5 |
-| Plugins | `ui-plugin-manager`/`ui-plugin-market` | текст + переход в Plugins | не в скоупе паритета, только shell | 5 |
+| Plugins | `ui-plugin-manager`/`ui-plugin-market` | Installed: версия из манифеста, on-demand проверка обновлений через npm info, Update через `plugin npm update` (раунд 195) | нет рыночного каталога обновлений и авто-проверки | 7 |
 | Onboarding | `ui-settings-account`/welcome | [onboarding.rs](../crates/web/src/onboarding.rs) | стилизация под shell | 5 |
 | Theme | `ui-theme` | `data-theme` + localStorage | перейти на `data-ds-dark-theme` + совместимость | 1 |
 | Icons | `ui-primitives` (204 `Icon*`) | текст/эмодзи | нужен Leptos `Icon` с SVG-путями | 1 |

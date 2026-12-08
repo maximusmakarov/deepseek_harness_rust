@@ -26,9 +26,10 @@ dshr serve --bind 127.0.0.1 --port 55678
 | GET | `/v1/plugins/reviews` | `?name=` | `{average,count,reviews}` или `{plugins:{name:{average,count,reviews}}}` |
 | POST | `/v1/plugins/review` | `{name,rating,text}` | `{ok,average,count}` (локальный отзыв ≤2000) |
 | POST | `/v1/plugins/install` | `{name}` | `{ok, output}` — запускает `plugin npm add` (bearer-token) |
-| GET | `/v1/plugins/installed` | — | `{plugins: [{name, enabled}]}` |
+| GET | `/v1/plugins/installed` | — | `{plugins: [{name, enabled, package, version}]}` (`package`/`version` — из манифеста npm-пакета; `null` для файловых плагинов) |
 | POST | `/v1/plugins/toggle` | `{name, enabled}` | `{ok, output}` (enable/disable) |
 | POST | `/v1/plugins/remove` | `{name}` | `{ok, output}` |
+| POST | `/v1/plugins/update` | `{name}` | `{ok, output, package?, version?}` — `plugin npm update <name>` (сохраняет alias; неизвестный плагин → 404) |
 | GET | `/v1/config/model` | — | `{provider, active_provider, model, base_url, routes, note}` (`active_provider` — живой адаптер) |
 | POST | `/v1/config/model` | `{provider, model, base_url?, reasoning_effort?}` | `{ok, restart_required: false, applied, active_provider, apply_error, provider, model}` (пишет user-слой `config.yaml`, 0600; ключи не принимает; reload — сразу) |
 | GET | `/v1/config/ui` | — | `{language, credential_onboarding, default_preset}` (`ui.*` из user-слоя) |

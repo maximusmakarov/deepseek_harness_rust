@@ -279,6 +279,20 @@ def run(args: argparse.Namespace) -> int:
             failures.append(label)
 
     try:
+        # One npm-installed Cordis plugin so the Installed tab has a real
+        # manifest version; the entry is a no-op sidecar plugin.
+        plugin_store = home / "cordis" / "packages" / "desktop" / "demo"
+        (plugin_store / "node_modules" / "demo-plugin").mkdir(parents=True)
+        (plugin_store / "package.json").write_text(json.dumps({
+            "name": "demo",
+            "private": True,
+            "dependencies": {"demo-plugin": "^1.0.0"},
+        }))
+        (plugin_store / "node_modules" / "demo-plugin" / "package.json").write_text(
+            json.dumps({"name": "demo-plugin", "version": "1.4.2"})
+        )
+        (workspace / "demo-plugin").mkdir()
+        (workspace / "demo-plugin" / "index.js").write_text("export function apply() {}\n")
         # The harness asserts English labels across the shell and the Models
         # tab, so the smoke home pins the UI language instead of inheriting the
         # product default (`ru`).
@@ -289,6 +303,11 @@ def run(args: argparse.Namespace) -> int:
             "  name: deepseek-flash\n"
             "ui:\n"
             "  language: en\n"
+            "plugins:\n"
+            "  cordis:\n"
+            "    - name: demo\n"
+            "      entry: demo-plugin/index.js\n"
+            "      enabled: true\n"
         )
         smoke_server = start_serve(binary, home, workspace, serve_port, cassette)
         model_server, models_url = start_model_endpoint()
@@ -317,6 +336,71 @@ def run(args: argparse.Namespace) -> int:
         check(
             "empty conversation shows the hero",
             evaluate(smoke, dt, "!!document.querySelector('.empty-hero')") is True,
+        )
+
+        # Plugins → Installed shows the manifest version of the seeded plugin;
+        # the registry check is on demand (no network in this test).
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const button = [...document.querySelectorAll('.sidebar-actions button')]
+                    .find(b => b.textContent.trim() === 'Plugins');
+                if (!button) return false;
+                button.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('dialog.plugins-dialog')"),
+            timeout=STEP_TIMEOUT,
+            label="plugins dialog",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const tab = [...document.querySelectorAll('.plugins-tabs button')]
+                    .find(b => b.textContent.trim() === 'Installed');
+                if (!tab) return false;
+                tab.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.plugin-installed')"),
+            timeout=STEP_TIMEOUT,
+            label="installed plugins",
+        )
+        installed_card = evaluate(
+            smoke,
+            dt,
+            "document.querySelector('.plugin-installed[data-plugin=\\\"demo\\\"]')?.innerText || ''",
+        )
+        installed_version = evaluate(
+            smoke,
+            dt,
+            "document.querySelector('.plugin-installed[data-plugin=\\\"demo\\\"] .plugin-version')?.dataset.version || ''",
+        )
+        check(
+            "installed plugin shows its package and manifest version",
+            "demo-plugin v1.4.2" in installed_card and installed_version == "1.4.2",
+            installed_card,
+        )
+        check(
+            "the installed tab offers an on-demand update check",
+            evaluate(
+                smoke,
+                dt,
+                "!!document.querySelector('.plugin-check-updates')",
+            )
+            is True,
+        )
+        evaluate(smoke, dt, "document.querySelector('.plugins-close')?.click()")
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!document.querySelector('dialog.plugins-dialog')"),
+            timeout=STEP_TIMEOUT,
+            label="plugins dialog closed",
         )
         smoke.wait_until(
             lambda: evaluate(

@@ -303,6 +303,44 @@ struct PackagesResponse {
 struct InstalledPlugin {
     name: String,
     enabled: bool,
+    /// npm package behind the alias and its installed version; both are null
+    /// for file plugins.
+    #[serde(default)]
+    package: Option<String>,
+    #[serde(default)]
+    version: Option<String>,
+}
+
+/// Latest registry version of one installed plugin (empty when the check
+/// failed, with the error kept for the card).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct PluginUpdate {
+    latest: String,
+    error: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum UpdateState {
+    Unknown,
+    Current,
+    Available(String),
+    Failed,
+}
+
+/// What an installed card may say about updates. `Unknown` means the user has
+/// not run the registry check yet, so the card stays quiet.
+fn update_state(installed: &str, update: Option<&PluginUpdate>) -> UpdateState {
+    let Some(update) = update else {
+        return UpdateState::Unknown;
+    };
+    if !update.error.is_empty() {
+        return UpdateState::Failed;
+    }
+    if update.latest.is_empty() || update.latest == installed {
+        UpdateState::Current
+    } else {
+        UpdateState::Available(update.latest.clone())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -2850,6 +2888,9 @@ fn App() -> impl IntoView {
     let plugin_query = RwSignal::new(String::new());
     let plugin_hits = RwSignal::new(Vec::<PackageHit>::new());
     let installed_plugins = RwSignal::new(Vec::<InstalledPlugin>::new());
+    // Registry check results, keyed by plugin alias; empty until the user asks.
+    let plugin_updates = RwSignal::new(BTreeMap::<String, PluginUpdate>::new());
+    let checking_updates = RwSignal::new(false);
     let featured = RwSignal::new(Vec::<PackageHit>::new());
     let ratings = RwSignal::new(BTreeMap::<String, u8>::new());
     let reviews = RwSignal::new(BTreeMap::<String, ReviewSummary>::new());
@@ -3955,6 +3996,91 @@ fn App() -> impl IntoView {
                     plugin_info.set(Some(info));
                 }
                 Err(error) => plugin_status.set(format!("info error: {error}")),
+            }
+        });
+    };
+
+    let check_updates = move || {
+        let token_value = token.get_untracked();
+        let plugins = installed_plugins.get_untracked();
+        let status = plugin_status;
+        plugin_updates.set(BTreeMap::new());
+        checking_updates.set(true);
+        spawn_local(async move {
+            let mut checked = 0usize;
+            let mut found = BTreeMap::new();
+            for plugin in plugins {
+                let Some(package) = plugin.package.clone() else {
+                    continue;
+                };
+                let encoded = js_sys::encode_uri_component(&package);
+                let url = format!("/v1/plugins/info?name={encoded}");
+                match get_json::<PluginInfoView>(&url, &token_value).await {
+                    Ok(info) => {
+                        found.insert(
+                            plugin.name.clone(),
+                            PluginUpdate {
+                                latest: info.version,
+                                error: String::new(),
+                            },
+                        );
+                        checked += 1;
+                    }
+                    Err(error) => {
+                        found.insert(
+                            plugin.name.clone(),
+                            PluginUpdate {
+                                latest: String::new(),
+                                error: error.to_string(),
+                            },
+                        );
+                    }
+                }
+            }
+            plugin_updates.set(found);
+            checking_updates.set(false);
+            status.set(format!("checked {checked} plugin update(s)"));
+        });
+    };
+
+    let update_plugin = move |name: String| {
+        let token_value = token.get_untracked();
+        plugin_status.set(format!("updating {name}…"));
+        spawn_local(async move {
+            let body = serde_json::json!({"name": name.clone()});
+            match post_json::<Value>("/v1/plugins/update", &token_value, &body).await {
+                Ok(value) => {
+                    let ok = value["ok"].as_bool().unwrap_or(false);
+                    let version = value["version"].as_str().unwrap_or_default().to_owned();
+                    if ok {
+                        plugin_status.set(if version.is_empty() {
+                            format!("updated {name}")
+                        } else {
+                            format!("updated {name} to v{version}")
+                        });
+                    } else {
+                        plugin_status.set(format!(
+                            "update failed: {}",
+                            value["output"].as_str().unwrap_or_default()
+                        ));
+                    }
+                    plugin_updates.update(|map| {
+                        map.remove(&name);
+                    });
+                    refresh_plugin_views(
+                        token_value.clone(),
+                        live_plugins,
+                        clients,
+                        registry_frames,
+                        slots,
+                    );
+                    if let Ok(installed) =
+                        get_json::<InstalledResponse>("/v1/plugins/installed", &token_value).await
+                    {
+                        installed_plugins.set(installed.plugins);
+                    }
+                }
+                Err(error) => plugin_status.set(format!("update error: {error}")),
             }
         });
     };
@@ -5266,7 +5392,15 @@ fn App() -> impl IntoView {
                     })}
                     {move || (plugins_tab.get() == "installed").then(|| view! {
                         <div class="plugins-group">
-                            <h4 class="plugins-group-title">"Installed plugins"</h4>
+                            <div class="plugins-group-head">
+                                <h4 class="plugins-group-title">"Installed plugins"</h4>
+                                <button
+                                    class="plugin-check-updates"
+                                    disabled=move || checking_updates.get()
+                                        || installed_plugins.get().iter().all(|plugin| plugin.package.is_none())
+                                    on:click=move |_| check_updates()
+                                >{move || if checking_updates.get() { "Checking…" } else { "Check for updates" }}</button>
+                            </div>
                             <Show when=move || !installed_plugins.get().is_empty() fallback=|| view! {
                                 <p class="plugins-empty">"No Cordis plugins installed."</p>
                             }>
@@ -5279,6 +5413,17 @@ fn App() -> impl IntoView {
                                             let state_name = plugin.name.clone();
                                             let toggle_name = plugin.name.clone();
                                             let remove_name = plugin.name.clone();
+                                            let update_name = plugin.name.clone();
+                                            let update_version = plugin.version.clone().unwrap_or_default();
+                                            let version = plugin.version.clone().unwrap_or_default();
+                                            let package = plugin.package.clone().unwrap_or_default();
+                                            let version_label = if version.is_empty() {
+                                                "version unknown".to_owned()
+                                            } else if package.is_empty() {
+                                                format!("v{version}")
+                                            } else {
+                                                format!("{package} v{version}")
+                                            };
                                             let enabled = plugin.enabled;
                                             let state = move || {
                                                 let live = live_plugins.get().into_iter()
@@ -5296,11 +5441,12 @@ fn App() -> impl IntoView {
                                                 }
                                             };
                                             view! {
-                                                <article class="plugin-card plugin-installed">
+                                                <article class="plugin-card plugin-installed" data-plugin=name.clone()>
                                                     <div class="plugin-card-head">
                                                         <div class="plugin-art"><Icon name="plugins" /></div>
                                                         <div class="plugin-card-copy">
-                                                            <h4>{name}</h4>
+                                                            <h4>{name.clone()}</h4>
+                                                            <p class="plugin-version" data-version=version.clone()>{version_label}</p>
                                                             <p>{state}</p>
                                                         </div>
                                                         <button
@@ -5316,6 +5462,27 @@ fn App() -> impl IntoView {
                                                         ><span class="switch-knob"></span></button>
                                                     </div>
                                                     <div class="plugin-card-actions">
+                                                        {move || {
+                                                            let installed = update_version.clone();
+                                                            match update_state(&installed, plugin_updates.get().get(&update_name)) {
+                                                                UpdateState::Available(latest) => {
+                                                                    let target = update_name.clone();
+                                                                    view! {
+                                                                        <button
+                                                                            class="primary"
+                                                                            on:click=move |_| update_plugin(target.clone())
+                                                                        >{format!("Update to {latest}")}</button>
+                                                                    }.into_any()
+                                                                }
+                                                                UpdateState::Current => view! {
+                                                                    <span class="plugin-update-note">"Up to date"</span>
+                                                                }.into_any(),
+                                                                UpdateState::Failed => view! {
+                                                                    <span class="plugin-update-note error">"Update check failed"</span>
+                                                                }.into_any(),
+                                                                UpdateState::Unknown => ().into_any(),
+                                                            }
+                                                        }}
                                                         <button on:click=move |_| plugin_action(
                                                             "/v1/plugins/remove",
                                                             serde_json::json!({"name": remove_name.clone()}),
@@ -5742,5 +5909,44 @@ mod account_tests {
         assert_eq!(or_dash(""), "—");
         assert_eq!(or_dash("   "), "—");
         assert_eq!(or_dash("/Users/me/.dshr"), "/Users/me/.dshr");
+    }
+}
+
+#[cfg(test)]
+mod plugin_update_tests {
+    use super::*;
+
+    fn update(latest: &str) -> PluginUpdate {
+        PluginUpdate {
+            latest: latest.to_owned(),
+            error: String::new(),
+        }
+    }
+
+    #[test]
+    fn an_unchecked_plugin_stays_quiet() {
+        assert_eq!(update_state("1.4.2", None), UpdateState::Unknown);
+    }
+
+    #[test]
+    fn a_matching_or_older_registry_version_is_current() {
+        assert_eq!(update_state("1.4.2", Some(&update("1.4.2"))), UpdateState::Current);
+    }
+
+    #[test]
+    fn a_newer_registry_version_offers_the_update() {
+        assert_eq!(
+            update_state("1.4.2", Some(&update("1.5.0"))),
+            UpdateState::Available("1.5.0".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_failed_check_is_reported_and_never_offers_an_update() {
+        let failed = PluginUpdate {
+            latest: String::new(),
+            error: "network".to_owned(),
+        };
+        assert_eq!(update_state("1.4.2", Some(&failed)), UpdateState::Failed);
     }
 }
