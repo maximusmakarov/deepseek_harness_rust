@@ -9,13 +9,16 @@ AppFrame-сетка, sidebar, icons). Снято при 1440×900 с пусто�
 `dshr-chat-1440-dark.png` — Phase 3 start: markdown-ответ (heading, bold,
 inline code, list), composer-карточка, turn-мета в шапке.
 
-`dshr-settings-1440-dark.png` — Phase 5: settings overlay с nav,
-Connection-формой и footer.
+`dshr-settings-1440-dark.png` — DSH-style settings shell: 800×800, rail 188px,
+иконки разделов, header-close.
+
+`dshr-settings-builtin-plugins-1440-dark.png` — Built-in plugins section с
+тумблерами установленных плагинов.
 
 `dshr-settings-models-1440-dark.png` — Models внутри нового overlay.
 
-`dshr-plugins-1440-dark.png` — Plugins dialog после фикса alias-переменных
-(непрозрачная поверхность, читаемый текст, внутренний скролл).
+`dshr-plugins-1440-dark.png` — DSH-style Plugins page: Discover/Installed/
+Built-in tabs, карточки, поиск и переключатели.
 
 Эталонные скриншоты DSH снимаются вручную по чек-листу
 [UI-PARITY-MATRIX](../../UI-PARITY-MATRIX.md) и кладутся рядом с префиксом

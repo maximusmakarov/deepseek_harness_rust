@@ -273,3 +273,228 @@ dialog.settings-dialog .models-add .row {
   background: var(--dsw-specific-input-major);
   color: var(--dsw-alias-label-primary);
 }
+
+/* ---- DSH settings shell geometry (800x800, 188px rail) ---------------- */
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: var(--dsw-alias-bg-mask-1);
+  backdrop-filter: var(--dsw-mask-blur, blur(2px));
+}
+
+dialog.settings-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 1001;
+  display: grid;
+  grid-template-columns: 188px minmax(0, 1fr);
+  grid-template-rows: 54px minmax(0, 1fr);
+  grid-template-areas:
+    'title header'
+    'nav options';
+  width: 800px;
+  height: min(800px, calc(100vh - 48px));
+  max-width: calc(100vw - 48px);
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--dsw-radius-panel);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: var(--dsw-elevation-prominent, 0 24px 64px rgb(0 0 0 / 28%));
+}
+
+dialog.settings-dialog > h3 {
+  grid-area: title;
+  height: auto;
+  margin: 0;
+  padding: 22px 12px 8px 24px;
+  border: 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+dialog.settings-dialog > .settings-close {
+  grid-area: header;
+  align-self: start;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: 14px 14px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+}
+
+dialog.settings-dialog > .settings-close span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+dialog.settings-dialog > .settings-close:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+dialog.settings-dialog > .settings {
+  display: contents;
+}
+
+dialog.settings-dialog .settings-nav {
+  grid-area: nav;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px 0;
+  overflow-y: auto;
+  border: 0;
+  background: transparent;
+}
+
+dialog.settings-dialog .settings-nav button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 40px;
+  padding: 9px 16px 9px 12px;
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+  text-align: left;
+}
+
+dialog.settings-dialog .settings-nav button .icon {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+}
+
+dialog.settings-dialog .settings-nav button:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+dialog.settings-dialog .settings-nav button.active {
+  background: var(--dsw-specific-sidebar-nav-item-active);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 400;
+}
+
+dialog.settings-dialog .settings-nav button.active .icon {
+  color: var(--dsw-alias-label-primary);
+}
+
+dialog.settings-dialog .settings-body {
+  grid-area: options;
+  min-width: 0;
+  padding: 22px 28px 24px 10px;
+  overflow-y: auto;
+  background: transparent;
+}
+
+dialog.settings-dialog .settings-section h4 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 26px;
+}
+
+dialog.settings-dialog .settings-section > .tool {
+  margin: 0 0 14px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 13px;
+}
+
+@media (max-width: 767px) {
+  dialog.settings-dialog {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 54px auto minmax(0, 1fr);
+    grid-template-areas:
+      'title'
+      'nav'
+      'options';
+    width: 100vw;
+    height: 100vh;
+    max-width: 100vw;
+    border-radius: 0;
+  }
+
+  dialog.settings-dialog .settings-nav {
+    flex-direction: row;
+    gap: 4px;
+    padding: 0 12px 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  }
+
+  dialog.settings-dialog .settings-nav button {
+    flex: none;
+    width: auto;
+    height: 36px;
+    padding: 6px 10px;
+  }
+
+  dialog.settings-dialog .settings-body {
+    padding: 16px;
+  }
+}
+
+.settings-plugin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.settings-plugin-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.settings-plugin-row > .icon {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.settings-plugin-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-plugin-copy strong {
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-plugin-copy span {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+}

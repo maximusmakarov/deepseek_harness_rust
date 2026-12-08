@@ -3109,3 +3109,18 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Baseline: `docs/screenshots/ui/dshr-plugins-1440-dark.png`.
 - Проверки: web 40, server http 29, web-e2e 41/41, plugin-smoke **98/98**
   (+opaque surface check), clippy/fmt; `dist` пересобран.
+
+## Раунд 181 — settings/plugins как в DSH (08.12.2026)
+
+- Settings shell приведён к reference-геометрии: 800×min(800, vh−48), rail
+  188px, radius panel 28, mask, title/close в header, nav-иконки, активная
+  ячейка 40px/r12; на <768px — fullscreen с горизонтальным rail.
+- Plugins из raw-диалога стал страницей с DSH-структурой: заголовок/intro,
+  tabs **Discover / Installed / Built-in**, поиск, карточки пакетов (install/
+  info/review), карточки установленных с Switch, client panels с Open/Reload,
+  Built-in — tools; слоты `plugins.add`/`plugins.detail` сохранены.
+- Settings → Built-in plugins получил список установленных плагинов с теми же
+  Switch-тумблерами.
+- Baselines: settings, settings-builtin-plugins, plugins.
+- Проверки: web 40, web-e2e 41/41, plugin-smoke **99/99** (+3 tabs),
+  clippy/fmt; `dist` пересобран.

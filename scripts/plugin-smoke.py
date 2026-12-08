@@ -2520,6 +2520,10 @@ def run(args: argparse.Namespace) -> int:
             })()"""
         )
         check("Plugins dialog has an opaque themed surface", dialog_surface is True)
+        tabs = shell.eval(
+            "document.querySelectorAll('dialog.plugins-dialog .plugins-tabs button').length"
+        )
+        check("Plugins page exposes Discover, Installed and Built-in tabs", tabs == 3)
         wait_frame_text(debug_port, "region:plugins.detail", "regions", "plugins.detail.actions")
         check("Plugins mounts the plugins.detail frame", True)
         # Real plugins that use the primitives shim (notify: Tag/Icon rows,

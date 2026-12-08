@@ -19,6 +19,10 @@ pub fn Icon(name: &'static str) -> impl IntoView {
         "chevron-right" => "m7 4 4 4-4 4",
         "chevron-down" => "m4 6 4 4 4-4",
         "send" => "M3 8h9M9 4l4 4-4 4",
+        "x" => "m4 4 8 8M12 4l-8 8",
+        "search" => "M7 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10ZM10.5 10.5 14 14",
+        "data" => "M3 3h10v10H3zM3 6h10M6 6v7",
+        "link" => "M6.5 9.5 9.5 6.5M5 11a3 3 0 0 1 0-4l2-2a3 3 0 0 1 4 0M11 5a3 3 0 0 1 0 4l-2 2a3 3 0 0 1-4 0",
         _ => "M8 2v12M2 8h12",
     };
     view! {

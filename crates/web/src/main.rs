@@ -2210,6 +2210,42 @@ fn ChatTurnTail(turn: usize, seq: usize, message_id: String) -> impl IntoView {
 }
 
 #[component]
+fn PackageCard(
+    package: PackageHit,
+    average: f64,
+    count: usize,
+    on_install: Callback<String>,
+    on_info: Callback<String>,
+    on_review: Callback<String>,
+) -> impl IntoView {
+    let name = package.name.clone();
+    let install_name = name.clone();
+    let info_name = name.clone();
+    let review_name = name.clone();
+    let category = package.category.clone();
+    view! {
+        <article class="plugin-card">
+            <div class="plugin-card-head">
+                <div class="plugin-art"><Icon name="plugins" /></div>
+                <div class="plugin-card-copy">
+                    <h4>{package.name.clone()}</h4>
+                    <p>{package.description.clone()}</p>
+                </div>
+            </div>
+            <div class="plugin-card-meta">
+                {(!category.is_empty()).then(|| view! { <span class="plugin-tag">{category}</span> })}
+                <span class="plugin-rating">{format!("★ {average:.1} ({count})")}</span>
+            </div>
+            <div class="plugin-card-actions">
+                <button class="primary" on:click=move |_| on_install.run(install_name.clone())>"Install"</button>
+                <button on:click=move |_| on_info.run(info_name.clone())>"Info"</button>
+                <button on:click=move |_| on_review.run(review_name.clone())>"Review"</button>
+            </div>
+        </article>
+    }
+}
+
+#[component]
 fn App() -> impl IntoView {
     let token = RwSignal::new(initial_token());
     let status = RwSignal::new(String::from("offline"));
@@ -2227,6 +2263,7 @@ fn App() -> impl IntoView {
     let answer = RwSignal::new(String::new());
     let tools = RwSignal::new(Vec::<ToolInfo>::new());
     let plugins_open = RwSignal::new(false);
+    let plugins_tab = RwSignal::new("discover".to_string());
     let plugin_query = RwSignal::new(String::new());
     let plugin_hits = RwSignal::new(Vec::<PackageHit>::new());
     let installed_plugins = RwSignal::new(Vec::<InstalledPlugin>::new());
@@ -3162,26 +3199,6 @@ fn App() -> impl IntoView {
         });
     };
 
-    let rate_plugin = move |name: String, rating: u8| {
-        let token_value = token.get_untracked();
-        plugin_status.set(format!("rating {name}: {rating}/5"));
-        spawn_local(async move {
-            let body = serde_json::json!({"name": name, "rating": rating});
-            if let Ok(request) = with_auth(
-                gloo_net::http::Request::post("/v1/plugins/rate"),
-                &token_value,
-            )
-            .header("Content-Type", "application/json")
-                .body(body.to_string())
-            {
-                let _ = request.send().await;
-                ratings.update(|map| {
-                    map.insert(name, rating);
-                });
-            }
-        });
-    };
-
     let plugin_action = move |path: &'static str, body: serde_json::Value| {
         let token_value = token.get_untracked();
         plugin_status.set("working…".into());
@@ -3233,6 +3250,17 @@ fn App() -> impl IntoView {
             }
         });
     };
+
+    let install_cb = Callback::new(move |name: String| install_package(name));
+    let info_cb = Callback::new(move |name: String| show_info(name));
+    let review_cb = Callback::new(move |name: String| write_review(name));
+    let shown_packages = Memo::new(move |_| {
+        if plugin_query.get().trim().is_empty() {
+            featured.get()
+        } else {
+            plugin_hits.get()
+        }
+    });
 
     let cancel = move || {
         let Some(session) = current.get_untracked() else {
@@ -3629,31 +3657,37 @@ fn App() -> impl IntoView {
         <SlotRegion region="shell.overlay" />
         <RegistryFrames registry_frames=registry_frames clients=clients />
         {move || settings_open.get().then(|| view! {
-            <dialog open class="settings-dialog">
+            <div class="modal-mask" on:click=move |_| settings_open.set(false)></div>
+            <dialog open class="settings-dialog" aria-modal="true">
                 <SlotRegion region="settings.icon" />
                 <h3>"Settings"</h3>
+                <button
+                    class="settings-close"
+                    title="Close settings"
+                    on:click=move |_| settings_open.set(false)
+                ><Icon name="x" /><span>"Close"</span></button>
                 <div class="settings">
                     <nav class="settings-nav">
                         <button
                             class:active=move || settings_tab.get() == "connection"
                             on:click=move |_| { settings_tab.set("connection".into()); load_server(); }
-                        >"Connection"</button>
+                        ><Icon name="link" /><span>"Connection"</span></button>
                         <button
                             class:active=move || settings_tab.get() == "appearance"
                             on:click=move |_| settings_tab.set("appearance".into())
-                        >"Appearance"</button>
+                        ><Icon name="sun" /><span>"Appearance"</span></button>
                         <button
                             class:active=move || settings_tab.get() == "models"
                             on:click=move |_| settings_tab.set("models".into())
-                        >"Models"</button>
+                        ><Icon name="data" /><span>"Models"</span></button>
                         <button
                             class:active=move || settings_tab.get() == "search"
                             on:click=move |_| { settings_tab.set("search".into()); load_search(); }
-                        >"Web search"</button>
+                        ><Icon name="search" /><span>"Web search"</span></button>
                         <button
                             class:active=move || settings_tab.get() == "plugins"
                             on:click=move |_| settings_tab.set("plugins".into())
-                        >"Plugins"</button>
+                        ><Icon name="plugins" /><span>"Built-in plugins"</span></button>
 
                     </nav>
                     <div class="settings-body">
@@ -3715,8 +3749,39 @@ fn App() -> impl IntoView {
 
                         {move || (settings_tab.get() == "plugins").then(|| view! {
                             <div class="settings-section">
-                                <h4>"Plugins"</h4>
-                                <p class="tool">"Установка, включение и оценки Cordis-плагинов — в разделе Plugins."</p>
+                                <h4>"Built-in plugins"</h4>
+                                <p class="tool">"Inspect the plugins this deployment ships. Configure or install more on the Plugins page."</p>
+                                <div class="settings-plugin-list">
+                                    <For
+                                        each=move || installed_plugins.get()
+                                        key=|plugin| plugin.name.clone()
+                                        children=move |plugin| {
+                                            let name = plugin.name.clone();
+                                            let toggle_name = plugin.name.clone();
+                                            let enabled = plugin.enabled;
+                                            view! {
+                                                <div class="settings-plugin-row">
+                                                    <Icon name="plugins" />
+                                                    <div class="settings-plugin-copy">
+                                                        <strong>{name}</strong>
+                                                        <span>{if enabled { "Enabled" } else { "Disabled" }}</span>
+                                                    </div>
+                                                    <button
+                                                        class="switch"
+                                                        class:on=enabled
+                                                        role="switch"
+                                                        aria-checked=enabled.to_string()
+                                                        title=if enabled { "Disable plugin" } else { "Enable plugin" }
+                                                        on:click=move |_| plugin_action(
+                                                            "/v1/plugins/toggle",
+                                                            serde_json::json!({"name": toggle_name.clone(), "enabled": !enabled}),
+                                                        )
+                                                    ><span class="switch-knob"></span></button>
+                                                </div>
+                                            }
+                                        }
+                                    />
+                                </div>
                                 <div class="row">
                                     <button on:click=move |_| { settings_open.set(false); plugins_open.set(true); }>"Open Plugins"</button>
                                 </div>
@@ -3728,9 +3793,6 @@ fn App() -> impl IntoView {
                         />
                         <SlotRegion region="settings.action" />
                     </div>
-                </div>
-                <div class="row">
-                    <button on:click=move |_| settings_open.set(false)>"Close"</button>
                 </div>
             </dialog>
         })}
@@ -3759,151 +3821,205 @@ fn App() -> impl IntoView {
             }
         })}
         {move || plugins_open.get().then(|| view! {
-            <dialog open class="plugins-dialog">
-                <h3>"Plugins"</h3>
-                <div class="row">
-                    <input
-                        placeholder="Search npm (cordis)…"
-                        prop:value=move || plugin_query.get()
-                        on:input=move |event| plugin_query.set(event_target_value(&event))
-                    />
-                    <button on:click=move |_| search_plugins()>"Search"</button>
-                    <button on:click=move |_| plugins_open.set(false)>"Close"</button>
-                </div>
-                <SlotRegion region="plugins.add" />
-                <p>{move || plugin_status.get()}</p>
-                <h4>"Featured"</h4>
-                <ul>
-                    {move || featured.get().into_iter().map(|package| {
-                        let install_name = package.name.clone();
-                        let info_name = package.name.clone();
-                        let review_name = package.name.clone();
-                        view! {
-                            <li>
-                                {format!(
-                                    "{} — {}{} · ★{:.1} ({})",
-                                    package.name,
-                                    if package.category.is_empty() {
-                                        String::new()
-                                    } else {
-                                        format!("[{}] ", package.category)
-                                    },
-                                    package.description,
-                                    reviews
-                                        .get()
-                                        .get(&package.name)
-                                        .map(|summary| summary.average)
-                                        .unwrap_or(0.0),
-                                    reviews
-                                        .get()
-                                        .get(&package.name)
-                                        .map(|summary| summary.count)
-                                        .unwrap_or(0),
-                                )}
-                                <button on:click=move |_| install_package(install_name.clone())>"Install"</button>
-                                <button on:click=move |_| show_info(info_name.clone())>"Info"</button>
-                                <button on:click=move |_| write_review(review_name.clone())>"Review"</button>
-                                {(1..=5).map(|rating| {
-                                    let rate_name = package.name.clone();
-                                    view! {
-                                        <button on:click=move |_| rate_plugin(rate_name.clone(), rating)>{rating.to_string()}</button>
-                                    }
-                                }).collect_view()}
-                            </li>
-                        }
-                    }).collect_view()}
-                </ul>
-                <h4>"Cordis plugins"</h4>
-                <ul>
-                    {move || installed_plugins.get().into_iter().map(|plugin| {
-                        let name = plugin.name.clone();
-                        let toggle_name = plugin.name.clone();
-                        let remove_name = plugin.name.clone();
-                        let enabled = plugin.enabled;
-                        view! {
-                            <li>
-                                {format!("{} ({})", plugin.name, if enabled { "enabled" } else { "disabled" })}
-                                <button on:click=move |_| plugin_action(
-                                    "/v1/plugins/toggle",
-                                    serde_json::json!({"name": toggle_name.clone(), "enabled": !enabled}),
-                                )>{if enabled { "Disable" } else { "Enable" }}</button>
-                                <button on:click=move |_| plugin_action(
-                                    "/v1/plugins/remove",
-                                    serde_json::json!({"name": remove_name.clone()}),
-                                )>"Remove"</button>
-                                {name}
-                            </li>
-                        }
-                    }).collect_view()}
-                </ul>
-                <h4>"Plugin panels"</h4>
-                <ul>
-                    {move || clients.get().into_iter().map(|client| {
-                        let open = client.clone();
-                        let reload_name = client.name.clone();
-                        let state = live_plugins
-                            .get()
-                            .into_iter()
-                            .find(|plugin| plugin.name == client.name)
-                            .map(|plugin| {
-                                if plugin.running {
-                                    format!(
-                                        "running · {} tool(s) · gen {}",
-                                        plugin.tools.len(),
-                                        plugin.generation,
-                                    )
-                                } else {
-                                    plugin
-                                        .error
-                                        .clone()
-                                        .unwrap_or_else(|| "stopped".into())
+            <div class="modal-mask" on:click=move |_| plugins_open.set(false)></div>
+            <dialog open class="plugins-dialog" aria-modal="true">
+                <header class="plugins-head">
+                    <div>
+                        <h3>"Plugins"</h3>
+                        <p>"Extend dshr with Cordis plugins, MCP tools and client panels."</p>
+                    </div>
+                    <button
+                        class="plugins-close"
+                        title="Close plugins"
+                        on:click=move |_| plugins_open.set(false)
+                    ><Icon name="x" /><span>"Close"</span></button>
+                </header>
+                <div class="plugins-toolbar">
+                    <div class="plugins-tabs" role="tablist">
+                        {[
+                            ("discover", "Discover"),
+                            ("installed", "Installed"),
+                            ("builtin", "Built-in"),
+                        ].into_iter().map(|(id, label)| {
+                            let selected_id = id.to_string();
+                            let click_id = selected_id.clone();
+                            view! {
+                                <button
+                                    role="tab"
+                                    class:active=move || plugins_tab.get() == selected_id
+                                    on:click=move |_| plugins_tab.set(click_id.clone())
+                                >{label}</button>
+                            }
+                        }).collect_view()}
+                    </div>
+                    <div class="plugins-search">
+                        <input
+                            placeholder="Search plugins…"
+                            prop:value=move || plugin_query.get()
+                            on:input=move |event| plugin_query.set(event_target_value(&event))
+                            on:keydown=move |event: web_sys::KeyboardEvent| {
+                                if event.key() == "Enter" {
+                                    event.prevent_default();
+                                    search_plugins();
                                 }
-                            })
-                            .unwrap_or_else(|| "not attached".into());
-                        let package = client.package.clone().unwrap_or_default();
-                        view! {
-                            <li>
-                                {format!(
-                                    "{} ({} → {}, {}) · {}",
-                                    client.name,
-                                    package,
-                                    client.entry,
-                                    client.bundle,
-                                    state,
-                                )}
-                                <button on:click=move |_| open_panel(open.clone())>"Open"</button>
-                                <button on:click=move |_| reload_plugin(reload_name.clone())>"Reload"</button>
-                            </li>
-                        }
-                    }).collect_view()}
-                </ul>
-                <h4>"Installed tools"</h4>
-                <ul>
-                    {move || tools.get().into_iter().map(|tool| view! {
-                        <li>{format!("{} — {}", tool.name, tool.description)}</li>
-                    }).collect_view()}
-                </ul>
-                <SlotRegion region="plugins.detail" />
-                <h4>"npm packages"</h4>
-                <ul>
-                    {move || plugin_hits.get().into_iter().map(|package| {
-                        let install_name = package.name.clone();
-                        let info_name = package.name.clone();
-                        view! {
-                            <li>
-                                {format!(
-                                    "{}@{} — {} · dshr plugin npm add {}",
-                                    package.name,
-                                    package.version,
-                                    package.description,
-                                    package.name,
-                                )}
-                                <button on:click=move |_| install_package(install_name.clone())>"Install"</button>
-                                <button on:click=move |_| show_info(info_name.clone())>"Info"</button>
-                            </li>
-                        }
-                    }).collect_view()}
-                </ul>
+                            }
+                        />
+                        <button on:click=move |_| search_plugins()>"Search"</button>
+                        <SlotRegion region="plugins.add" />
+                    </div>
+                </div>
+                <p class="plugins-status">{move || plugin_status.get()}</p>
+                <div class="plugins-body">
+                    {move || (plugins_tab.get() == "discover").then(|| view! {
+                        <div class="plugins-group">
+                            <h4 class="plugins-group-title">
+                                {move || if plugin_query.get().trim().is_empty() { "Featured" } else { "Search results" }}
+                            </h4>
+                            <Show when=move || !shown_packages.get().is_empty() fallback=|| view! {
+                                <p class="plugins-empty">"No plugins found."</p>
+                            }>
+                                <div class="plugins-grid">
+                                    <For
+                                        each=move || shown_packages.get()
+                                        key=|package| package.name.clone()
+                                        children=move |package| {
+                                            let review = reviews
+                                                .get()
+                                                .get(&package.name)
+                                                .map(|summary| (summary.average, summary.count))
+                                                .unwrap_or((0.0, 0));
+                                            view! {
+                                                <PackageCard
+                                                    package=package
+                                                    average=review.0
+                                                    count=review.1
+                                                    on_install=install_cb
+                                                    on_info=info_cb
+                                                    on_review=review_cb
+                                                />
+                                            }
+                                        }
+                                    />
+                                </div>
+                            </Show>
+                        </div>
+                    })}
+                    {move || (plugins_tab.get() == "installed").then(|| view! {
+                        <div class="plugins-group">
+                            <h4 class="plugins-group-title">"Installed plugins"</h4>
+                            <Show when=move || !installed_plugins.get().is_empty() fallback=|| view! {
+                                <p class="plugins-empty">"No Cordis plugins installed."</p>
+                            }>
+                                <div class="plugins-grid">
+                                    <For
+                                        each=move || installed_plugins.get()
+                                        key=|plugin| plugin.name.clone()
+                                        children=move |plugin| {
+                                            let name = plugin.name.clone();
+                                            let state_name = plugin.name.clone();
+                                            let toggle_name = plugin.name.clone();
+                                            let remove_name = plugin.name.clone();
+                                            let enabled = plugin.enabled;
+                                            let state = move || {
+                                                let live = live_plugins.get().into_iter()
+                                                    .find(|item| item.name == state_name);
+                                                match live {
+                                                    Some(item) if item.running => format!(
+                                                        "Running · {} tool(s) · generation {}",
+                                                        item.tools.len(),
+                                                        item.generation,
+                                                    ),
+                                                    Some(item) => item.error
+                                                        .clone()
+                                                        .unwrap_or_else(|| "Stopped".into()),
+                                                    None => "Not running".into(),
+                                                }
+                                            };
+                                            view! {
+                                                <article class="plugin-card plugin-installed">
+                                                    <div class="plugin-card-head">
+                                                        <div class="plugin-art"><Icon name="plugins" /></div>
+                                                        <div class="plugin-card-copy">
+                                                            <h4>{name}</h4>
+                                                            <p>{state}</p>
+                                                        </div>
+                                                        <button
+                                                            class="switch"
+                                                            class:on=enabled
+                                                            role="switch"
+                                                            aria-checked=enabled.to_string()
+                                                            title=if enabled { "Disable plugin" } else { "Enable plugin" }
+                                                            on:click=move |_| plugin_action(
+                                                                "/v1/plugins/toggle",
+                                                                serde_json::json!({"name": toggle_name.clone(), "enabled": !enabled}),
+                                                            )
+                                                        ><span class="switch-knob"></span></button>
+                                                    </div>
+                                                    <div class="plugin-card-actions">
+                                                        <button on:click=move |_| plugin_action(
+                                                            "/v1/plugins/remove",
+                                                            serde_json::json!({"name": remove_name.clone()}),
+                                                        )>"Remove"</button>
+                                                    </div>
+                                                </article>
+                                            }
+                                        }
+                                    />
+                                </div>
+                            </Show>
+                        </div>
+                    })}
+                    {move || (plugins_tab.get() == "builtin").then(|| view! {
+                        <div class="plugins-group">
+                            <h4 class="plugins-group-title">"Client panels"</h4>
+                            <Show when=move || !clients.get().is_empty() fallback=|| view! {
+                                <p class="plugins-empty">"No client panels are mounted."</p>
+                            }>
+                                <div class="plugins-grid">
+                                    <For
+                                        each=move || clients.get()
+                                        key=|client| client.name.clone()
+                                        children=move |client| {
+                                            let open_client = client.clone();
+                                            let reload_name = client.name.clone();
+                                            let package = client.package.clone().unwrap_or_default();
+                                            let bundle = client.bundle.clone();
+                                            view! {
+                                                <article class="plugin-card">
+                                                    <div class="plugin-card-head">
+                                                        <div class="plugin-art"><Icon name="plugins" /></div>
+                                                        <div class="plugin-card-copy">
+                                                            <h4>{client.name.clone()}</h4>
+                                                            <p>{format!("{package} · {bundle}")}</p>
+                                                        </div>
+                                                    </div>
+                                                    <div class="plugin-card-actions">
+                                                        <button class="primary" on:click=move |_| open_panel(open_client.clone())>"Open"</button>
+                                                        <button on:click=move |_| reload_plugin(reload_name.clone())>"Reload"</button>
+                                                    </div>
+                                                </article>
+                                            }
+                                        }
+                                    />
+                                </div>
+                            </Show>
+                            <h4 class="plugins-group-title">"Agent tools"</h4>
+                            <div class="plugin-tool-list">
+                                <For
+                                    each=move || tools.get()
+                                    key=|tool| tool.name.clone()
+                                    children=move |tool| view! {
+                                        <div class="plugin-tool-row">
+                                            <strong>{tool.name}</strong>
+                                            <span>{tool.description}</span>
+                                        </div>
+                                    }
+                                />
+                            </div>
+                        </div>
+                    })}
+                    <SlotRegion region="plugins.detail" />
+                </div>
             </dialog>
         })}
         <PanelRegion
