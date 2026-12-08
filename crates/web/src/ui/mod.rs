@@ -2,6 +2,7 @@
 
 pub(crate) mod api;
 pub(crate) mod chat;
+pub(crate) mod chat_feed;
 pub(crate) mod chat_node;
 pub(crate) mod sidebar;
 pub(crate) mod slots;

@@ -65,6 +65,21 @@ pub(crate) struct ToolCallView {
 /// reference turn/node model. `kind` is the keyed `conversation.chat.node`
 /// renderer key (`user` / `assistant-step`), so a plugin that registers that key
 /// replaces the built-in row.
+/// One rendered chat row: which node, plus whether it closes its turn.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ChatRow {
+    /// Session the row belongs to; part of the key, so a switch remounts rows.
+    pub session: String,
+    pub index: usize,
+    /// Node key (`turn:seq`), the other half of the render key.
+    pub key: String,
+    pub turn: usize,
+    pub seq: usize,
+    pub message_id: String,
+    /// The node ends its turn, so the turn tail renders after it.
+    pub tail: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ChatNode {
     pub(crate) key: String,

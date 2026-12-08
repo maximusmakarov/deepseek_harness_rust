@@ -4,8 +4,8 @@ mod ui;
 
 use models::ModelsSettings;
 use onboarding::Onboarding;
-use ui::chat::{ChatNode, build_chat_nodes};
-use ui::chat_node::{ChatNodeRow, ChatTurnTail};
+use ui::chat::{ChatNode, ChatRow, build_chat_nodes};
+use ui::chat_feed::chat_feed;
 use ui::api::*;
 use ui::events::*;
 use ui::health::*;
@@ -1737,15 +1737,15 @@ fn App() -> impl IntoView {
                 .get(index + 1)
                 .map(|next| next.turn != node.turn)
                 .unwrap_or(true);
-            rows.push((
-                session.clone(),
+            rows.push(ChatRow {
+                session: session.clone(),
                 index,
-                node.key.clone(),
-                node.turn,
-                node.seq,
-                node.message_id.clone(),
+                key: node.key.clone(),
+                turn: node.turn,
+                seq: node.seq,
+                message_id: node.message_id.clone(),
                 tail,
-            ));
+            });
         }
         rows
     };
@@ -1879,45 +1879,7 @@ fn App() -> impl IntoView {
                         </div>
                         <SlotRegion region="conversation.header" />
                     </div>
-                    <div
-                        id="messages"
-                        on:scroll=move |event: web_sys::Event| {
-                            if let Some(target) = event
-                                .current_target()
-                                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-                            {
-                                let distance = target.scroll_height()
-                                    - target.scroll_top()
-                                    - target.client_height();
-                                at_bottom.set(distance < 120);
-                            }
-                        }
-                    >
-                    {move || current.get().is_none().then(|| view! {
-                        <div class="empty-hero">
-                            <h2>"What can I help you with?"</h2>
-                            <p>"Ask anything, or start a new session from the sidebar."</p>
-                        </div>
-                    })}
-                    <SlotRegion
-                        region="chat.flow"
-                        occurrence="flow".to_string()
-                        context="{}".to_string()
-                    />
-                    <For
-                        each=node_rows
-                        key=|row| (row.0.clone(), row.2.clone())
-                        children=move |row| {
-                            let (_, index, _, turn, seq, message_id, tail) = row;
-                            view! {
-                                <ChatNodeRow index=index />
-                                {tail.then(|| view! {
-                                    <ChatTurnTail turn=turn seq=seq message_id=message_id />
-                                })}
-                            }
-                        }
-                    />
-                </div>
+                    {chat_feed(node_rows, current, at_bottom)}
                 {move || {
                     let items = queue.get();
                     if items.is_empty() {

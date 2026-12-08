@@ -4042,3 +4042,19 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   `cargo check` без предупреждений, корневой fmt зелёный.
 - Остаток: чат-скролл (лента, «Load older», turn-tail), composer, диалоги
   Settings/Plugins, `session_matches`.
+
+## Раунд 236 — P3: чат-лента вынесена из `App`
+
+- Разбиение `App` продолжается: `main.rs` 3702 → **3664** строки, новый
+  `crates/web/src/ui/chat_feed.rs` (62 строки).
+- В `ui/chat.rs` появился `ChatRow` (session, index, key, turn, seq,
+  message_id, tail) — строка ленты вместо безымянного 7-кортежа; `node_rows`
+  в `App` собирает `Vec<ChatRow>`.
+- `chat_feed(rows, current, at_bottom)` рендерит `#messages`: `on:scroll`
+  (пересчёт `at_bottom` по дистанции до низа), пустой hero, слот `chat.flow`,
+  `<For>` по строкам с `ChatNodeRow`/`ChatTurnTail`; ключ — `(session, key)`,
+  чтобы смена сессии перемонтировала ленту. Классы, селекторы и слоты не
+  менялись.
+- Проверки: web **59**, web-e2e **100/100** против пересобранного `dist`,
+  `cargo check` без предупреждений, корневой fmt зелёный.
+- Остаток: composer, queue-dock, диалоги Settings/Plugins, `session_matches`.
