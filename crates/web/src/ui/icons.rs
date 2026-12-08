@@ -30,6 +30,8 @@ pub fn Icon(name: &'static str) -> impl IntoView {
         "check" => "m3 8 3 3 7-7",
         "alert" => "M8 2 14 13H2L8 2ZM8 6v3M8 11.5v.2",
         "paperclip" => "M10.5 4.5 5 10a2.5 2.5 0 0 0 3.5 3.5l6-6a4 4 0 0 0-5.7-5.7l-6 6a5.5 5.5 0 0 0 7.8 7.8l4.4-4.4",
+        "queue" => "M2 4h12M2 8h12M2 12h7M12 11v4M10.5 13.5h3",
+        "checklist" => "M2.5 4l1 1 2-2M2.5 9l1 1 2-2M8 4h6M8 9h6M8 13h6",
         _ => "M8 2v12M2 8h12",
     };
     view! {

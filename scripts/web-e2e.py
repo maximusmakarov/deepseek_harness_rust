@@ -66,6 +66,33 @@ CASSETTE = {
             {"type": "text_delta", "text": "Edited the notes."},
             {"type": "done", "stop_reason": "end_turn"},
         ],
+        [
+            {"type": "start", "model": "deepseek-flash"},
+            {"type": "tool_use_start", "index": 0, "id": "call_3", "name": "bash"},
+            {"type": "tool_input_delta", "index": 0, "json": json.dumps({
+                "command": "sleep 0.2; echo queued"})},
+            {"type": "done", "stop_reason": "tool_use"},
+        ],
+        [
+            {"type": "start", "model": "deepseek-flash"},
+            {"type": "text_delta", "text": "Ran the queued command."},
+            {"type": "done", "stop_reason": "end_turn"},
+        ],
+        [
+            {"type": "start", "model": "deepseek-flash"},
+            {"type": "tool_use_start", "index": 0, "id": "call_4", "name": "todo"},
+            {"type": "tool_input_delta", "index": 0, "json": json.dumps({
+                "items": [
+                    {"content": "queue the follow-up", "status": "in_progress"},
+                    {"content": "drain after done", "status": "pending"},
+                ]})},
+            {"type": "done", "stop_reason": "tool_use"},
+        ],
+        [
+            {"type": "start", "model": "deepseek-flash"},
+            {"type": "text_delta", "text": "Planned the queue."},
+            {"type": "done", "stop_reason": "end_turn"},
+        ],
     ],
 }
 
@@ -1889,6 +1916,126 @@ def run(args: argparse.Namespace) -> int:
             ),
             timeout=STEP_TIMEOUT,
             label="second save after conflict",
+        )
+
+        # Queue dock: a follow-up typed while the running turn waits for tool
+        # approval sits in the local queue and is sent when that turn settles.
+        # The queued turn's cassette call runs `todo`, feeding the plan dock.
+        evaluate(smoke, dt, "document.querySelector('.settings-close')?.click()")
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!document.querySelector('dialog.settings-dialog')"),
+            timeout=STEP_TIMEOUT,
+            label="settings closed",
+        )
+        # The earlier live-refresh checks reloaded the page, so reopen the
+        # journaled session before driving the composer.
+        evaluate(smoke, dt, "document.querySelector('.session-row .session')?.click()")
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke, dt, "document.querySelectorAll('.chat-node.message').length >= 2"
+            ),
+            timeout=STEP_TIMEOUT,
+            label="session reopened",
+        )
+        send_prompt("queued first")
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "[...document.querySelectorAll('dialog h3')].some(h => h.textContent.includes('Approval'))",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="queue approval dialog",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const ta = document.querySelector('textarea');
+                const setter = Object.getOwnPropertyDescriptor(
+                    window.HTMLTextAreaElement.prototype, 'value').set;
+                setter.call(ta, 'queued second');
+                ta.dispatchEvent(new Event('input', {bubbles: true}));
+                document.querySelector('button[type=submit]').click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('[data-testid=queue-dock]')"),
+            timeout=STEP_TIMEOUT,
+            label="queue dock",
+        )
+        queued_state = json.loads(
+            evaluate(
+                smoke,
+                dt,
+                """(() => {
+                    const dock = document.querySelector('[data-testid=queue-dock]');
+                    return JSON.stringify({
+                        dock: dock ? dock.innerText : '',
+                        label: document.querySelector('button[type=submit]').textContent.trim(),
+                    });
+                })()""",
+            )
+        )
+        check(
+            "a follow-up submitted while a turn runs waits in the queue dock",
+            "queued second" in queued_state["dock"],
+            queued_state,
+        )
+        check(
+            "the send action becomes a queue action while a turn runs",
+            queued_state["label"] == "Queue",
+            queued_state,
+        )
+        evaluate(
+            smoke,
+            dt,
+            """[...document.querySelectorAll('dialog button')]
+                .find(b => b.textContent.trim() === 'Allow')?.click()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke, dt, "!document.querySelector('[data-testid=queue-dock]')"
+            ),
+            timeout=STEP_TIMEOUT,
+            label="queue drained",
+        )
+        users = evaluate(
+            smoke,
+            dt,
+            "[...document.querySelectorAll('.chat-node.message.user')].map(n => n.textContent).join('|')",
+        )
+        check("the queued message is sent after the running turn", "queued second" in users, users)
+        check("the running message keeps its own turn", "queued first" in users, users)
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('[data-testid=todo-panel]')"),
+            timeout=STEP_TIMEOUT,
+            label="plan dock",
+        )
+        evaluate(
+            smoke,
+            dt,
+            "document.querySelector('[data-testid=todo-panel] .todo-dock-head')?.click()",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "document.querySelector('.todo-dock-list')?.innerText.includes('drain after done')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="plan dock expanded",
+        )
+        todo_panel = evaluate(
+            smoke,
+            dt,
+            "(() => { const p = document.querySelector('[data-testid=todo-panel]'); return p ? p.innerText : ''; })()",
+        )
+        check(
+            "the plan dock lists the todo tool state",
+            "queue the follow-up" in todo_panel and "drain after done" in todo_panel,
+            todo_panel,
         )
 
         # The Models tab follows `ui.language`, so the same bundle rendered

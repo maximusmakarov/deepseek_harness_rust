@@ -1675,6 +1675,7 @@ fn connect_events(
     approval: RwSignal<Option<ApprovalInfo>>,
     question: RwSignal<Option<QuestionInfo>>,
     usage: RwSignal<UsageView>,
+    turns_finished: RwSignal<u32>,
 ) {
     let url = events_url(
         &format!("/v1/sessions/{session}/events"),
@@ -1737,6 +1738,7 @@ fn connect_events(
             "done" => {
                 streaming.set(false);
                 busy.set(false);
+                turns_finished.update(|count| *count += 1);
                 status.set("done".into());
                 if let Ok(report) = serde_json::from_value::<UsageView>(value["usage"].clone()) {
                     usage.update(|total| {
@@ -1771,6 +1773,7 @@ fn connect_events(
             "cancelled" => {
                 streaming.set(false);
                 busy.set(false);
+                turns_finished.update(|count| *count += 1);
                 status.set("cancelled".into());
                 nodes.update(|items| {
                     if let Some(last) = items.last_mut() {
@@ -1781,6 +1784,7 @@ fn connect_events(
             "error" => {
                 streaming.set(false);
                 busy.set(false);
+                turns_finished.update(|count| *count += 1);
                 let message = value["message"].as_str().unwrap_or("error");
                 status.set(format!("error: {message}"));
                 nodes.update(|items| {
@@ -2371,6 +2375,119 @@ fn read_image_files(
     }
 }
 
+/// One message held back while a turn is running. The shell queues locally
+/// because the server answers 409 to a turn started while one is active; the
+/// queue drains one item at a time when that turn settles.
+#[derive(Clone, PartialEq)]
+struct QueuedTurn {
+    id: u32,
+    text: String,
+    preset: String,
+    access: String,
+    attachments: Vec<UiAttachment>,
+}
+
+#[derive(Clone, PartialEq)]
+struct TodoItemView {
+    content: String,
+    status: String,
+}
+
+/// Latest plan from the transcript: the `todo` tool replaces the whole list on
+/// every call, so the last call's input is the current plan. A reload rebuilds
+/// the same calls from the session journal, so the panel survives navigation.
+fn current_todos(nodes: &[ChatNode]) -> Vec<TodoItemView> {
+    for node in nodes.iter().rev() {
+        for call in node.calls.iter().rev() {
+            if call.name != "todo" {
+                continue;
+            }
+            let Some(items) = call.input.get("items").and_then(Value::as_array) else {
+                continue;
+            };
+            return items
+                .iter()
+                .filter_map(|item| {
+                    Some(TodoItemView {
+                        content: item.get("content")?.as_str()?.to_owned(),
+                        status: item
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .unwrap_or("pending")
+                            .to_owned(),
+                    })
+                })
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+/// Starts one turn: the user node is projected immediately and the request is
+/// fired without waiting, so the composer is free for the next message.
+#[allow(clippy::too_many_arguments)]
+fn dispatch_turn(
+    session: String,
+    token: String,
+    preset: String,
+    access: String,
+    text: String,
+    attachments: Vec<UiAttachment>,
+    nodes: RwSignal<Vec<ChatNode>>,
+    busy: RwSignal<bool>,
+    streaming: RwSignal<bool>,
+    status: RwSignal<String>,
+) {
+    let images = attachments
+        .iter()
+        .map(|attachment| attachment.preview.clone())
+        .collect();
+    nodes.update(|items| {
+        let turn = items.iter().filter(|node| node.kind == "user").count() + 1;
+        let seq = items.len();
+        items.push(ChatNode {
+            key: format!("{turn}:{seq}"),
+            kind: "user".into(),
+            turn,
+            status: "settled".into(),
+            text: text.clone(),
+            reasoning: String::new(),
+            images,
+            calls: Vec::new(),
+            seq,
+            message_id: format!("m{seq}"),
+        });
+    });
+    busy.set(true);
+    streaming.set(false);
+    let attachment_values: Vec<Value> = attachments
+        .into_iter()
+        .map(|attachment| {
+            serde_json::json!({
+                "media_type": attachment.media_type,
+                "data": attachment.data,
+            })
+        })
+        .collect();
+    spawn_local(async move {
+        let result = post_json::<Value>(
+            &format!("/v1/sessions/{session}/turns"),
+            &token,
+            &serde_json::json!({
+                "prompt": text,
+                "preset": preset,
+                "access": access,
+                "attachments": attachment_values,
+            }),
+        )
+        .await;
+        if let Err(error) = result {
+            status.set(format!("error: {error}"));
+            busy.set(false);
+        }
+    });
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PresetOption {
     key: &'static str,
@@ -2616,6 +2733,12 @@ fn App() -> impl IntoView {
     let busy = RwSignal::new(false);
     let streaming = RwSignal::new(false);
     let at_bottom = RwSignal::new(true);
+    let queue = RwSignal::new(Vec::<QueuedTurn>::new());
+    let queue_next_id = RwSignal::new(1u32);
+    // Bumped on every settled turn (done/cancelled/error) so the queue drains
+    // exactly once per finished turn instead of polling the server.
+    let turns_finished = RwSignal::new(0u32);
+    let todo_collapsed = RwSignal::new(true);
     let approval = RwSignal::new(None::<ApprovalInfo>);
     let question = RwSignal::new(None::<QuestionInfo>);
     let answer = RwSignal::new(String::new());
@@ -3071,6 +3194,9 @@ fn App() -> impl IntoView {
     let open_session = move |id: String| {
         let value = token.get_untracked();
         current.set(Some(id.clone()));
+        // Queued messages belong to the conversation they were typed in; a
+        // switch drops them rather than replaying them into another session.
+        queue.set(Vec::new());
         nodes.set(Vec::new());
         streaming.set(false);
         approval.set(None);
@@ -3111,7 +3237,16 @@ fn App() -> impl IntoView {
             }
         });
         connect_events(
-            id, value, nodes, streaming, busy, status, approval, question, usage,
+            id,
+            value,
+            nodes,
+            streaming,
+            busy,
+            status,
+            approval,
+            question,
+            usage,
+            turns_finished,
         );
         broadcast_host_state();
     };
@@ -3131,6 +3266,7 @@ fn App() -> impl IntoView {
                     // appears after a refresh.
                     nodes.set(Vec::new());
                     streaming.set(false);
+                    queue.set(Vec::new());
                     approval.set(None);
                     usage.set(UsageView::default());
                     current.set(Some(id.clone()));
@@ -3146,6 +3282,7 @@ fn App() -> impl IntoView {
                         approval,
                         question,
                         usage,
+                        turns_finished,
                     );
                     refresh_sessions();
                 }
@@ -3160,59 +3297,74 @@ fn App() -> impl IntoView {
             return;
         };
         let value = prompt.get_untracked();
-        if value.trim().is_empty() {
+        let attachment_values = attachments.get_untracked();
+        if value.trim().is_empty() && attachment_values.is_empty() {
             return;
         }
         let token_value = token.get_untracked();
         let preset_value = preset.get_untracked();
         let access_value = access.get_untracked();
-        let attachment_values: Vec<serde_json::Value> = attachments
-            .get_untracked()
-            .into_iter()
-            .map(|attachment| serde_json::json!({
-                "media_type": attachment.media_type,
-                "data": attachment.data,
-            }))
-            .collect();
         prompt.set(String::new());
         attachments.set(Vec::new());
-        nodes.update(|items| {
-            let turn = items.iter().filter(|node| node.kind == "user").count() + 1;
-            let seq = items.len();
-            items.push(ChatNode {
-                key: format!("{turn}:{seq}"),
-                kind: "user".into(),
-                turn,
-                status: "settled".into(),
-                text: value.clone(),
-                reasoning: String::new(),
-                images: Vec::new(),
-                calls: Vec::new(),
-                seq,
-                message_id: format!("m{seq}"),
+        // A running turn owns the session (the server answers 409 otherwise), so
+        // the next message waits in the local queue and drains on `done`.
+        if busy.get_untracked() {
+            let id = queue_next_id.get_untracked();
+            queue_next_id.set(id + 1);
+            queue.update(|list| {
+                list.push(QueuedTurn {
+                    id,
+                    text: value,
+                    preset: preset_value,
+                    access: access_value,
+                    attachments: attachment_values,
+                });
             });
-        });
-        busy.set(true);
-        streaming.set(false);
-        let status = status;
-        spawn_local(async move {
-            let result = post_json::<Value>(
-                &format!("/v1/sessions/{session}/turns"),
-                &token_value,
-                &serde_json::json!({
-                    "prompt": value,
-                    "preset": preset_value,
-                    "access": access_value,
-                    "attachments": attachment_values,
-                }),
-            )
-            .await;
-            if let Err(error) = result {
-                status.set(format!("error: {error}"));
-                busy.set(false);
-            }
-        });
+            return;
+        }
+        dispatch_turn(
+            session,
+            token_value,
+            preset_value,
+            access_value,
+            value,
+            attachment_values,
+            nodes,
+            busy,
+            streaming,
+            status,
+        );
     };
+
+    // Drain one queued turn per finished turn. `turns_finished` is the edge, so
+    // a failed request does not spin the queue: only a settled turn advances it.
+    Effect::new(move |_| {
+        let _ = turns_finished.get();
+        let queued = queue.get();
+        let _ = current.get();
+        if busy.get() || queued.is_empty() {
+            return;
+        }
+        let Some(session) = current.get_untracked() else {
+            return;
+        };
+        let item = queued[0].clone();
+        queue.update(|list| {
+            list.remove(0);
+        });
+        dispatch_turn(
+            session,
+            token.get_untracked(),
+            item.preset,
+            item.access,
+            item.text,
+            item.attachments,
+            nodes,
+            busy,
+            streaming,
+            status,
+        );
+    });
 
     // One window listener for the whole page: every mounted plugin iframe —
     // the eager registry frame and the per-region slot frames — reports here.
@@ -3986,6 +4138,108 @@ fn App() -> impl IntoView {
                         }
                     />
                 </div>
+                {move || {
+                    let items = queue.get();
+                    if items.is_empty() {
+                        return None;
+                    }
+                    let count = items.len();
+                    Some(view! {
+                        <section class="queue-dock" data-testid="queue-dock" aria-label="Queued messages">
+                            <div class="queue-dock-head">
+                                <Icon name="queue" />
+                                <span class="queue-dock-title">{format!("Queued ({count})")}</span>
+                                <span class="queue-dock-note">"Sent when the current turn finishes"</span>
+                                <button
+                                    type="button"
+                                    class="queue-dock-clear"
+                                    on:click=move |_| queue.set(Vec::new())
+                                >"Clear"</button>
+                            </div>
+                            <ul class="queue-dock-list">
+                                {items.into_iter().map(|item| {
+                                    let id = item.id;
+                                    let preview = if item.text.trim().is_empty() {
+                                        "Image attachment".to_owned()
+                                    } else {
+                                        item.text.clone()
+                                    };
+                                    let mode = preset_label(&item.preset);
+                                    let images = item.attachments.len();
+                                    view! {
+                                        <li class="queue-dock-item" data-queue-id=id.to_string()>
+                                            <span class="queue-dock-mode">{mode}</span>
+                                            <span class="queue-dock-text">{preview}</span>
+                                            {(images > 0).then(|| view! {
+                                                <span class="queue-dock-files">{format!("{images} img")}</span>
+                                            })}
+                                            <button
+                                                type="button"
+                                                class="queue-dock-remove"
+                                                title="Remove queued message"
+                                                on:click=move |_| {
+                                                    queue.update(|list| list.retain(|entry| entry.id != id));
+                                                }
+                                            ><Icon name="x" /></button>
+                                        </li>
+                                    }
+                                }).collect_view()}
+                            </ul>
+                        </section>
+                    })
+                }}
+                {move || {
+                    let todos = current_todos(&nodes.get());
+                    if todos.is_empty() {
+                        return None;
+                    }
+                    let done = todos.iter().filter(|item| item.status == "completed").count();
+                    let active = todos.iter().filter(|item| item.status == "in_progress").count();
+                    let pending = todos.len() - done - active;
+                    let progress = [
+                        (done > 0).then(|| format!("{done} done")),
+                        (active > 0).then(|| format!("{active} active")),
+                        (pending > 0).then(|| format!("{pending} pending")),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                    let collapsed = todo_collapsed.get();
+                    Some(view! {
+                        <section class="todo-dock" data-testid="todo-panel" aria-label="Plan">
+                            <button
+                                type="button"
+                                class="todo-dock-head"
+                                aria-expanded=(!collapsed).to_string()
+                                on:click=move |_| todo_collapsed.update(|value| *value = !*value)
+                            >
+                                <Icon name="checklist" />
+                                <span class="todo-dock-title">"Plan"</span>
+                                <span class="todo-dock-progress">{progress}</span>
+                                <span class="todo-dock-chevron"><Icon name="chevron-down" /></span>
+                            </button>
+                            {(!collapsed).then(|| view! {
+                                <ul class="todo-dock-list">
+                                    {todos.into_iter().map(|item| {
+                                        let status = item.status.clone();
+                                        let label = match status.as_str() {
+                                            "completed" => "done",
+                                            "in_progress" => "in progress",
+                                            _ => "pending",
+                                        };
+                                        view! {
+                                            <li class="todo-dock-item" data-status=status>
+                                                <span class="todo-dock-dot" title=label></span>
+                                                <span class="todo-dock-content">{item.content}</span>
+                                            </li>
+                                        }
+                                    }).collect_view()}
+                                </ul>
+                            })}
+                        </section>
+                    })
+                }}
                 <form
                     on:submit=move |event| {
                         event.prevent_default();
@@ -4275,9 +4529,7 @@ fn App() -> impl IntoView {
                             let state = usage.get();
                             let window = context_window.get();
                             let used = state.last_input_tokens;
-                            if current.get().is_none() {
-                                return None;
-                            }
+                            current.get()?;
                             let percent = window
                                 .filter(|window| *window > 0)
                                 .map(|window| ((used as f64 / window as f64) * 100.0).min(100.0))
@@ -4351,7 +4603,10 @@ fn App() -> impl IntoView {
                             <span>{move || access_label(&access.get())}</span>
                             <Icon name="chevron-down" />
                         </button>
-                        <button type="submit" prop:disabled=move || busy.get()>"Send"</button>
+                        <button
+                            type="submit"
+                            title=move || if busy.get() { "Queue message" } else { "Send" }
+                        >{move || if busy.get() { "Queue" } else { "Send" }}</button>
                         <button type="button" on:click=move |_| cancel()>"Cancel"</button>
                         {move || {
                             let session_id = current.get();
@@ -5065,5 +5320,64 @@ mod session_feed_tests {
         assert_eq!(parsed.turns, 2);
         assert!(parse_session_feed(r#"{"type":"resync"}"#).is_none());
         assert!(parse_session_feed("not json").is_none());
+    }
+}
+
+#[cfg(test)]
+mod dock_tests {
+    use super::*;
+
+    fn todo_call(items: Value) -> ToolCallView {
+        ToolCallView {
+            id: "call-1".to_owned(),
+            name: "todo".to_owned(),
+            input: serde_json::json!({ "items": items }),
+            summary: String::new(),
+            ok: Some(true),
+            result: String::new(),
+        }
+    }
+
+    fn node_with(calls: Vec<ToolCallView>) -> ChatNode {
+        ChatNode {
+            calls,
+            ..ChatNode::placeholder(0)
+        }
+    }
+
+    #[test]
+    fn the_last_todo_call_wins() {
+        let first = node_with(vec![todo_call(serde_json::json!([
+            {"content": "old", "status": "pending"}
+        ]))]);
+        let second = node_with(vec![todo_call(serde_json::json!([
+            {"content": "read", "status": "completed"},
+            {"content": "write", "status": "in_progress"},
+            {"content": "verify", "status": "pending"}
+        ]))]);
+        let todos = current_todos(&[first, second]);
+        assert_eq!(todos.len(), 3);
+        assert_eq!(todos[0].content, "read");
+        assert_eq!(todos[1].status, "in_progress");
+    }
+
+    #[test]
+    fn a_malformed_or_missing_todo_input_keeps_the_previous_plan() {
+        let call = ToolCallView {
+            name: "todo".to_owned(),
+            input: Value::Null,
+            ..todo_call(serde_json::json!([]))
+        };
+        let todos = current_todos(&[node_with(vec![call])]);
+        assert!(todos.is_empty());
+
+        let other = ChatNode {
+            calls: vec![ToolCallView {
+                name: "bash".to_owned(),
+                ..todo_call(serde_json::json!([]))
+            }],
+            ..ChatNode::placeholder(1)
+        };
+        assert!(current_todos(&[other]).is_empty());
     }
 }

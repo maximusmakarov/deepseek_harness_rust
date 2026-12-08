@@ -43,6 +43,8 @@
 | Stats/usage | `chat/StatsPills`, `TurnUsagePanel`, `TurnNavigator` | нет | нет компонентов | 3 |
 | Turn tail | `chat/TurnTailNodeView` | `.turn-tail` + слоты | близко, нужна стилизация | 3 |
 | Composer | `conversation/InputBar`, `ContextMeter`, editor | `textarea` + row кнопок | нет карточки, toolbar, model picker, auto-resize | 4 |
+| Queue dock | `conversation/QueueDock` (`conversation.input.dock`) | `.queue-dock` над composer'ом (раунд 192) | нет переупорядочивания/редактирования очереди; очередь локальная, не durable | 7 |
+| Plan dock | `conversation/TodoPanel` (`conversation.input.dock`) | `.todo-dock` по последнему `todo`-вызову (раунд 192) | нет отдельного plan-mode preview | 7 |
 | Approval | `ui-approval` | модалка/строка в текущем shell | стиль/фокус/keyboard | 4 |
 | Question | `ui-user-questions` | текущий question UI | стиль/фокус | 4 |
 | Settings shell | `ui-settings`/`settings-shell` | `dialog.settings-dialog` | нет официального overlay/nav/cards | 5 |

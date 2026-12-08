@@ -388,3 +388,196 @@
   border-radius: 999px;
   background: var(--dsw-alias-state-business-primary);
 }
+
+/* Input docks: queued messages and the current plan sit above the composer
+   card, mirroring the reference `conversation.input.dock` region. */
+.queue-dock,
+.todo-dock {
+  width: min(100% - 32px, 952px);
+  margin: 0 auto 8px;
+  overflow: hidden;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-panel);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+
+.queue-dock-head,
+.todo-dock-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  cursor: default;
+}
+
+.todo-dock-head {
+  cursor: pointer;
+}
+
+.todo-dock-head:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.todo-dock-head .icon,
+.queue-dock-head .icon {
+  flex: none;
+}
+
+.queue-dock-title,
+.todo-dock-title {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.queue-dock-note,
+.todo-dock-progress {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+}
+
+.queue-dock-note {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-dock-progress {
+  flex: 1;
+}
+
+.queue-dock-clear {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+}
+
+.queue-dock-clear:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.queue-dock-list,
+.todo-dock-list {
+  margin: 0;
+  padding: 0 10px 6px;
+  list-style: none;
+}
+
+.queue-dock-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.queue-dock-mode {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.queue-dock-text {
+  flex: 1;
+  overflow: hidden;
+  color: var(--dsw-alias-label-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-dock-files {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+}
+
+.queue-dock-remove {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.queue-dock-remove:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.queue-dock-remove .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.todo-dock-list {
+  padding-bottom: 8px;
+}
+
+.todo-dock-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 2px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.todo-dock-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--dsw-alias-state-idle-primary);
+}
+
+.todo-dock-item[data-status="completed"] .todo-dock-dot {
+  background: var(--dsw-alias-state-success-primary);
+}
+
+.todo-dock-item[data-status="in_progress"] .todo-dock-dot {
+  background: var(--dsw-alias-state-warn-primary);
+}
+
+.todo-dock-item[data-status="completed"] .todo-dock-content {
+  color: var(--dsw-alias-label-tertiary);
+  text-decoration: line-through;
+}
+
+.todo-dock-chevron {
+  flex: none;
+  display: inline-flex;
+  color: var(--dsw-alias-label-tertiary);
+  transition: transform 0.15s ease;
+}
+
+.todo-dock-head[aria-expanded="false"] .todo-dock-chevron {
+  transform: rotate(180deg);
+}
