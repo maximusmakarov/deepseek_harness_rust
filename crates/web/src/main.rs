@@ -2406,8 +2406,21 @@ fn ChatTurnTail(turn: usize, seq: usize, message_id: String) -> impl IntoView {
     .to_string();
     let actions_owner = serde_json::json!({"messageId": message_id}).to_string();
     let context = serde_json::json!({"turn": turn, "seq": seq}).to_string();
+    let jump_label = format!("Turn {}", turn + 1);
     view! {
         <div class="turn-tail" data-turn-tail=turn.to_string()>
+            <button
+                class="turn-jump"
+                on:click=move |_| {
+                    let selector = format!("[data-turn=\"{turn}\"]");
+                    if let Some(element) = web_sys::window()
+                        .and_then(|window| window.document())
+                        .and_then(|document| document.query_selector(&selector).ok().flatten())
+                    {
+                        element.scroll_into_view();
+                    }
+                }
+            >{jump_label}</button>
             <SlotRegion
                 region="chat.turnTail"
                 occurrence=format!("tail-{turn}")

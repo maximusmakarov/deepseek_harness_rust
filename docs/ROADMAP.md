@@ -274,8 +274,8 @@ React-переписывания и C-full.
 | 0 | Референс, скриншоты, карта экранов | 🟡 матрица ✅; эталонные скриншоты DSH — вручную |
 | 1 | Токены, типографика, light/dark, иконки | ✅ официальные `--dsw-*`, AppFrame-база, icons; split — в Phase 2 |
 | 2 | Shell: layout, sidebar, header | ✅ grid/sidebar/header/collapse/mobile drawer/width drag/date grouping |
-| 3 | Чат: transcript, markdown, streaming | 🟡 markdown, tool diff, auto-follow, hero; reasoning/stats/turn nav — далее |
-| 4 | Tool cards, approvals, composer | 🟡 composer card, Enter/Shift+Enter, model picker, approval/question styling; context meter — далее |
+| 3 | Чат: transcript, markdown, streaming | ✅ markdown, tool diff, reasoning, hero, turn jump; usage — вне API |
+| 4 | Tool cards, approvals, composer | ✅ composer card, Enter, model picker, approval/question; context meter — вне API |
 | 5 | Settings shell и секции | ✅ overlay/nav/cards + Connection/Appearance/Models/Web search/Plugins |
 | 6 | Полировка, визуальный регресс, `dist` | 🟡 e2e `--screenshots`; финальные гейты — далее |
 

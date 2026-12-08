@@ -20,8 +20,8 @@ design tokens, shell-разметки и экранов в существующ�
 | 0. Референс/матрица | 🟡 [матрица](UI-PARITY-MATRIX.md) ✅; эталонные скриншоты DSH снимаются вручную (нужен токен/окно DSH) |
 | 1. Токены/темы/иконки | ✅ `tokens.css`, `data-ds-dark-theme`, `icons.rs`; механический split `main.rs` — в Phase 2 |
 | 2. AppFrame/sidebar/header | ✅ grid 280/56, sidebar, header, collapse, mobile drawer, width drag, date grouping, icons |
-| 3. Чат/markdown | 🟡 markdown, tool diff, auto-follow, empty hero; reasoning/stats/turn navigator — далее |
-| 4. Composer/tools/approval | 🟡 composer card, Enter/Shift+Enter, model picker, approval/question styling; context meter — далее |
+| 3. Чат/markdown | ✅ markdown, tool diff, reasoning, auto-follow, hero, turn jump; usage-статистика исключена (нет usage в API) |
+| 4. Composer/tools/approval | ✅ composer card, Enter/Shift+Enter, model picker, approval/question; context meter исключён (нет token-usage в API) |
 | 5. Settings | ✅ overlay/nav/cards + Connection/Appearance/Models/Web search/Plugins в новом shell |
 | 6. Полировка | 🟡 `--screenshots` для ручного visual review; финальные гейты — далее |
 

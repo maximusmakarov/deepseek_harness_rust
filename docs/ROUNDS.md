@@ -3030,3 +3030,16 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   возвращающая к последнему сообщению. Auto-follow при этом по-прежнему не
   дёргает пользователя, который читает историю.
 - Проверки: web 40, web-e2e **40/40**, `dist` пересобран.
+
+## Раунд 175 — UI parity A: turn jump, Phase 3/4 закрыты (08.12.2026)
+
+- Turn tail получил `turn-jump`: кнопка «Turn N» прокручивает к первому
+  узлу соответствующего turn через `[data-turn]` (`scroll_into_view`).
+- Phase 3 закрыт в доступном объёме: markdown, tool diff, reasoning,
+  auto-follow, hero, turn jump. Usage-статистика и turn usage panel исключены:
+  `SessionResponse`/`Message` не несут usage, а API по плану не меняем.
+- Phase 4 закрыт в доступном объёме: composer card, Enter/Shift+Enter, model
+  picker, approval/question. Context meter/queue исключены по той же причине
+  (нет token-usage в API).
+- Проверки: web 40, web-e2e **41/41** (+turn navigator), `dist` пересобран.
+  Остаток: Phase 6 — финальные гейты и полировка.

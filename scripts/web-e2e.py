@@ -466,6 +466,15 @@ def run(args: argparse.Namespace) -> int:
             label="streamed answer",
         )
         check("streamed answer is rendered", True)
+        check(
+            "turn tail exposes the turn navigator",
+            evaluate(
+                smoke,
+                dt,
+                "!!document.querySelector('.turn-tail .turn-jump')",
+            )
+            is True,
+        )
         capture_screenshot(dt, args.screenshots, "02-chat")
         check(
             "assistant answers render through markdown",
