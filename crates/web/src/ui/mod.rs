@@ -8,6 +8,7 @@ pub(crate) mod queue_dock;
 pub(crate) mod sidebar;
 pub(crate) mod slots;
 pub(crate) mod state;
+pub(crate) mod composer;
 pub(crate) mod events;
 pub(crate) mod health;
 pub(crate) mod icons;

@@ -4074,3 +4074,26 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   composer), `cargo check` без предупреждений, корневой fmt зелёный.
 - Остаток: composer (форма, вложения, чипы, отправка), todo-dock, диалоги
   Settings/Plugins, `session_matches`.
+
+## Раунд 238 — P3: composer вынесен из `App` (долг закрыт)
+
+- Последний срез разбиения `App`: `main.rs` 3559 → **3164** строки, новый
+  `crates/web/src/ui/composer.rs` (482 строки).
+- В модуль ушла вся форма composer'а: textarea с автоувеличением и
+  Enter-семантикой, полоса вложений с чипами и drag&drop, file-input, меню
+  режима (слэш-поиск + клавиатура) и доступа (включая full-access
+  подтверждение), селектор модели, счётчик контекста, кнопки Send/Queue и
+  Cancel, слоты `composer.actions`/`composer.chain`.
+- Модуль получает 20 сигналов (`prompt`, `attachments`, `attachment_note`,
+  `attachment_next_id`, `busy`, `preset`, `access`, `preset_menu_open`,
+  `access_menu_open`, `preset_index`, `server_access`, `full_access_confirm`,
+  `full_access_ack`, `visible_presets`, `slash_query`, `providers`,
+  `enter_to_send`, `active_model`, `token`, `status`, `usage`,
+  `context_window`) и три `Copy`-замыкания (`show_preset_menu`, `send`,
+  `cancel`, `save_permission`). Обработчики не переписывались — это тот же код
+  с теми же классами и `data-*`.
+- Долг `P3 UI: view-компоненты shell в main.rs` **закрыт**: `main.rs`
+  7092 → 3164 строки (−55%), в нём остались `main()`, композиция `App`,
+  `session_matches` и тесты.
+- Проверки: web **59**, web-e2e **100/100** против пересобранного `dist`,
+  `cargo check` без предупреждений, корневой fmt зелёный.
