@@ -4048,63 +4048,6 @@ fn attachment_label(name: &str, media_type: &str) -> String {
     }
 }
 
-fn is_text_attachment(media_type: &str, name: &str) -> bool {
-    if media_type.starts_with("text/")
-        || matches!(
-            media_type,
-            "application/json"
-                | "application/xml"
-                | "application/yaml"
-                | "application/x-yaml"
-                | "application/toml"
-                | "application/csv"
-                | "application/x-ndjson"
-        )
-    {
-        return true;
-    }
-    let extension = name
-        .rsplit('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    (media_type.is_empty() || media_type == "application/octet-stream")
-        && matches!(
-            extension.as_str(),
-            "txt"
-                | "text"
-                | "md"
-                | "markdown"
-                | "log"
-                | "json"
-                | "jsonl"
-                | "csv"
-                | "tsv"
-                | "xml"
-                | "yaml"
-                | "yml"
-                | "toml"
-                | "ini"
-                | "cfg"
-                | "conf"
-                | "rs"
-                | "py"
-                | "js"
-                | "ts"
-                | "tsx"
-                | "jsx"
-                | "go"
-                | "java"
-                | "rb"
-                | "sh"
-                | "zsh"
-                | "sql"
-                | "html"
-                | "css"
-                | "tex"
-        )
-}
-
 fn truncate_attachment_text(text: String) -> String {
     if text.chars().count() <= MAX_TEXT_ATTACHMENT_CHARS {
         return text;
@@ -4162,7 +4105,7 @@ async fn prepare_attachments(
             });
             continue;
         }
-        if is_text_attachment(&media_type, &name) {
+        if dshr_attachment::is_text(&media_type, &name) {
             let text = String::from_utf8(bytes).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
             prepared.push(PreparedAttachment::Text {
                 label,

@@ -3828,3 +3828,29 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   `serve` + `/v1/plugins/status` (running, маршруты), conformance для market
   (`install_code 0`, `mount_code 0`), fmt/clippy, smoke 99/99.
 - Доки: CONFORMANCE (строка матрицы и вывод), TECH-DEBT (строка).
+
+## Раунд 226 — P3: мелкая дубликация после ревью 200
+
+- Долг `P3 UI/тесты: мелкая дубликация` закрыт по всем трём пунктам.
+- **Общий источник типов вложений:** новый `crates/attachment` (`dshr-attachment`,
+  без зависимостей, компилируется и нативно, и в wasm) знает `is_image`,
+  `is_pdf`, `is_text`, `accepted`, `kind_label`. Сервер зовёт `is_text`
+  (`fn is_text_attachment` удалён), web-шелл — `accepted`/`kind_label`
+  (`attachment_accepted`/`attachment_kind` удалены вместе с их тестами, тесты
+  переехали в крейт и остались те же + граничные). Web-специфика «pdf без
+  media-type принимается» живёт в `accepted` и покрыта тестом.
+- **`scripts/web-e2e.py`:** восемь инлайн-блоков «найти пункт меню и кликнуть»
+  свернуты в `choose_menu_option(smoke, dt, selector, label, prelude=...)`;
+  `prelude` держит ввод текста и клик по чипу в том же скрипте, потому что меню
+  пересобирается при открытии. Заодно харнесс стал строгим: отсутствующий пункт
+  бросает ошибку (раньше молчаливый `return false` оставлял UI в чужом режиме —
+  именно этот флак всплыл при первом прогоне: чип оставался в Plan, turn уходил
+  в plan mode, bash получал отказ и диалог approval не появлялся), а проверка
+  чипа теперь ждёт перерисовку (`wait_until`), а не читает текст в том же тике.
+- **`apply_health`/`dispatch_turn`:** вместо 9–10 позиционных сигналов —
+  `HealthSignals` (строится один раз рядом с сигналами, три call-site'а
+  передают одно значение) и `TurnSubmission` + `TurnSignals` (один call-site,
+  литералы с именами полей). Поведение не менялось.
+- Проверки: `dshr-attachment` **4**, web **59** (было 61: два теста переехали),
+  server 11, web-e2e **100/100**, fmt/clippy; `dist` пересобран и проверен
+  прогоном e2e против финальной сборки.

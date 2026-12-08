@@ -1240,6 +1240,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "dshr-attachment"
+version = "0.1.0"
+
+[[package]]
 name = "dshr-browser"
 version = "0.1.0"
 dependencies = [
@@ -1634,6 +1638,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "dshr-agent",
+ "dshr-attachment",
  "dshr-compaction",
  "dshr-config",
  "dshr-cordis",

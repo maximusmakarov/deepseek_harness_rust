@@ -227,6 +227,30 @@ def evaluate(smoke, dt, expression: str, attempts: int = 8):
     raise TimeoutError(f"evaluate failed: {last}")
 
 
+def choose_menu_option(
+    smoke, dt, selector: str, label: str, prelude: str = ""
+) -> None:
+    """Click the chip-menu option whose text matches.
+
+    The composer menus (mode preset, access level) are rebuilt on every open, so
+    opening the chip, any typing that must precede it and the option click have
+    to run in one page script — `prelude` is that leading code. The call sites
+    below used to inline the whole block with small variations.
+    """
+    evaluate(
+        smoke,
+        dt,
+        f"""(() => {{
+            {prelude}
+            const option = [...document.querySelectorAll('{selector}')]
+                .find((button) => (button.textContent || '').includes('{label}'));
+            if (!option) throw new Error('menu option not found: ' + '{label}');
+            option.click();
+            return true;
+        }})()""",
+    )
+
+
 def capture_screenshot(dt, directory: str | None, name: str) -> None:
     """Write one PNG for manual visual review (no pixel gate)."""
     if not directory:
@@ -569,16 +593,7 @@ def run(args: argparse.Namespace) -> int:
             "slash menu names each role",
             evaluate(smoke, dt, "document.querySelectorAll('.preset-role').length") == 4,
         )
-        evaluate(
-            smoke,
-            dt,
-            """(() => {
-                const option = [...document.querySelectorAll('.preset-option')]
-                    .find(button => button.textContent.includes('Plan'));
-                option.click();
-                return true;
-            })()""",
-        )
+        choose_menu_option(smoke, dt, '.preset-option', 'Plan')
         smoke.wait_until(
             lambda: evaluate(
                 smoke,
@@ -589,59 +604,48 @@ def run(args: argparse.Namespace) -> int:
             label="Plan mode chip",
         )
         check("selecting Plan updates the mode chip", True)
-        evaluate(
-            smoke,
-            dt,
-            """(() => {
-                document.querySelector('.preset-chip').click();
-                const option = [...document.querySelectorAll('.preset-option')]
-                    .find(button => button.textContent.includes('Coding'));
-                option.click();
-                return true;
-            })()""",
+        choose_menu_option(
+            smoke, dt, '.preset-option', 'Coding', prelude="document.querySelector('.preset-chip').click();"
         )
-        check(
-            "mode chip returns to Coding",
-            evaluate(
+        smoke.wait_until(
+            lambda: evaluate(
                 smoke,
                 dt,
                 "document.querySelector('.preset-chip')?.textContent.includes('Coding')",
-            )
-            is True,
+            ),
+            timeout=STEP_TIMEOUT,
+            label="Coding mode chip",
         )
-        evaluate(
+        check("mode chip returns to Coding", True)
+        choose_menu_option(
             smoke,
             dt,
-            """(() => {
-                const area = document.querySelector('form textarea');
-                const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-                setter.call(area, 'keep this draft');
-                area.dispatchEvent(new Event('input', {bubbles: true}));
-                document.querySelector('.preset-chip').click();
-                const option = [...document.querySelectorAll('.preset-option')]
-                    .find(button => button.textContent.includes('Plan'));
-                option.click();
-                return true;
-            })()""",
+            '.preset-option',
+            'Plan',
+            prelude=(
+                "const area = document.querySelector('form textarea');"
+                "const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;"
+                "setter.call(area, 'keep this draft');"
+                "area.dispatchEvent(new Event('input', {bubbles: true}));"
+                "document.querySelector('.preset-chip').click();"
+            ),
         )
         check(
             "changing mode from the chip keeps the draft",
             evaluate(smoke, dt, "document.querySelector('form textarea').value") == "keep this draft",
         )
-        evaluate(
+        choose_menu_option(
             smoke,
             dt,
-            """(() => {
-                const area = document.querySelector('form textarea');
-                const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-                setter.call(area, '');
-                area.dispatchEvent(new Event('input', {bubbles: true}));
-                document.querySelector('.preset-chip').click();
-                const option = [...document.querySelectorAll('.preset-option')]
-                    .find(button => button.textContent.includes('Coding'));
-                option.click();
-                return true;
-            })()""",
+            '.preset-option',
+            'Coding',
+            prelude=(
+                "const area = document.querySelector('form textarea');"
+                "const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;"
+                "setter.call(area, '');"
+                "area.dispatchEvent(new Event('input', {bubbles: true}));"
+                "document.querySelector('.preset-chip').click();"
+            ),
         )
         evaluate(smoke, dt, "document.querySelector('.access-chip').click()")
         smoke.wait_until(
@@ -662,16 +666,7 @@ def run(args: argparse.Namespace) -> int:
             )
             is False,
         )
-        evaluate(
-            smoke,
-            dt,
-            """(() => {
-                const option = [...document.querySelectorAll('.access-option')]
-                    .find(button => button.textContent.includes('Full access'));
-                option.click();
-                return true;
-            })()""",
-        )
+        choose_menu_option(smoke, dt, '.access-option', 'Full access')
         smoke.wait_until(
             lambda: evaluate(smoke, dt, "!!document.querySelector('.confirm-dialog')"),
             timeout=STEP_TIMEOUT,
@@ -720,16 +715,7 @@ def run(args: argparse.Namespace) -> int:
             is True,
         )
         evaluate(smoke, dt, "document.querySelector('.access-chip').click()")
-        evaluate(
-            smoke,
-            dt,
-            """(() => {
-                const option = [...document.querySelectorAll('.access-option')]
-                    .find(button => button.textContent.includes('Workspace write'));
-                option.click();
-                return true;
-            })()""",
-        )
+        choose_menu_option(smoke, dt, '.access-option', 'Workspace write')
         evaluate(smoke, dt, "document.querySelector('.access-chip').click()")
         smoke.wait_until(
             lambda: evaluate(smoke, dt, "!!document.querySelector('.access-menu')"),
@@ -749,16 +735,7 @@ def run(args: argparse.Namespace) -> int:
             )
             is True,
         )
-        evaluate(
-            smoke,
-            dt,
-            """(() => {
-                const option = [...document.querySelectorAll('.access-option')]
-                    .find(button => button.textContent.includes('Read only'));
-                option.click();
-                return true;
-            })()""",
-        )
+        choose_menu_option(smoke, dt, '.access-option', 'Read only')
         check(
             "access chip switches to Read only",
             evaluate(
@@ -769,16 +746,7 @@ def run(args: argparse.Namespace) -> int:
             is True,
         )
         evaluate(smoke, dt, "document.querySelector('.access-chip').click()")
-        evaluate(
-            smoke,
-            dt,
-            """(() => {
-                const option = [...document.querySelectorAll('.access-option')]
-                    .find(button => button.textContent.includes('Workspace write'));
-                option.click();
-                return true;
-            })()""",
-        )
+        choose_menu_option(smoke, dt, '.access-option', 'Workspace write')
         check(
             "official DSH tokens are loaded",
             evaluate(

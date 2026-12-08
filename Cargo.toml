@@ -2,6 +2,7 @@
 resolver = "3"
 exclude = ["vendor/sandboxrs-windows", "crates/web"]
 members = [
+    "crates/attachment",
     "crates/core",
     "crates/config",
     "crates/llm",
@@ -75,6 +76,7 @@ dshr-acp = { path = "crates/acp" }
 dshr-i18n = { path = "crates/i18n" }
 dshr-compaction = { path = "crates/compaction" }
 dshr-agent = { path = "crates/agent" }
+dshr-attachment = { path = "crates/attachment" }
 dshr-tui = { path = "crates/tui" }
 
 clap = { version = "4.6", features = ["derive", "env"] }

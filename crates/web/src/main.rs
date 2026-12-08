@@ -194,12 +194,13 @@ struct AccountInfo {
     permission_mode: String,
 }
 
-/// Applies one health reply to the shell signals. Both the startup handshake
-/// and the manual refresh go through here so the permission clamping and the
-/// Account projection cannot drift apart.
-#[allow(clippy::too_many_arguments)]
-fn apply_health(
-    health: HealthResponse,
+/// Signals every health handshake refreshes.
+///
+/// Startup, the Account section and the session refresh all carry the same set;
+/// one value built next to the signals keeps those call sites from repeating
+/// nine positional arguments (and from silently swapping two of them).
+#[derive(Clone, Copy)]
+struct HealthSignals {
     version: RwSignal<String>,
     lang: RwSignal<dshr_i18n::Lang>,
     account: RwSignal<AccountInfo>,
@@ -209,7 +210,23 @@ fn apply_health(
     preset: RwSignal<String>,
     current: RwSignal<Option<String>>,
     enter_to_send: RwSignal<bool>,
-) {
+}
+
+/// Applies one health reply to the shell signals. Both the startup handshake
+/// and the manual refresh go through here so the permission clamping and the
+/// Account projection cannot drift apart.
+fn apply_health(health: HealthResponse, ui: HealthSignals) {
+    let HealthSignals {
+        version,
+        lang,
+        account,
+        server_access,
+        access,
+        default_preset,
+        preset,
+        current,
+        enter_to_send,
+    } = ui;
     version.set(health.version.clone());
     if let Some(code) = &health.language {
         lang.set(dshr_i18n::Lang::parse(code));
@@ -2742,83 +2759,6 @@ struct UiAttachment {
     preview: String,
 }
 
-/// File types the composer accepts. Mirrors the server's classification:
-/// images travel as image blocks, PDFs are reduced to text server-side and
-/// text-like files are inlined.
-fn attachment_accepted(media_type: &str, name: &str) -> bool {
-    if matches!(
-        media_type,
-        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
-    ) || media_type == "application/pdf"
-    {
-        return true;
-    }
-    if media_type.starts_with("text/")
-        || matches!(
-            media_type,
-            "application/json"
-                | "application/xml"
-                | "application/yaml"
-                | "application/x-yaml"
-                | "application/toml"
-                | "application/csv"
-                | "application/x-ndjson"
-        )
-    {
-        return true;
-    }
-    let extension = name
-        .rsplit('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    (media_type.is_empty() || media_type == "application/octet-stream")
-        && matches!(
-            extension.as_str(),
-            "pdf" | "txt"
-                | "text"
-                | "md"
-                | "markdown"
-                | "log"
-                | "json"
-                | "jsonl"
-                | "csv"
-                | "tsv"
-                | "xml"
-                | "yaml"
-                | "yml"
-                | "toml"
-                | "ini"
-                | "cfg"
-                | "conf"
-                | "rs"
-                | "py"
-                | "js"
-                | "ts"
-                | "tsx"
-                | "jsx"
-                | "go"
-                | "java"
-                | "rb"
-                | "sh"
-                | "zsh"
-                | "sql"
-                | "html"
-                | "css"
-                | "tex"
-        )
-}
-
-fn attachment_kind(media_type: &str, name: &str) -> &'static str {
-    if media_type == "application/pdf" || name.to_ascii_lowercase().ends_with(".pdf") {
-        "PDF"
-    } else if media_type.starts_with("image/") {
-        "IMG"
-    } else {
-        "TXT"
-    }
-}
-
 /// Image previews of the user bubble: non-image attachments have an empty
 /// preview and must not become an empty `<img>` (or inflate imageCount).
 fn attachment_previews(attachments: &[UiAttachment]) -> Vec<String> {
@@ -2845,7 +2785,7 @@ fn read_attachment_files(
             note.set(format!("{name} is larger than 8 MiB"));
             continue;
         }
-        if !attachment_accepted(&file_media, &name) {
+        if !dshr_attachment::accepted(&file_media, &name) {
             note.set(format!("{name} has an unsupported type"));
             continue;
         }
@@ -3024,18 +2964,40 @@ fn current_todos(nodes: &[ChatNode]) -> Vec<TodoItemView> {
 /// Starts one turn: the user node is projected immediately and the request is
 /// fired without waiting, so the composer is free for the next message.
 #[allow(clippy::too_many_arguments)]
-fn dispatch_turn(
+/// One user submission as the composer assembled it.
+struct TurnSubmission {
     session: String,
     token: String,
     preset: String,
     access: String,
     text: String,
     attachments: Vec<UiAttachment>,
+}
+
+/// Chat signals a turn writes to.
+#[derive(Clone, Copy)]
+struct TurnSignals {
     nodes: RwSignal<Vec<ChatNode>>,
     busy: RwSignal<bool>,
     streaming: RwSignal<bool>,
     status: RwSignal<String>,
-) {
+}
+
+fn dispatch_turn(submission: TurnSubmission, ui: TurnSignals) {
+    let TurnSubmission {
+        session,
+        token,
+        preset,
+        access,
+        text,
+        attachments,
+    } = submission;
+    let TurnSignals {
+        nodes,
+        busy,
+        streaming,
+        status,
+    } = ui;
     let images = attachment_previews(&attachments);
     nodes.update(|items| {
         let turn = items.iter().filter(|node| node.kind == "user").count() + 1;
@@ -3503,6 +3465,17 @@ fn App() -> impl IntoView {
     // and the first health reply corrects it. Mirrors `ui.language`'s default.
     let lang = RwSignal::new(dshr_i18n::Lang::Ru);
     let account = RwSignal::new(AccountInfo::default());
+    let health_signals = HealthSignals {
+        version,
+        lang,
+        account,
+        server_access,
+        access,
+        default_preset,
+        preset,
+        current,
+        enter_to_send,
+    };
     // General settings: the select mirrors `ui.language`; empty means "not
     // loaded yet" so the first render falls back to the lang signal.
     let settings_language = RwSignal::new(String::new());
@@ -3693,18 +3666,7 @@ fn App() -> impl IntoView {
         let value = token.get_untracked();
         spawn_local(async move {
             if let Ok(health) = get_json::<HealthResponse>("/v1/health", &value).await {
-                apply_health(
-                    health,
-                    version,
-                    lang,
-                    account,
-                    server_access,
-                    access,
-                    default_preset,
-                    preset,
-                    current,
-                    enter_to_send,
-                );
+                apply_health(health, health_signals);
             }
         });
     };
@@ -3839,18 +3801,7 @@ fn App() -> impl IntoView {
         let token_value = token.get_untracked();
         spawn_local(async move {
             if let Ok(health) = get_json::<HealthResponse>("/v1/health", &token_value).await {
-                apply_health(
-                    health,
-                    version,
-                    lang,
-                    account,
-                    server_access,
-                    access,
-                    default_preset,
-                    preset,
-                    current,
-                    enter_to_send,
-                );
+                apply_health(health, health_signals);
             }
         });
     }
@@ -3867,18 +3818,7 @@ fn App() -> impl IntoView {
                     sessions.set(data.sessions);
                     broadcast_host_state();
                     if let Ok(health) = get_json::<HealthResponse>("/v1/health", &value).await {
-                        apply_health(
-                    health,
-                    version,
-                    lang,
-                    account,
-                    server_access,
-                    access,
-                    default_preset,
-                    preset,
-                    current,
-                    enter_to_send,
-                );
+                        apply_health(health, health_signals);
                     }
                     if let Ok(data) =
                         get_json::<ProvidersResponse>("/v1/config/providers", &value).await
@@ -4242,16 +4182,20 @@ fn App() -> impl IntoView {
             return;
         }
         dispatch_turn(
-            session,
-            token_value,
-            preset_value,
-            access_value,
-            value,
-            attachment_values,
-            nodes,
-            busy,
-            streaming,
-            status,
+            TurnSubmission {
+                session,
+                token: token_value,
+                preset: preset_value,
+                access: access_value,
+                text: value,
+                attachments: attachment_values,
+            },
+            TurnSignals {
+                nodes,
+                busy,
+                streaming,
+                status,
+            },
         );
     };
 
@@ -5607,7 +5551,7 @@ fn App() -> impl IntoView {
                                     let name = attachment.name.clone();
                                     let is_image = attachment.media_type.starts_with("image/")
                                         && !attachment.preview.is_empty();
-                                    let kind = attachment_kind(&attachment.media_type, &name);
+                                    let kind = dshr_attachment::kind_label(&attachment.media_type, &name);
                                     let media = attachment.media_type.clone();
                                     view! {
                                         <div class="attachment-thumb" class:file=!is_image title=name.clone() data-media=media>
@@ -7074,28 +7018,6 @@ mod attachment_tests {
     use super::*;
 
     #[test]
-    fn images_pdfs_and_text_files_are_accepted() {
-        assert!(attachment_accepted("image/png", "pixel.png"));
-        assert!(attachment_accepted("application/pdf", "brief.pdf"));
-        assert!(attachment_accepted("text/plain", "notes.txt"));
-        assert!(attachment_accepted("text/markdown", "README.md"));
-        // Browsers sometimes report an empty or octet-stream type for code
-        // files; the extension decides.
-        assert!(attachment_accepted("", "main.rs"));
-        assert!(attachment_accepted("application/octet-stream", "notes.md"));
-    }
-
-    #[test]
-    fn binaries_and_unknown_extensions_are_refused() {
-        assert!(!attachment_accepted("application/x-msdownload", "setup.exe"));
-        assert!(!attachment_accepted(
-            "application/octet-stream",
-            "archive.zip"
-        ));
-        assert!(!attachment_accepted("", "binary"));
-    }
-
-    #[test]
     fn only_images_contribute_previews() {
         let image = UiAttachment {
             id: 1,
@@ -7119,9 +7041,9 @@ mod attachment_tests {
 
     #[test]
     fn chips_label_the_file_kind() {
-        assert_eq!(attachment_kind("application/pdf", "a.pdf"), "PDF");
-        assert_eq!(attachment_kind("text/plain", "a.txt"), "TXT");
-        assert_eq!(attachment_kind("image/jpeg", "a.jpg"), "IMG");
+        assert_eq!(dshr_attachment::kind_label("application/pdf", "a.pdf"), "PDF");
+        assert_eq!(dshr_attachment::kind_label("text/plain", "a.txt"), "TXT");
+        assert_eq!(dshr_attachment::kind_label("image/jpeg", "a.jpg"), "IMG");
     }
 }
 
