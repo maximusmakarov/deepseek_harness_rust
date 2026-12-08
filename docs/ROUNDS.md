@@ -2999,3 +2999,14 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Проверки: web 40, web-e2e **40/40**, `dist` пересобран. Остаток Phase 5:
   Web search/Plugins карточки и Appearance-полировка; Phase 3/4 — stats и
   context meter; Phase 6 — visual regression/полировка.
+
+## Раунд 172 — UI parity A: секции settings, Phase 5 закрыт (08.12.2026)
+
+- Web search и Plugins получили `settings-section`-карточки с заголовками,
+  нормальными label/input-стилями и ghost-кнопками; Connection/Appearance/
+  Models уже были в новом shell.
+- Phase 5 закрыт: overlay, nav, карточки и все текущие секции оформлены;
+  «General»/agent-loop не добавляются, потому что их нет в API `dshr`.
+- Проверки: web 40, web-e2e **40/40**, `dist` пересобран. Остаток: Phase 3
+  stats/turn navigator (нужны usage-данные, которых пока нет в SessionResponse),
+  Phase 4 context meter, Phase 6 visual regression/полировка/финальные гейты.

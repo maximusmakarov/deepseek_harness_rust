@@ -3925,7 +3925,8 @@ fn App() -> impl IntoView {
                             <ModelsSettings token=token lang=lang />
                         })}
                         {move || (settings_tab.get() == "search").then(|| view! {
-                            <div>
+                            <div class="settings-section">
+                                <h4>"Web search"</h4>
                                 <div class="row">
                                     <label>"Brave Search API key"</label>
                                     <input
@@ -3943,7 +3944,8 @@ fn App() -> impl IntoView {
                         })}
 
                         {move || (settings_tab.get() == "plugins").then(|| view! {
-                            <div>
+                            <div class="settings-section">
+                                <h4>"Plugins"</h4>
                                 <p class="tool">"Установка, включение и оценки Cordis-плагинов — в разделе Plugins."</p>
                                 <div class="row">
                                     <button on:click=move |_| { settings_open.set(false); plugins_open.set(true); }>"Open Plugins"</button>

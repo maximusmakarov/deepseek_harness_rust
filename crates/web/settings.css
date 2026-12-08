@@ -251,3 +251,25 @@ dialog.settings-dialog .models-add .row {
   gap: 6px;
   flex-wrap: wrap;
 }
+
+.settings-section .row {
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.settings-section .row label {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.settings-section .row input {
+  flex: 1;
+  min-width: 220px;
+  padding: 7px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-specific-input-major);
+  color: var(--dsw-alias-label-primary);
+}
