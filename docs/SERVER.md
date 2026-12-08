@@ -17,9 +17,14 @@ dshr serve --bind 127.0.0.1 --port 4317 --rate-limit 60
 `/v1/sessions`, `/v1/sessions/{id}`, `/v1/sessions/{id}/turns` (`preset` —
 `plan`/`coding`/`question`/`orchestration`: plan/question/orchestration
 read-only, coding keeps the server mode; `access` — `read_only`/
-`workspace_write`/`danger_full`: full access разрешён на workspace-сервере
-после явного подтверждения в UI, на read-only сервере — нет; `attachments` —
-до 5 inline PNG/JPEG/WebP/GIF по 8 МиБ), `/v1/sessions/{id}/events` (SSE; snapshot `GET /v1/sessions/{id}` несёт
+`workspace_write`/`danger_full`/`auto_review`: full access разрешён на
+workspace-сервере после явного подтверждения в UI, на read-only сервере — нет;
+`auto_review` отдаёт would-be approvals LLM-ревьюеру (аудит — `<home>/review-audit.jsonl`);
+`attachments` — до 5 inline вложений по 8 МиБ: PNG/JPEG/WebP/GIF идут
+image-блоками, PDF извлекается в текст (текстовый слой; без слоя — 422),
+текстовые файлы (txt/md/json/csv/yaml/… — по media type или расширению)
+инлайнятся с заголовком `Attached file: <name>`; прочие типы — 415),
+`/v1/sessions/{id}/events` (SSE; snapshot `GET /v1/sessions/{id}` несёт
 aggregate `usage`/`last_input_tokens`/`steps`/`llm_ms`), `/v1/sessions/{id}/cancel`, `/v1/sessions/{id}/permission` (GET/PUT
 `preset`/`access`), approvals, `/v1/rpc`.
 

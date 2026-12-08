@@ -47,7 +47,14 @@ dshr serve --bind 127.0.0.1 --port 55678
 | POST | `/v1/sessions/{id}/approvals/{approval_id}` | `{approved}` | `{resolved}` |
 | POST | `/v1/sessions/{id}/questions/{question_id}` | `{answer}` | `{resolved}` |
 
-`ServerEvent` (JSON, поле `type`): `text`, `tool_start`, `tool_end`, `approval`, `question`, `done`, `cancelled`, `error`.
+`ServerEvent` (JSON, поле `type`): `text`, `tool_start`, `tool_end`, `approval`, `review`, `question`, `done`, `cancelled`, `error`.
+
+`attachments` элемента: `{name?, media_type, data}` (base64). До 5 штук по
+8 МиБ: изображения PNG/JPEG/WebP/GIF уходят image-блоками; PDF
+(`application/pdf`) извлекается в текст (сканированный PDF без текстового
+слоя → `422`); текстовые файлы (`text/*`, json/xml/yaml/toml/csv и
+расширения вроде `.md`/`.rs`/`.log`) инлайнятся как
+`Attached file: <name>` (≤ 128 КиБ символов на файл); остальные типы → `415`.
 
 Пример:
 

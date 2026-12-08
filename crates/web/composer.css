@@ -581,3 +581,48 @@
 .todo-dock-head[aria-expanded="false"] .todo-dock-chevron {
   transform: rotate(180deg);
 }
+
+/* Non-image attachments render as a compact file chip instead of a thumb. */
+.attachment-thumb.file {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: auto;
+  max-width: 240px;
+  height: auto;
+  min-height: 56px;
+  padding: 8px 26px 8px 9px;
+}
+
+.attachment-file-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.attachment-file-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.attachment-file-name {
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-file-kind {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}

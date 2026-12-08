@@ -3601,6 +3601,9 @@ async fn get_session(
 
 #[derive(Debug, Deserialize)]
 struct AttachmentRequest {
+    /// Original file name; used only as a label for non-image attachments.
+    #[serde(default)]
+    name: Option<String>,
     media_type: String,
     data: String,
 }
@@ -3681,6 +3684,161 @@ fn validate_access(state: &AppState, value: &str) -> Result<PermissionMode, Stat
         return Err(StatusCode::FORBIDDEN);
     }
     Ok(level)
+}
+
+const MAX_ATTACHMENTS: usize = 5;
+const MAX_ATTACHMENT_BYTES: usize = 8 * 1024 * 1024;
+/// Text handed to the model per attachment: PDFs and logs can be much larger,
+/// and the prompt budget must stay bounded.
+const MAX_TEXT_ATTACHMENT_CHARS: usize = 128 * 1024;
+
+/// Validated attachment, ready for the model. Images travel as image blocks;
+/// PDFs are reduced to extracted text and text files are inlined, so every
+/// provider adapter keeps working without new wire formats.
+enum PreparedAttachment {
+    Image { media_type: String, data: String },
+    Text { label: String, text: String },
+}
+
+fn attachment_label(name: &str, media_type: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name).trim();
+    let cleaned: String = base
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(120)
+        .collect();
+    if cleaned.is_empty() {
+        media_type.to_owned()
+    } else {
+        cleaned
+    }
+}
+
+fn is_text_attachment(media_type: &str, name: &str) -> bool {
+    if media_type.starts_with("text/")
+        || matches!(
+            media_type,
+            "application/json"
+                | "application/xml"
+                | "application/yaml"
+                | "application/x-yaml"
+                | "application/toml"
+                | "application/csv"
+                | "application/x-ndjson"
+        )
+    {
+        return true;
+    }
+    let extension = name
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    (media_type.is_empty() || media_type == "application/octet-stream")
+        && matches!(
+            extension.as_str(),
+            "txt"
+                | "text"
+                | "md"
+                | "markdown"
+                | "log"
+                | "json"
+                | "jsonl"
+                | "csv"
+                | "tsv"
+                | "xml"
+                | "yaml"
+                | "yml"
+                | "toml"
+                | "ini"
+                | "cfg"
+                | "conf"
+                | "rs"
+                | "py"
+                | "js"
+                | "ts"
+                | "tsx"
+                | "jsx"
+                | "go"
+                | "java"
+                | "rb"
+                | "sh"
+                | "zsh"
+                | "sql"
+                | "html"
+                | "css"
+                | "tex"
+        )
+}
+
+fn truncate_attachment_text(text: String) -> String {
+    if text.chars().count() <= MAX_TEXT_ATTACHMENT_CHARS {
+        return text;
+    }
+    let mut truncated: String = text.chars().take(MAX_TEXT_ATTACHMENT_CHARS).collect();
+    truncated.push_str("\n…[truncated]");
+    truncated
+}
+
+/// Decodes and classifies up to [`MAX_ATTACHMENTS`] attachments. Unsupported
+/// types are a typed 415 instead of silently dropping the file; a PDF that
+/// cannot be parsed is 422 with the text layer absent.
+async fn prepare_attachments(
+    attachments: Vec<AttachmentRequest>,
+) -> Result<Vec<PreparedAttachment>, StatusCode> {
+    if attachments.len() > MAX_ATTACHMENTS {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let mut prepared = Vec::with_capacity(attachments.len());
+    for attachment in attachments {
+        let media_type = attachment.media_type.trim().to_ascii_lowercase();
+        let name = attachment.name.unwrap_or_default();
+        let label = attachment_label(&name, &media_type);
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&attachment.data)
+            .map_err(|_| StatusCode::BAD_REQUEST)?;
+        if bytes.len() > MAX_ATTACHMENT_BYTES {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        if matches!(
+            media_type.as_str(),
+            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+        ) {
+            prepared.push(PreparedAttachment::Image {
+                media_type,
+                data: attachment.data,
+            });
+            continue;
+        }
+        let is_pdf = media_type == "application/pdf" || name.to_ascii_lowercase().ends_with(".pdf");
+        if is_pdf {
+            let text =
+                tokio::task::spawn_blocking(move || pdf_extract::extract_text_from_mem(&bytes))
+                    .await
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                    .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+            if text.trim().is_empty() {
+                // A scanned PDF has no extractable text layer; sending an empty
+                // block would silently tell the model the file is empty.
+                return Err(StatusCode::UNPROCESSABLE_ENTITY);
+            }
+            prepared.push(PreparedAttachment::Text {
+                label,
+                text: truncate_attachment_text(text),
+            });
+            continue;
+        }
+        if is_text_attachment(&media_type, &name) {
+            let text = String::from_utf8(bytes).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+            prepared.push(PreparedAttachment::Text {
+                label,
+                text: truncate_attachment_text(text),
+            });
+            continue;
+        }
+        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    Ok(prepared)
 }
 
 fn permission_json(preset: Option<TurnPreset>, access: Option<PermissionMode>) -> Value {
@@ -3785,21 +3943,10 @@ async fn start_turn(
     if body.prompt.trim().is_empty() && body.attachments.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    if body.attachments.len() > 5 {
+    if body.attachments.len() > MAX_ATTACHMENTS {
         return Err(StatusCode::BAD_REQUEST);
     }
-    for attachment in &body.attachments {
-        if !matches!(
-            attachment.media_type.as_str(),
-            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
-        ) || attachment.data.len() > 8 * 1024 * 1024
-            || base64::engine::general_purpose::STANDARD
-                .decode(&attachment.data)
-                .is_err()
-        {
-            return Err(StatusCode::BAD_REQUEST);
-        }
-    }
+    let prepared = prepare_attachments(body.attachments).await?;
     let preset_given = body.preset.is_some();
     let access_given = body.access.is_some();
     let preset = body.preset.as_deref().map(validate_preset).transpose()?;
@@ -3970,14 +4117,12 @@ async fn start_turn(
         agent_config,
     );
     let mut content = vec![ContentBlock::text(body.prompt.clone())];
-    content.extend(
-        body.attachments
-            .into_iter()
-            .map(|attachment| ContentBlock::Image {
-                media_type: attachment.media_type,
-                data: attachment.data,
-            }),
-    );
+    content.extend(prepared.into_iter().map(|attachment| match attachment {
+        PreparedAttachment::Image { media_type, data } => ContentBlock::Image { media_type, data },
+        PreparedAttachment::Text { label, text } => {
+            ContentBlock::text(format!("Attached file: {label}\n\n{text}"))
+        }
+    }));
     let live_model = provider.model().to_owned();
 
     let session_id = id.clone();

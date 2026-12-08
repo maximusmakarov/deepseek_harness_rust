@@ -461,6 +461,39 @@ def run(args: argparse.Namespace) -> int:
             smoke,
             dt,
             """(() => {
+                const input = document.querySelector(".attach-button input[type=file]");
+                const file = new File(["hello attachment"], "notes.txt", {type: "text/plain"});
+                const transfer = new DataTransfer();
+                transfer.items.add(file);
+                input.files = transfer.files;
+                input.dispatchEvent(new Event("change", {bubbles: true}));
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.attachment-thumb.file')"),
+            timeout=STEP_TIMEOUT,
+            label="text attachment chip",
+        )
+        chip = evaluate(
+            smoke,
+            dt,
+            "document.querySelector('.attachment-thumb.file')?.innerText || ''",
+        )
+        check(
+            "a text file is attached as a chip, not an image preview",
+            "notes.txt" in chip and evaluate(smoke, dt, "!document.querySelector('.attachment-thumb img')") is True,
+            chip,
+        )
+        evaluate(smoke, dt, "document.querySelector('.attachment-thumb.file button')?.click()")
+        check(
+            "the text attachment can be removed too",
+            evaluate(smoke, dt, "!document.querySelector('.attachment-thumb.file')") is True,
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
                 const area = document.querySelector('form textarea');
                 const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
                 setter.call(area, '/');

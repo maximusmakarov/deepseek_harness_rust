@@ -2466,7 +2466,84 @@ struct UiAttachment {
     preview: String,
 }
 
-fn read_image_files(
+/// File types the composer accepts. Mirrors the server's classification:
+/// images travel as image blocks, PDFs are reduced to text server-side and
+/// text-like files are inlined.
+fn attachment_accepted(media_type: &str, name: &str) -> bool {
+    if matches!(
+        media_type,
+        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+    ) || media_type == "application/pdf"
+    {
+        return true;
+    }
+    if media_type.starts_with("text/")
+        || matches!(
+            media_type,
+            "application/json"
+                | "application/xml"
+                | "application/yaml"
+                | "application/x-yaml"
+                | "application/toml"
+                | "application/csv"
+                | "application/x-ndjson"
+        )
+    {
+        return true;
+    }
+    let extension = name
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    (media_type.is_empty() || media_type == "application/octet-stream")
+        && matches!(
+            extension.as_str(),
+            "pdf" | "txt"
+                | "text"
+                | "md"
+                | "markdown"
+                | "log"
+                | "json"
+                | "jsonl"
+                | "csv"
+                | "tsv"
+                | "xml"
+                | "yaml"
+                | "yml"
+                | "toml"
+                | "ini"
+                | "cfg"
+                | "conf"
+                | "rs"
+                | "py"
+                | "js"
+                | "ts"
+                | "tsx"
+                | "jsx"
+                | "go"
+                | "java"
+                | "rb"
+                | "sh"
+                | "zsh"
+                | "sql"
+                | "html"
+                | "css"
+                | "tex"
+        )
+}
+
+fn attachment_kind(media_type: &str, name: &str) -> &'static str {
+    if media_type == "application/pdf" || name.to_ascii_lowercase().ends_with(".pdf") {
+        "PDF"
+    } else if media_type.starts_with("image/") {
+        "IMG"
+    } else {
+        "TXT"
+    }
+}
+
+fn read_attachment_files(
     files: web_sys::FileList,
     attachments: RwSignal<Vec<UiAttachment>>,
     next_id: RwSignal<u32>,
@@ -2475,7 +2552,11 @@ fn read_image_files(
         let Some(file) = files.get(index) else {
             continue;
         };
-        if !file.type_().starts_with("image/") || file.size() > 8.0 * 1024.0 * 1024.0 {
+        let file_media = file.type_().to_ascii_lowercase();
+        let name = file.name();
+        if file.size() > 8.0 * 1024.0 * 1024.0
+            || !attachment_accepted(&file_media, &name)
+        {
             continue;
         }
         if attachments.get_untracked().len() >= 5 {
@@ -2485,7 +2566,6 @@ fn read_image_files(
             continue;
         };
         let reader_for_load = reader.clone();
-        let name = file.name();
         let onload = Closure::once_into_js(move |_event: web_sys::Event| {
             let Ok(result) = reader_for_load.result() else {
                 return;
@@ -2496,14 +2576,24 @@ fn read_image_files(
             let Some((prefix, data)) = url.split_once(',') else {
                 return;
             };
-            let media_type = prefix
+            let declared = prefix
                 .trim_start_matches("data:")
                 .split(';')
                 .next()
-                .unwrap_or("image/png")
+                .unwrap_or_default()
                 .to_owned();
+            let media_type = if file_media.is_empty() || file_media == "application/octet-stream" {
+                declared
+            } else {
+                file_media
+            };
             let data = data.to_owned();
-            let preview = url;
+            // Only images get an inline preview; other files render as chips.
+            let preview = if media_type.starts_with("image/") {
+                url
+            } else {
+                String::new()
+            };
             let id = next_id.get_untracked();
             next_id.set(id + 1);
             attachments.update(|list| {
@@ -2610,6 +2700,7 @@ fn dispatch_turn(
         .into_iter()
         .map(|attachment| {
             serde_json::json!({
+                "name": attachment.name,
                 "media_type": attachment.media_type,
                 "data": attachment.data,
             })
@@ -4591,7 +4682,7 @@ fn App() -> impl IntoView {
                     on:drop=move |event: web_sys::DragEvent| {
                         event.prevent_default();
                         if let Some(files) = event.data_transfer().and_then(|data| data.files()) {
-                            read_image_files(files, attachments, attachment_next_id);
+                            read_attachment_files(files, attachments, attachment_next_id);
                         }
                     }
                 >
@@ -4725,9 +4816,22 @@ fn App() -> impl IntoView {
                                 children=move |attachment| {
                                     let id = attachment.id;
                                     let name = attachment.name.clone();
+                                    let is_image = attachment.media_type.starts_with("image/")
+                                        && !attachment.preview.is_empty();
+                                    let kind = attachment_kind(&attachment.media_type, &name);
+                                    let media = attachment.media_type.clone();
                                     view! {
-                                        <div class="attachment-thumb" title=name.clone()>
-                                            <img src=attachment.preview alt=name.clone() />
+                                        <div class="attachment-thumb" class:file=!is_image title=name.clone() data-media=media>
+                                            {is_image.then(|| view! {
+                                                <img src=attachment.preview alt=name.clone() />
+                                            })}
+                                            {(!is_image).then(|| view! {
+                                                <span class="attachment-file-icon"><Icon name="paperclip" /></span>
+                                                <span class="attachment-file-copy">
+                                                    <span class="attachment-file-name">{name.clone()}</span>
+                                                    <span class="attachment-file-kind">{kind}</span>
+                                                </span>
+                                            })}
                                             <button
                                                 type="button"
                                                 title="Remove attachment"
@@ -4895,7 +4999,7 @@ fn App() -> impl IntoView {
                             <Icon name="paperclip" />
                             <input
                                 type="file"
-                                accept="image/*"
+                                accept="image/*,.pdf,.txt,.md,.markdown,.json,.jsonl,.csv,.tsv,.xml,.yaml,.yml,.toml,.log,.ini,.cfg,.conf,.rs,.py,.js,.ts,.tsx,.go,.java,.rb,.sh,.sql,.html,.css,.tex"
                                 multiple
                                 on:change=move |event: web_sys::Event| {
                                     if let Some(input) = event
@@ -4903,7 +5007,7 @@ fn App() -> impl IntoView {
                                         .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
                                     {
                                         if let Some(files) = input.files() {
-                                            read_image_files(files, attachments, attachment_next_id);
+                                            read_attachment_files(files, attachments, attachment_next_id);
                                         }
                                         input.set_value("");
                                     }
@@ -5978,5 +6082,39 @@ mod access_tests {
                 .find(|option| option.key == "auto_review")
                 .is_some_and(|option| option.experimental)
         );
+    }
+}
+
+#[cfg(test)]
+mod attachment_tests {
+    use super::*;
+
+    #[test]
+    fn images_pdfs_and_text_files_are_accepted() {
+        assert!(attachment_accepted("image/png", "pixel.png"));
+        assert!(attachment_accepted("application/pdf", "brief.pdf"));
+        assert!(attachment_accepted("text/plain", "notes.txt"));
+        assert!(attachment_accepted("text/markdown", "README.md"));
+        // Browsers sometimes report an empty or octet-stream type for code
+        // files; the extension decides.
+        assert!(attachment_accepted("", "main.rs"));
+        assert!(attachment_accepted("application/octet-stream", "notes.md"));
+    }
+
+    #[test]
+    fn binaries_and_unknown_extensions_are_refused() {
+        assert!(!attachment_accepted("application/x-msdownload", "setup.exe"));
+        assert!(!attachment_accepted(
+            "application/octet-stream",
+            "archive.zip"
+        ));
+        assert!(!attachment_accepted("", "binary"));
+    }
+
+    #[test]
+    fn chips_label_the_file_kind() {
+        assert_eq!(attachment_kind("application/pdf", "a.pdf"), "PDF");
+        assert_eq!(attachment_kind("text/plain", "a.txt"), "TXT");
+        assert_eq!(attachment_kind("image/jpeg", "a.jpg"), "IMG");
     }
 }

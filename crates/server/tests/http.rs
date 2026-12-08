@@ -1523,6 +1523,7 @@ async fn image_attachments_reach_the_session_and_are_validated() {
         "{session}"
     );
 
+    // Text is a supported type now; binaries without a text layer are not.
     let (status, _) = call(
         &app,
         "POST",
@@ -1531,11 +1532,98 @@ async fn image_attachments_reach_the_session_and_are_validated() {
         Body::from(
             json!({
                 "prompt": "bad",
-                "attachments": [{"media_type": "text/plain", "data": "aGk="}],
+                "attachments": [{"media_type": "application/x-msdownload", "data": "aGk="}],
             })
             .to_string(),
         ),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+/// A minimal single-page PDF with one text run; enough for lopdf to find the
+/// content stream without shipping a binary fixture.
+fn minimal_pdf() -> Vec<u8> {
+    let content = "BT /F1 18 Tf 20 50 Td (Hello PDF) Tj ET";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_owned(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+    ];
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
+    }
+    let xref = pdf.len();
+    pdf.push_str(&format!("xref\n0 {}\n", objects.len() + 1));
+    pdf.push_str("0000000000 65535 f \n");
+    for offset in offsets {
+        pdf.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    pdf.push_str(&format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objects.len() + 1
+    ));
+    pdf.into_bytes()
+}
+
+#[tokio::test]
+async fn text_and_pdf_attachments_reach_the_session() {
+    use base64::Engine as _;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::from("{}"),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().expect("id").to_owned();
+    let engine = base64::engine::general_purpose::STANDARD;
+    let notes = engine.encode("hello from notes");
+    let pdf = engine.encode(minimal_pdf());
+
+    let (status, accepted) = call(
+        &app,
+        "POST",
+        &format!("/v1/sessions/{id}/turns"),
+        Some("test-token"),
+        Body::from(
+            json!({
+                "prompt": "read the files",
+                "attachments": [
+                    {"name": "notes.txt", "media_type": "text/plain", "data": notes},
+                    {"name": "brief.pdf", "media_type": "application/pdf", "data": pdf},
+                ],
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (_, session) = call(
+        &app,
+        "GET",
+        &format!("/v1/sessions/{id}"),
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    let transcript = session["messages"].to_string();
+    assert!(
+        transcript.contains("Attached file: notes.txt") && transcript.contains("hello from notes"),
+        "{transcript}"
+    );
+    assert!(
+        transcript.contains("Attached file: brief.pdf") && transcript.contains("Hello PDF"),
+        "{transcript}"
+    );
 }
