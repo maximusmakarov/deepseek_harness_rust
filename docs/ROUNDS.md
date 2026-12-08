@@ -3950,3 +3950,24 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   приходил из корневого пространства имён).
 - Проверки: web **59**, web-e2e **100/100** против пересобранного `dist`,
   `cargo check --tests` без предупреждений, корневой fmt зелёный.
+
+## Раунд 231 — P3: `UiState`, health и `PackageCard` — по модулям
+
+- Пятый (завершающий структурный) срез долга `P3 UI: view-компоненты shell в
+  main.rs`: `main.rs` 3910 → **3806** строк.
+- **`ui/state.rs` (34)** — `UiState` вынесен из `slots.rs`: теперь состояние
+  шелла отдельно от слот-механики. `slots.rs` и `chat_node.rs` импортируют его
+  из нового модуля (поля остались `pub(crate)`).
+- **`ui/health.rs` (82)** — `HealthSignals` + `apply_health` переехали из корня
+  в свой модуль с явными зависимостями (`AccountInfo`/`HealthResponse` из
+  `api`, `PRESET_OPTIONS`/`access_available` из `modes`).
+- **`ui/plugins.rs` (42)** — `PackageCard` (карточка каталога) с `PackageHit` и
+  `Icon`; заодно восстановлен `#[component]` у `App`, который съехал при вырезании
+  соседнего блока.
+- `main.rs` теперь — `main()`, `App` и `session_matches` плюс тесты; всё
+  остальное живёт в `ui/*`.
+- Проверки: web **59**, web-e2e **100/100** против пересобранного `dist`,
+  `cargo check --tests` без предупреждений, корневой fmt зелёный.
+- Следующий шаг по этому долгу — уже не перемещение, а разбиение `view!`-дерева
+  `App` на компоненты с props (сайдбар, чат, composer, settings/plugin-диалоги);
+  это отдельный срез с e2e-контролем.

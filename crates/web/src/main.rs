@@ -8,7 +8,10 @@ use ui::chat::{ChatNode, build_chat_nodes};
 use ui::chat_node::{ChatNodeRow, ChatTurnTail};
 use ui::api::*;
 use ui::events::*;
+use ui::health::*;
 use ui::modes::*;
+use ui::plugins::PackageCard;
+use ui::state::UiState;
 use ui::net::*;
 use ui::slots::*;
 use ui::icons::Icon;
@@ -22,78 +25,6 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::MessageEvent;
 
-/// Signals every health handshake refreshes.
-///
-/// Startup, the Account section and the session refresh all carry the same set;
-/// one value built next to the signals keeps those call sites from repeating
-/// nine positional arguments (and from silently swapping two of them).
-#[derive(Clone, Copy)]
-pub(crate) struct HealthSignals {
-    version: RwSignal<String>,
-    lang: RwSignal<dshr_i18n::Lang>,
-    account: RwSignal<AccountInfo>,
-    server_access: RwSignal<String>,
-    access: RwSignal<String>,
-    default_preset: RwSignal<String>,
-    preset: RwSignal<String>,
-    current: RwSignal<Option<String>>,
-    enter_to_send: RwSignal<bool>,
-}
-
-/// Applies one health reply to the shell signals. Both the startup handshake
-/// and the manual refresh go through here so the permission clamping and the
-/// Account projection cannot drift apart.
-pub(crate) fn apply_health(health: HealthResponse, ui: HealthSignals) {
-    let HealthSignals {
-        version,
-        lang,
-        account,
-        server_access,
-        access,
-        default_preset,
-        preset,
-        current,
-        enter_to_send,
-    } = ui;
-    version.set(health.version.clone());
-    if let Some(code) = &health.language {
-        lang.set(dshr_i18n::Lang::parse(code));
-    }
-    let preset_default = health
-        .default_preset
-        .clone()
-        .filter(|value| PRESET_OPTIONS.iter().any(|option| option.key == value))
-        .unwrap_or_else(|| "coding".to_owned());
-    default_preset.set(preset_default.clone());
-    enter_to_send.set(health.enter_to_send);
-    // The default is the *new-session* preset: an already open session keeps
-    // the mode the user picked (and persisted) for it.
-    if current.get_untracked().is_none() {
-        preset.set(preset_default);
-    }
-    account.set(AccountInfo {
-        version: health.version,
-        home: health.home,
-        workspace: health.workspace,
-        profile: health.profile,
-        license: health.license,
-        desktop: health.desktop,
-        credential_onboarding: health.credential_onboarding,
-        permission_mode: health.permission_mode.clone().unwrap_or_default(),
-    });
-    if let Some(mode) = health.permission_mode {
-        server_access.set(mode.clone());
-        if !access_available(&mode, &access.get_untracked()) {
-            let fallback = if mode == "read_only" {
-                "read_only"
-            } else {
-                "workspace_write"
-            };
-            access.set(fallback.to_owned());
-        }
-    }
-}
-
 fn main() {
     console_error_panic_hook::set_once();
     leptos::mount::mount_to_body(App);
@@ -101,42 +32,6 @@ fn main() {
 
 /// `?plugin=<name>` deep link: open that plugin's panel once the client list
 /// arrives (and connect automatically, since the token came with the link).
-#[component]
-fn PackageCard(
-    package: PackageHit,
-    average: f64,
-    count: usize,
-    on_install: Callback<String>,
-    on_info: Callback<String>,
-    on_review: Callback<String>,
-) -> impl IntoView {
-    let name = package.name.clone();
-    let install_name = name.clone();
-    let info_name = name.clone();
-    let review_name = name.clone();
-    let category = package.category.clone();
-    view! {
-        <article class="plugin-card">
-            <div class="plugin-card-head">
-                <div class="plugin-art"><Icon name="plugins" /></div>
-                <div class="plugin-card-copy">
-                    <h4>{package.name.clone()}</h4>
-                    <p>{package.description.clone()}</p>
-                </div>
-            </div>
-            <div class="plugin-card-meta">
-                {(!category.is_empty()).then(|| view! { <span class="plugin-tag">{category}</span> })}
-                <span class="plugin-rating">{format!("★ {average:.1} ({count})")}</span>
-            </div>
-            <div class="plugin-card-actions">
-                <button class="primary" on:click=move |_| on_install.run(install_name.clone())>"Install"</button>
-                <button on:click=move |_| on_info.run(info_name.clone())>"Info"</button>
-                <button on:click=move |_| on_review.run(review_name.clone())>"Review"</button>
-            </div>
-        </article>
-    }
-}
-
 #[component]
 fn App() -> impl IntoView {
     let token = RwSignal::new(initial_token());

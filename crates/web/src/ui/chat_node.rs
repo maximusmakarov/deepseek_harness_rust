@@ -12,7 +12,8 @@ use wasm_bindgen_futures::spawn_local;
 use crate::ui::chat::{ChatNode, ToolCallView, diff_line_class};
 use crate::ui::icons::Icon;
 use crate::ui::markdown::Markdown;
-use crate::ui::slots::{ClientSlot, SlotRegion, UiState, slot_token};
+use crate::ui::slots::{ClientSlot, SlotRegion, slot_token};
+use crate::ui::state::UiState;
 
 /// Copies one chat node's text and reports the outcome in the status line.
 fn copy_node_text(nodes: RwSignal<Vec<ChatNode>>, index: usize, status: RwSignal<String>) {
