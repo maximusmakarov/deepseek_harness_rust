@@ -1,7 +1,10 @@
 /* Compatibility aliases over the DSH token layer (tokens.css). The old
    classes keep working while the shell is migrated; later phases remove this
-   block and use --dsw-* directly. */
-:root {
+   block and use --dsw-* directly. They must live on `body` (where the DSH
+   theme tokens are defined), not `:root`: a custom property is substituted at
+   its declaration site, so `:root` would resolve every var() to empty before
+   body[data-ds-dark-theme] exists. */
+body {
   color-scheme: light;
   --bg: var(--dsw-alias-bg-base);
   --panel: var(--dsw-alias-bg-layer-2);
@@ -426,4 +429,57 @@ dialog.settings-dialog {
 .models-modal-card .danger {
     border-color: #c92a2a;
     color: #ff8787;
+}
+
+/* Plugins dialog: the marketplace can be long, so keep it inside the viewport
+   and scroll internally instead of clipping at the bottom. */
+dialog.plugins-dialog {
+  width: min(760px, 94vw);
+  max-width: none;
+  max-height: 86vh;
+  overflow-y: auto;
+  padding: 18px 20px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 28%);
+}
+
+dialog.plugins-dialog h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+dialog.plugins-dialog h4 {
+  margin: 16px 0 6px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+dialog.plugins-dialog ul {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+dialog.plugins-dialog li {
+  margin: 6px 0;
+  color: var(--dsw-alias-label-secondary);
+  line-height: 20px;
+}
+
+dialog.plugins-dialog .row {
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+dialog.plugins-dialog button {
+  padding: 4px 9px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-label-primary);
 }

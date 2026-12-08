@@ -3095,3 +3095,17 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Проверки: server `http` 29 (loopback cookie, no-cookie 401), web 40,
   ручной headless smoke без `?token` (`session-visible True`, `status
   connected`), curl cookie jar 200/401. Остальные гейты — в предыдущих раундах.
+
+## Раунд 180 — фикс нечитабельного Plugins dialog (08.12.2026)
+
+- Причина: compatibility-aliases (`--panel`, `--fg`, …) были объявлены на
+  `:root`, а DSH-токены — на `body`. CSS custom property подставляется в месте
+  объявления, поэтому на `:root` `var(--dsw-…)` был пустым, aliases
+  наследовались пустыми, и старый `dialog` становился прозрачным с чёрным
+  текстом.
+- Aliases перенесены на `body`; Plugins dialog получил класс `plugins-dialog`,
+  непрозрачную surface, `max-height: 86vh` и внутренний скролл, аккуратные
+  h3/h4/ul/button.
+- Baseline: `docs/screenshots/ui/dshr-plugins-1440-dark.png`.
+- Проверки: web 40, server http 29, web-e2e 41/41, plugin-smoke **98/98**
+  (+opaque surface check), clippy/fmt; `dist` пересобран.

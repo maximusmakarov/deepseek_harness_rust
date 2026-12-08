@@ -14,6 +14,9 @@ Connection-формой и footer.
 
 `dshr-settings-models-1440-dark.png` — Models внутри нового overlay.
 
+`dshr-plugins-1440-dark.png` — Plugins dialog после фикса alias-переменных
+(непрозрачная поверхность, читаемый текст, внутренний скролл).
+
 Эталонные скриншоты DSH снимаются вручную по чек-листу
 [UI-PARITY-MATRIX](../../UI-PARITY-MATRIX.md) и кладутся рядом с префиксом
 `dsh-`. В CI они не сравниваются с dshr пиксельно; после каждого этапа

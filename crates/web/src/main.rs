@@ -3759,7 +3759,7 @@ fn App() -> impl IntoView {
             }
         })}
         {move || plugins_open.get().then(|| view! {
-            <dialog open>
+            <dialog open class="plugins-dialog">
                 <h3>"Plugins"</h3>
                 <div class="row">
                     <input

@@ -2510,6 +2510,16 @@ def run(args: argparse.Namespace) -> int:
         )
         wait_frame_text(debug_port, "region:plugins.add", "regions", "plugins.add.actions")
         check("Plugins mounts the plugins.add frame", True)
+        dialog_surface = shell.eval(
+            """(() => {
+                const dialog = document.querySelector('dialog.plugins-dialog');
+                if (!dialog) return false;
+                const style = getComputedStyle(dialog);
+                return style.backgroundColor !== 'rgba(0, 0, 0, 0)'
+                    && style.getPropertyValue('--panel').trim() !== '';
+            })()"""
+        )
+        check("Plugins dialog has an opaque themed surface", dialog_surface is True)
         wait_frame_text(debug_port, "region:plugins.detail", "regions", "plugins.detail.actions")
         check("Plugins mounts the plugins.detail frame", True)
         # Real plugins that use the primitives shim (notify: Tag/Icon rows,
