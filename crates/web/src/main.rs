@@ -3214,6 +3214,9 @@ fn App() -> impl IntoView {
         .and_then(|value| value.parse::<i32>().ok())
         .map_or(280, |width| width.clamp(264, 420));
     let sidebar_width = RwSignal::new(initial_sidebar_width);
+    // Derived once per boolean flip: dragging the width must not remount slot
+    // frames on every pointer move.
+    let wide_layout = Memo::new(move |_| host_wide(sidebar_collapsed.get(), sidebar_width.get()));
     let resizing_sidebar = RwSignal::new(false);
     let resize_start_x = RwSignal::new(0);
     let resize_start_width = RwSignal::new(initial_sidebar_width);
@@ -3505,7 +3508,7 @@ fn App() -> impl IntoView {
         let current_session = current.get_untracked();
         // `wide` follows the real sidebar geometry: a collapsed rail or a
         // dragged-narrow sidebar is not the reference "wide" layout.
-        let wide = host_wide(sidebar_collapsed.get_untracked(), sidebar_width.get_untracked());
+        let wide = wide_layout.get_untracked();
         push_host_state_all(&theme.get_untracked(), current_session.as_deref(), &entries, wide);
     };
     {
@@ -4548,12 +4551,21 @@ fn App() -> impl IntoView {
                                     <span class="session-title">{title}</span>
                                     <span class="session-meta">{meta}</span>
                                 </button>
-                                <SlotRegion
-                                    region="sidebar.session.action"
-                                    occurrence=occurrence
-                                    context=context
-                                    owner_props="{\"wide\":true}".to_string()
-                                />
+                                {move || {
+                                    let owner = if wide_layout.get() {
+                                        "{\"wide\":true}"
+                                    } else {
+                                        "{\"wide\":false}"
+                                    };
+                                    view! {
+                                        <SlotRegion
+                                            region="sidebar.session.action"
+                                            occurrence=occurrence.clone()
+                                            context=context.clone()
+                                            owner_props=owner.to_string()
+                                        />
+                                    }
+                                }}
                             </div>
                         }
                     }
