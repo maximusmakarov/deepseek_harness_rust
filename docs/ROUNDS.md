@@ -3744,3 +3744,13 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - Доки: TECH-DEBT (строка → Done; `skills` добавлен в строку отсутствующих
   сервисов с потребителем и контрактом), PLUGINS (матрица сервисов + пояснение),
   CONFORMANCE (раздел «Триаж вне матрицы» с командами). Код не менялся.
+
+## Раунд 223 (в работе) — C6.1: плагинные skill-провайдеры
+
+- Решение и границы зафиксированы в [ADR-050](adr/050-plugin-skill-providers.md):
+  `ctx.skills.registerProvider` в sidecar, control tool `__dshr_skills`
+  (`list`/`get`), `ExternalSkills` в `dshr-skills` + fallback в tool-е `skill`,
+  источник в `crates/server` над `CordisManager`, обновление по `PluginEvent`.
+- Долг, который закрывается: отсутствующий сервис `skills` (TECH-DEBT, P2) и
+  молчаливая потеря навыков у `@michengai/dsh-skills-manager@1.4.8`.
+- Код, тесты и пересборка `dist` — следующим шагом; до этого раунд не засчитан.
