@@ -168,6 +168,9 @@ struct HealthResponse {
     desktop: bool,
     #[serde(default = "enabled_by_default")]
     credential_onboarding: bool,
+    /// Default role preset for new sessions; absent on older servers.
+    #[serde(default)]
+    default_preset: Option<String>,
 }
 
 fn enabled_by_default() -> bool {
@@ -191,6 +194,7 @@ struct AccountInfo {
 /// Applies one health reply to the shell signals. Both the startup handshake
 /// and the manual refresh go through here so the permission clamping and the
 /// Account projection cannot drift apart.
+#[allow(clippy::too_many_arguments)]
 fn apply_health(
     health: HealthResponse,
     version: RwSignal<String>,
@@ -198,10 +202,24 @@ fn apply_health(
     account: RwSignal<AccountInfo>,
     server_access: RwSignal<String>,
     access: RwSignal<String>,
+    default_preset: RwSignal<String>,
+    preset: RwSignal<String>,
+    current: RwSignal<Option<String>>,
 ) {
     version.set(health.version.clone());
     if let Some(code) = &health.language {
         lang.set(dshr_i18n::Lang::parse(code));
+    }
+    let preset_default = health
+        .default_preset
+        .clone()
+        .filter(|value| PRESET_OPTIONS.iter().any(|option| option.key == value))
+        .unwrap_or_else(|| "coding".to_owned());
+    default_preset.set(preset_default.clone());
+    // The default is the *new-session* preset: an already open session keeps
+    // the mode the user picked (and persisted) for it.
+    if current.get_untracked().is_none() {
+        preset.set(preset_default);
     }
     account.set(AccountInfo {
         version: health.version,
@@ -230,6 +248,12 @@ fn apply_health(
 struct UiConfigResponse {
     #[serde(default)]
     language: String,
+    #[serde(default = "coding_preset")]
+    default_preset: String,
+}
+
+fn coding_preset() -> String {
+    "coding".to_owned()
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -2643,20 +2667,10 @@ fn or_dash(value: &str) -> String {
     }
 }
 
+/// New sessions start as Coding until the health handshake reports the home's
+/// `ui.default_preset`; the per-session choice is persisted by the server.
 fn initial_preset() -> String {
-    web_sys::window()
-        .and_then(|window| window.local_storage().ok().flatten())
-        .and_then(|storage| storage.get_item("dshr-preset").ok().flatten())
-        .filter(|value| PRESET_OPTIONS.iter().any(|option| option.key == value))
-        .unwrap_or_else(|| "coding".to_owned())
-}
-
-fn store_preset(value: &str) {
-    if let Some(storage) =
-        web_sys::window().and_then(|window| window.local_storage().ok().flatten())
-    {
-        let _ = storage.set_item("dshr-preset", value);
-    }
+    "coding".to_owned()
 }
 
 #[derive(Clone, Copy)]
@@ -2776,6 +2790,9 @@ fn App() -> impl IntoView {
     let usage = RwSignal::new(UsageView::default());
     let attachment_next_id = RwSignal::new(0u32);
     let preset = RwSignal::new(initial_preset());
+    // Server-side default for new sessions (`ui.default_preset`); separate from
+    // `preset`, which is the mode of the session currently open.
+    let default_preset = RwSignal::new(String::from("coding"));
     let access = RwSignal::new(initial_access());
     let server_access = RwSignal::new(String::from("workspace_write"));
     let access_menu_open = RwSignal::new(false);
@@ -3039,9 +3056,34 @@ fn App() -> impl IntoView {
                         lang.set(dshr_i18n::Lang::parse(&config.language));
                         settings_language.set(config.language.clone());
                     }
-                    settings_ui_status.set(format!("language: {}", config.language));
+                    if PRESET_OPTIONS.iter().any(|option| option.key == config.default_preset) {
+                        default_preset.set(config.default_preset.clone());
+                    }
+                    settings_ui_status.set(format!(
+                        "language: {} · default: {}",
+                        config.language, config.default_preset
+                    ));
                 }
                 Err(error) => settings_ui_status.set(format!("error: {error}")),
+            }
+        });
+    };
+    let save_default_preset = move |value: String| {
+        let token_value = token.get_untracked();
+        let status = settings_ui_status;
+        spawn_local(async move {
+            let body = serde_json::json!({"default_preset": value.clone()});
+            match post_json::<Value>("/v1/config/ui", &token_value, &body).await {
+                Ok(_) => {
+                    default_preset.set(value.clone());
+                    // No session is open: the composer is about to start one,
+                    // so it should show the mode it will actually use.
+                    if current.get_untracked().is_none() {
+                        preset.set(value.clone());
+                    }
+                    status.set(format!("default preset: {value}"));
+                }
+                Err(error) => status.set(format!("error: {error}")),
             }
         });
     };
@@ -3088,7 +3130,17 @@ fn App() -> impl IntoView {
         let value = token.get_untracked();
         spawn_local(async move {
             if let Ok(health) = get_json::<HealthResponse>("/v1/health", &value).await {
-                apply_health(health, version, lang, account, server_access, access);
+                apply_health(
+                    health,
+                    version,
+                    lang,
+                    account,
+                    server_access,
+                    access,
+                    default_preset,
+                    preset,
+                    current,
+                );
             }
         });
     };
@@ -3219,7 +3271,17 @@ fn App() -> impl IntoView {
         let token_value = token.get_untracked();
         spawn_local(async move {
             if let Ok(health) = get_json::<HealthResponse>("/v1/health", &token_value).await {
-                apply_health(health, version, lang, account, server_access, access);
+                apply_health(
+                    health,
+                    version,
+                    lang,
+                    account,
+                    server_access,
+                    access,
+                    default_preset,
+                    preset,
+                    current,
+                );
             }
         });
     }
@@ -3236,7 +3298,17 @@ fn App() -> impl IntoView {
                     sessions.set(data.sessions);
                     broadcast_host_state();
                     if let Ok(health) = get_json::<HealthResponse>("/v1/health", &value).await {
-                        apply_health(health, version, lang, account, server_access, access);
+                        apply_health(
+                    health,
+                    version,
+                    lang,
+                    account,
+                    server_access,
+                    access,
+                    default_preset,
+                    preset,
+                    current,
+                );
                     }
                     if let Ok(data) =
                         get_json::<ProvidersResponse>("/v1/config/providers", &value).await
@@ -4413,7 +4485,6 @@ fn App() -> impl IntoView {
                                             aria-selected=move || active().to_string()
                                             on:click=move |_| {
                                                 preset.set(option_key.to_owned());
-                                                store_preset(option_key);
                                                 save_permission();
                                                 preset_menu_open.set(false);
                                                 if prompt.get_untracked().starts_with('/') {
@@ -4577,7 +4648,6 @@ fn App() -> impl IntoView {
                                         event.prevent_default();
                                         let option = options[preset_index.get_untracked().min(options.len() - 1)];
                                         preset.set(option.key.to_owned());
-                                        store_preset(option.key);
                                         save_permission();
                                         preset_menu_open.set(false);
                                         if prompt.get_untracked().starts_with('/') {
@@ -4830,6 +4900,10 @@ fn App() -> impl IntoView {
                             on:click=move |_| { settings_tab.set("general".into()); load_ui_config(); }
                         ><Icon name="sun" /><span>"General"</span></button>
                         <button
+                            class:active=move || settings_tab.get() == "presets"
+                            on:click=move |_| { settings_tab.set("presets".into()); load_ui_config(); }
+                        ><Icon name="network" /><span>"Agent presets"</span></button>
+                        <button
                             class:active=move || settings_tab.get() == "connection"
                             on:click=move |_| { settings_tab.set("connection".into()); load_server(); }
                         ><Icon name="link" /><span>"Connection"</span></button>
@@ -4964,6 +5038,51 @@ fn App() -> impl IntoView {
                                     <span class="tool">"Applies to the next page load."</span>
                                 </div>
                                 <p class="tool">"Enter sends, Shift+Enter inserts a newline."</p>
+                            </div>
+                        })}
+                        {move || (settings_tab.get() == "presets").then(|| view! {
+                            <div class="settings-section">
+                                <h4>"Agent presets"</h4>
+                                <p class="tool">
+                                    "The composer runs a turn under one role. Plan, Question and Orchestration are read-only; Coding uses the access level selected next to the mode chip."
+                                </p>
+                                <div class="preset-grid">
+                                    {PRESET_OPTIONS.into_iter().map(|option| {
+                                        let key = option.key;
+                                        let is_default = move || default_preset.get() == key;
+                                        let mode = match key {
+                                            "coding" => "Uses the access level",
+                                            _ => "Read only",
+                                        };
+                                        view! {
+                                            <article class="preset-card" class:active=is_default data-preset=key>
+                                                <div class="preset-card-head">
+                                                    <span class="preset-card-icon"><Icon name=preset_icon(key) /></span>
+                                                    <div class="preset-card-title">
+                                                        <strong>{option.label}</strong>
+                                                        <span class="preset-card-role">{option.role}</span>
+                                                    </div>
+                                                    {move || is_default().then(|| view! {
+                                                        <span class="preset-card-badge">"Default"</span>
+                                                    })}
+                                                </div>
+                                                <p class="preset-card-desc">{option.description}</p>
+                                                <div class="preset-card-foot">
+                                                    <span class="preset-card-mode">{mode}</span>
+                                                    <button
+                                                        type="button"
+                                                        class="preset-default-button"
+                                                        disabled=is_default
+                                                        on:click=move |_| save_default_preset(key.to_owned())
+                                                    >{move || if is_default() { "Default for new sessions" } else { "Make default" }}</button>
+                                                </div>
+                                            </article>
+                                        }
+                                    }).collect_view()}
+                                </div>
+                                <p class="tool">
+                                    "The default applies to new sessions; an open session keeps the mode persisted for it. Change one turn's mode from the chip in the composer."
+                                </p>
                             </div>
                         })}
                         {move || (settings_tab.get() == "models").then(|| view! {

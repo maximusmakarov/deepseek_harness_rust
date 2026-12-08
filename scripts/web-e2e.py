@@ -959,6 +959,122 @@ def run(args: argparse.Namespace) -> int:
         )
         check("language switches back without a reload", True)
 
+        # Agent presets: four roles, one server-side default for new sessions.
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const tab = [...document.querySelectorAll('.settings-nav button')]
+                    .find(b => b.textContent.trim() === 'Agent presets');
+                if (!tab) return false;
+                tab.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke, dt, "document.querySelectorAll('.preset-card').length === 4"
+            ),
+            timeout=STEP_TIMEOUT,
+            label="agent presets section",
+        )
+        presets_text = evaluate(
+            smoke, dt, "document.querySelector('.preset-grid')?.innerText || ''"
+        )
+        check(
+            "agent presets list all four roles",
+            all(
+                role in presets_text
+                for role in ("Plan", "Coding", "Question", "Orchestration")
+            ),
+            presets_text,
+        )
+        default_badge = evaluate(
+            smoke,
+            dt,
+            "document.querySelector('.preset-card.active')?.dataset.preset || ''",
+        )
+        check("agent presets mark the configured default", default_badge == "coding", default_badge)
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const card = document.querySelector('.preset-card[data-preset="plan"]');
+                const button = [...card.querySelectorAll('button')]
+                    .find(b => b.textContent.trim() === 'Make default');
+                if (!button) return false;
+                button.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: config_has("default_preset: plan"),
+            timeout=STEP_TIMEOUT,
+            label="default preset written",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "document.querySelector('.preset-card.active')?.dataset.preset === 'plan'",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="default preset badge",
+        )
+        check("changing the default moves the badge", True)
+
+        # A reload starts with no session, so the health handshake applies the
+        # persisted default to the composer chip.
+        dt.call("Page.reload")
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('textarea')"),
+            timeout=LOAD_TIMEOUT,
+            label="web ui reloaded for the preset default",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "document.querySelector('.preset-chip')?.textContent.includes('Plan')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="default preset on the composer",
+        )
+        check("the new-session default reaches the composer", True)
+        # Settings closed on reload; reopen so the Models flow below continues.
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const button = [...document.querySelectorAll('header button')]
+                    .find(b => b.textContent.trim() === 'Settings');
+                if (!button) return false;
+                button.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke, dt, "!!document.querySelector('dialog.settings-dialog')"
+            ),
+            timeout=STEP_TIMEOUT,
+            label="settings reopened after reload",
+        )
+        # The reload cleared the open session; restore it so the later turns
+        # keep writing to the same journal.
+        evaluate(
+            smoke,
+            dt,
+            "document.querySelector('.session-row .session')?.click()",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke, dt, "document.querySelectorAll('.chat-node.message').length >= 2"
+            ),
+            timeout=STEP_TIMEOUT,
+            label="session restored after reload",
+        )
+
         evaluate(
             smoke,
             dt,

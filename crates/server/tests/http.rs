@@ -163,6 +163,7 @@ async fn health_reports_the_configured_language() {
     assert!(body["version"].is_string(), "{body}");
     assert_eq!(body["desktop"], false, "{body}");
     assert_eq!(body["credential_onboarding"], true, "{body}");
+    assert_eq!(body["default_preset"], "coding", "{body}");
     assert_eq!(body["permission_mode"], "danger_full", "{body}");
     assert_eq!(body["license"], "MIT OR Apache-2.0", "{body}");
     assert!(

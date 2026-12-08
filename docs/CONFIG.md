@@ -24,6 +24,7 @@ search:
 ui:
   language: ru                  # ru | en
   credential_onboarding: true   # first-run API-key step in the web shell
+  default_preset: coding        # plan | coding | question | orchestration
 plugins:
   trusted_keys: []           # Ed25519 public keys (32-byte hex)
   cordis:                    # JS/npm plugins через node-sidecar
@@ -45,6 +46,11 @@ first-run шагом API-ключа в веб-оболочке: welcome-notice �
 `DSHR_DESKTOP=1`, который выставляет для встроенного сервера; её собственное
 окно входа владеет ключом. Если хотя бы один провайдер уже `usable`, шаг
 ключа не показывается.
+
+`ui.default_preset` (по умолчанию `coding`) — режим, с которым открывается
+новая сессия в веб-оболочке; открытая сессия сохраняет свой режим и уровень
+доступа в `session.json`. Значение читается из user-слоя на каждый запрос
+`GET /v1/health`, поэтому Settings → Agent presets применяет его без рестарта.
 
 `plugins.trusted_keys` включает режим подписи WASM-плагинов. Пустой список — подписи не проверяются (подписанный плагин без ключей отклоняется); непустой список — каждый WASM-плагин обязан иметь `signature` в манифесте, которая проверяется по одному из ключей. Отсутствие подписи или чужой ключ означает отказ загрузки. Ключи и подписи создаются командами `dshr plugin keygen` и `dshr plugin sign` — см. [PLUGINS.md](PLUGINS.md).
 

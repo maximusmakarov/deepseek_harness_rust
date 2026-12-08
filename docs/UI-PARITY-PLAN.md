@@ -4,7 +4,8 @@
 и context meter исключены из-за отсутствия данных в API, view-split частично
 вынесен в `ui/*` и записан в TECH-DEBT. Функциональные разрывы, не входившие в
 визуальный паритет, ведутся отдельно — [POST-PARITY](POST-PARITY.md) (queue/plan
-docks закрыты раундом 192, Settings Account/General — раундом 193).
+docks закрыты раундом 192, Settings Account/General — раундом 193, Agent
+presets — раундом 194).
 **Цель:** привести web-UI `dshr` к визуальному и поведенческому виду
 DeepSeek Harness (DSH), сохранив Leptos-шелл и текущий API `dshr`.
 

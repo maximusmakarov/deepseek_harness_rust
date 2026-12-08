@@ -149,6 +149,9 @@ pub struct UiConfig {
     /// preload marker suppresses it entirely; this switch disables only the
     /// credential step for other native shells.
     pub credential_onboarding: bool,
+    /// Default role preset for new sessions: `plan`, `coding`, `question` or
+    /// `orchestration`. Existing sessions keep their persisted preset.
+    pub default_preset: String,
 }
 
 impl Default for UiConfig {
@@ -156,6 +159,7 @@ impl Default for UiConfig {
         Self {
             language: "ru".to_owned(),
             credential_onboarding: true,
+            default_preset: "coding".to_owned(),
         }
     }
 }

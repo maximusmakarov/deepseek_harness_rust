@@ -1460,10 +1460,11 @@ async fn set_search_config(
 struct UiConfigRequest {
     language: Option<String>,
     credential_onboarding: Option<bool>,
+    default_preset: Option<String>,
 }
 
-/// The General settings read `ui.*` from the user layer; the reply mirrors the
-/// same defaults the rest of the server applies.
+/// The General and Agent-presets sections read `ui.*` from the user layer; the
+/// reply mirrors the same defaults the rest of the server applies.
 async fn get_ui_config(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1474,19 +1475,23 @@ async fn get_ui_config(
     Ok(Json(json!({
         "language": ui["language"].as_str().unwrap_or(&state.config.language),
         "credential_onboarding": ui["credential_onboarding"].as_bool().unwrap_or(true),
+        "default_preset": ui["default_preset"].as_str().unwrap_or("coding"),
     })))
 }
 
-/// Writes one or both `ui.*` fields through the user layer. The language is a
-/// small closed set; the onboarding flag stays additive so older clients keep
-/// sending only the language.
+/// Writes one or more `ui.*` fields through the user layer. The language and
+/// preset are small closed sets; the onboarding flag stays additive so older
+/// clients keep sending only the language.
 async fn set_ui_config(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<UiConfigRequest>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&state, &headers, None)?;
-    if body.language.is_none() && body.credential_onboarding.is_none() {
+    if body.language.is_none()
+        && body.credential_onboarding.is_none()
+        && body.default_preset.is_none()
+    {
         return Err(StatusCode::BAD_REQUEST);
     }
     let mut config = read_user_config(&state.config.home);
@@ -1497,6 +1502,10 @@ async fn set_ui_config(
         .as_str()
         .unwrap_or(&state.config.language)
         .to_owned();
+    let current_preset = config["ui"]["default_preset"]
+        .as_str()
+        .unwrap_or("coding")
+        .to_owned();
     let ui = config
         .as_object_mut()
         .expect("object")
@@ -1504,6 +1513,7 @@ async fn set_ui_config(
         .or_insert_with(|| json!({}));
     let ui = ui.as_object_mut().ok_or(StatusCode::BAD_REQUEST)?;
     let mut language = current;
+    let mut default_preset = current_preset;
     if let Some(value) = body.language {
         let value = value.trim().to_ascii_lowercase();
         if value != "en" && value != "ru" {
@@ -1515,9 +1525,18 @@ async fn set_ui_config(
     if let Some(flag) = body.credential_onboarding {
         ui.insert("credential_onboarding".into(), json!(flag));
     }
+    if let Some(value) = body.default_preset {
+        let preset = TurnPreset::from_key(value.trim()).ok_or(StatusCode::BAD_REQUEST)?;
+        ui.insert("default_preset".into(), json!(preset.key()));
+        default_preset = preset.key().to_owned();
+    }
     write_user_config(&state.config.home, &config)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(json!({ "ok": true, "language": language })))
+    Ok(Json(json!({
+        "ok": true,
+        "language": language,
+        "default_preset": default_preset,
+    })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -3190,6 +3209,9 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
         "language": language,
         "desktop": desktop,
         "credential_onboarding": credential_onboarding,
+        // The new-session default lives in the user layer like the language, so
+        // the shell applies it on the next handshake without a restart.
+        "default_preset": config["ui"]["default_preset"].as_str().unwrap_or("coding"),
         "permission_mode": state.config.mode.key(),
         // The Account section is the local identity of this dshr home; dshr has
         // no cloud account, so these are the fields it can honestly report.

@@ -3287,3 +3287,22 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   home/workspace/version, General читает `en`, live переключение на `ru` и
   обратно с записью в config.yaml), fmt/clippy; OpenAPI (`/v1/config/ui`)
   и docs/API/SERVER обновлены; `dist` и binary пересобраны.
+
+## Раунд 194 — Settings Agent presets и default_preset (08.12.2026)
+
+- В Settings появилась секция **Agent presets**: четыре карточки (Plan,
+  Coding, Question, Orchestration) с ролью, описанием, режимом доступа
+  (read-only / access level) и отметкой текущего default; «Make default»
+  пишет `ui.default_preset`.
+- `ui.default_preset` (по умолчанию `coding`) — новый ключ user-слоя;
+  `/v1/config/ui` читает/валидирует/пишет его рядом с языком и onboarding,
+  `/v1/health` отдаёт его live. Новая сессия открывается с этим режимом,
+  открытая сохраняет свой (per-session `session.json`).
+- Клиентский `localStorage:dshr-preset` убран: режим больше не разъезжается
+  между браузером и сервером; выбор в composer’е по-прежнему сохраняется в
+  сессии через `/permission`.
+- Проверки: server http 33 (+default_preset в health), `tests/ui_config.rs` 3
+  (+round-trip `plan`, 400 на `reviewer`), config 33, web 44, e2e **70/70**
+  (+4: четыре роли в списке, default-бейдж `coding`, запись `plan` и перенос
+  бейджа, после reload composer показывает Plan), fmt/clippy; `dist`, binary,
+  OpenAPI/CONFIG/API/SERVER обновлены.

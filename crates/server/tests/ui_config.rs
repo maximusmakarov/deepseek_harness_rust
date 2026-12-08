@@ -86,6 +86,7 @@ async fn reads_defaults_and_writes_ui_settings() {
     assert_eq!(status, StatusCode::OK, "{value}");
     assert_eq!(value["language"], "ru", "{value}");
     assert_eq!(value["credential_onboarding"], true, "{value}");
+    assert_eq!(value["default_preset"], "coding", "{value}");
 
     let (status, value) = call(
         &app,
@@ -96,6 +97,7 @@ async fn reads_defaults_and_writes_ui_settings() {
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
     assert_eq!(value["language"], "en", "{value}");
+    assert_eq!(value["default_preset"], "coding", "{value}");
 
     let written = std::fs::read_to_string(dir.path().join("config.yaml")).expect("config");
     assert!(written.contains("language: en"), "{written}");
@@ -108,6 +110,22 @@ async fn reads_defaults_and_writes_ui_settings() {
         &app,
         "POST",
         "/v1/config/ui",
+        Some(json!({"default_preset": "plan"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(value["default_preset"], "plan", "{value}");
+    let (_, value) = call(&app, "GET", "/v1/config/ui", None).await;
+    assert_eq!(value["default_preset"], "plan", "{value}");
+    let (_, health) = call(&app, "GET", "/v1/health", None).await;
+    assert_eq!(health["default_preset"], "plan", "{health}");
+    let written = std::fs::read_to_string(dir.path().join("config.yaml")).expect("config");
+    assert!(written.contains("default_preset: plan"), "{written}");
+
+    let (status, value) = call(
+        &app,
+        "POST",
+        "/v1/config/ui",
         Some(json!({"credential_onboarding": false})),
     )
     .await;
@@ -115,6 +133,7 @@ async fn reads_defaults_and_writes_ui_settings() {
     let (_, value) = call(&app, "GET", "/v1/config/ui", None).await;
     assert_eq!(value["credential_onboarding"], false, "{value}");
     assert_eq!(value["language"], "en", "{value}");
+    assert_eq!(value["default_preset"], "plan", "{value}");
     let (_, health) = call(&app, "GET", "/v1/health", None).await;
     assert_eq!(health["credential_onboarding"], false, "{health}");
 }
@@ -134,6 +153,15 @@ async fn rejects_bad_ui_settings() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
     let (status, _) = call(&app, "POST", "/v1/config/ui", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/v1/config/ui",
+        Some(json!({"default_preset": "reviewer"})),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
     let (status, _) = call(

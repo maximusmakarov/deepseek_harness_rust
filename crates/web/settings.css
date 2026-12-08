@@ -548,3 +548,116 @@ dialog.settings-dialog .settings-section > .tool {
     grid-template-columns: 1fr;
   }
 }
+
+/* Agent presets: one card per role, with the new-session default marked. */
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.preset-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.preset-card.active {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.preset-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.preset-card-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.preset-card-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.preset-card-title strong {
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.preset-card-role {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+}
+
+.preset-card-badge {
+  margin-left: auto;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.preset-card-desc {
+  min-height: 36px;
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.preset-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.preset-card-mode {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+}
+
+.preset-default-button {
+  margin-left: auto;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+}
+
+.preset-default-button:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.preset-default-button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+@media (max-width: 720px) {
+  .preset-grid {
+    grid-template-columns: 1fr;
+  }
+}

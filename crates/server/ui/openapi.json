@@ -38,19 +38,20 @@
     },
     "/v1/config/ui": {
       "get": {
-        "summary": "Read ui.language and ui.credential_onboarding",
+        "summary": "Read ui.language, ui.credential_onboarding and ui.default_preset",
         "responses": {"200": {"description": "UI settings"}}
       },
       "post": {
-        "summary": "Write ui.language and/or ui.credential_onboarding",
+        "summary": "Write ui.language, ui.credential_onboarding and/or ui.default_preset",
         "requestBody": {
           "required": true,
           "content": {"application/json": {"schema": {"type": "object", "properties": {
             "language": {"type": "string", "enum": ["en", "ru"]},
-            "credential_onboarding": {"type": "boolean"}
+            "credential_onboarding": {"type": "boolean"},
+            "default_preset": {"type": "string", "enum": ["plan", "coding", "question", "orchestration"]}
           }}}}
         },
-        "responses": {"200": {"description": "Stored UI settings"}, "400": {"description": "Invalid language or empty body"}}
+        "responses": {"200": {"description": "Stored UI settings"}, "400": {"description": "Invalid language/preset or empty body"}}
       }
     },
     "/v1/sessions": {
