@@ -941,3 +941,66 @@ dialog.confirm-dialog button:disabled {
   opacity: 0.45;
   cursor: default;
 }
+
+/* Plugin detail sheet, opened from the Plugins page's Info action. */
+dialog.plugin-detail {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 1001;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  margin: 0;
+  padding: 20px;
+  overflow-y: auto;
+  transform: translate(-50%, -50%);
+  border: 0;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: var(--dsw-elevation-prominent, 0 24px 64px rgb(0 0 0 / 28%));
+}
+
+.plugin-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.plugin-detail-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.plugin-detail-title h3 {
+  margin: 0;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-detail-title span {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+}
+
+.plugin-detail-desc {
+  margin: 14px 0 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.plugin-detail-link {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+dialog.plugin-detail .plugin-card-actions {
+  margin-top: 16px;
+}

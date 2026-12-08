@@ -3242,3 +3242,11 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   при изменении; `start_turn` также наследует header, если runtime пуст.
 - Проверки: server http 33 (+restart: новый AppState видит plan/read_only),
   web 40, e2e 56/56; clippy/fmt.
+
+## Раунд 191 — plugin detail sheet (08.12.2026)
+
+- Info в Plugins page теперь открывает detail sheet: имя, версия, описание,
+  homepage/repository, Install/Close; статус-строка сохраняется.
+- Модалка использует тот же mask/поверхность, что Settings/Full access.
+- Проверки: web 40, e2e 56/56, plugin-smoke 99/99, server http 33,
+  workspace clippy/fmt.

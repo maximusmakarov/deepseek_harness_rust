@@ -118,6 +118,19 @@ struct ProviderInfo {
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
+struct PluginInfoView {
+    name: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    homepage: String,
+    #[serde(default)]
+    repository: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
 struct PermissionResponse {
     #[serde(default)]
     preset: Option<String>,
@@ -2616,6 +2629,7 @@ fn App() -> impl IntoView {
     let ratings = RwSignal::new(BTreeMap::<String, u8>::new());
     let reviews = RwSignal::new(BTreeMap::<String, ReviewSummary>::new());
     let plugin_status = RwSignal::new(String::new());
+    let plugin_info = RwSignal::new(None::<PluginInfoView>);
     let clients = RwSignal::new(Vec::<ClientHalfInfo>::new());
     let live_plugins = RwSignal::new(Vec::<LivePlugin>::new());
     let initial_panel = initial_panel();
@@ -3583,14 +3597,11 @@ fn App() -> impl IntoView {
         spawn_local(async move {
             let encoded = js_sys::encode_uri_component(&name);
             let url = format!("/v1/plugins/info?name={encoded}");
-            match get_json::<serde_json::Value>(&url, &token_value).await {
-                Ok(info) => plugin_status.set(format!(
-                    "{}@{} — {} {}",
-                    info["name"].as_str().unwrap_or(&name),
-                    info["version"].as_str().unwrap_or(""),
-                    info["description"].as_str().unwrap_or(""),
-                    info["homepage"].as_str().unwrap_or("")
-                )),
+            match get_json::<PluginInfoView>(&url, &token_value).await {
+                Ok(info) => {
+                    plugin_status.set(format!("{}@{} — {}", info.name, info.version, info.description));
+                    plugin_info.set(Some(info));
+                }
                 Err(error) => plugin_status.set(format!("info error: {error}")),
             }
         });
@@ -4778,6 +4789,40 @@ fn App() -> impl IntoView {
                     <SlotRegion region="plugins.detail" />
                 </div>
             </dialog>
+        })}
+        {move || plugin_info.get().map(|info| {
+            let install_name = info.name.clone();
+            view! {
+                <div class="modal-mask" on:click=move |_| plugin_info.set(None)></div>
+                <dialog open class="plugin-detail" aria-modal="true">
+                    <header class="plugin-detail-head">
+                        <div class="plugin-art"><Icon name="plugins" /></div>
+                        <div class="plugin-detail-title">
+                            <h3>{info.name.clone()}</h3>
+                            <span>{format!("v{}", info.version)}</span>
+                        </div>
+                        <button
+                            class="plugins-close"
+                            title="Close plugin details"
+                            on:click=move |_| plugin_info.set(None)
+                        ><Icon name="x" /><span>"Close"</span></button>
+                    </header>
+                    <p class="plugin-detail-desc">{info.description.clone()}</p>
+                    {(!info.homepage.is_empty()).then(|| view! {
+                        <p class="plugin-detail-link">{format!("Homepage: {}", info.homepage)}</p>
+                    })}
+                    {(!info.repository.is_empty()).then(|| view! {
+                        <p class="plugin-detail-link">{format!("Repository: {}", info.repository)}</p>
+                    })}
+                    <div class="plugin-card-actions">
+                        <button class="primary" on:click=move |_| {
+                            install_cb.run(install_name.clone());
+                            plugin_info.set(None);
+                        }>"Install"</button>
+                        <button on:click=move |_| plugin_info.set(None)>"Close"</button>
+                    </div>
+                </dialog>
+            }
         })}
         <PanelRegion
             panel=panel_plugin

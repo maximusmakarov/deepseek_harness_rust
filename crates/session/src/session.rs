@@ -196,6 +196,8 @@ mod tests {
             model: "deepseek-flash".into(),
             cwd: "/tmp".into(),
             title: None,
+            preset: None,
+            access: None,
         };
         Session::empty(header, PathBuf::from("/tmp/session"))
     }
