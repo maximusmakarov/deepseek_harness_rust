@@ -1879,7 +1879,7 @@ fn connect_events(
     approval: RwSignal<Option<ApprovalInfo>>,
     question: RwSignal<Option<QuestionInfo>>,
     usage: RwSignal<UsageView>,
-    turns_finished: RwSignal<u32>,
+    queue_version: RwSignal<u32>,
 ) {
     let url = events_url(
         &format!("/v1/sessions/{session}/events"),
@@ -1948,10 +1948,45 @@ fn connect_events(
                     if allow { "allowed" } else { "denied" }
                 ));
             }
+            "queue" => {
+                // The server started a persisted follow-up turn; re-read the
+                // list so the dock drops the row it consumed.
+                queue_version.update(|version| *version += 1);
+            }
+            "turn_started" => {
+                // Server-started queued turn: the shell never sent this prompt
+                // itself, so append the user row here.
+                let text = value["prompt"].as_str().unwrap_or_default().to_owned();
+                let images: Vec<String> = value["images"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|image| image.as_str().map(ToOwned::to_owned))
+                    .collect();
+                nodes.update(|items| {
+                    let turn = items.iter().filter(|node| node.kind == "user").count() + 1;
+                    let seq = items.len();
+                    items.push(ChatNode {
+                        key: format!("{turn}:{seq}"),
+                        kind: "user".into(),
+                        turn,
+                        status: "settled".into(),
+                        text: if text.trim().is_empty() {
+                            "Queued attachment".to_owned()
+                        } else {
+                            text
+                        },
+                        reasoning: String::new(),
+                        images,
+                        calls: Vec::new(),
+                        seq,
+                        message_id: format!("m{seq}"),
+                    });
+                });
+            }
             "done" => {
                 streaming.set(false);
                 busy.set(false);
-                turns_finished.update(|count| *count += 1);
                 status.set("done".into());
                 if let Ok(report) = serde_json::from_value::<UsageView>(value["usage"].clone()) {
                     usage.update(|total| {
@@ -1986,7 +2021,6 @@ fn connect_events(
             "cancelled" => {
                 streaming.set(false);
                 busy.set(false);
-                turns_finished.update(|count| *count += 1);
                 status.set("cancelled".into());
                 nodes.update(|items| {
                     if let Some(last) = items.last_mut() {
@@ -1997,7 +2031,6 @@ fn connect_events(
             "error" => {
                 streaming.set(false);
                 busy.set(false);
-                turns_finished.update(|count| *count += 1);
                 let message = value["message"].as_str().unwrap_or("error");
                 status.set(format!("error: {message}"));
                 nodes.update(|items| {
@@ -2826,9 +2859,6 @@ fn dispatch_turn(
     busy: RwSignal<bool>,
     streaming: RwSignal<bool>,
     status: RwSignal<String>,
-    queue: RwSignal<Vec<QueuedTurn>>,
-    retry: Option<QueuedTurn>,
-    queue_paused: RwSignal<bool>,
 ) {
     let images = attachment_previews(&attachments);
     nodes.update(|items| {
@@ -2872,20 +2902,6 @@ fn dispatch_turn(
         )
         .await;
         if let Err(error) = result {
-            // A queued turn that cannot start (typically a 409 after a reload
-            // while the server is still running) goes back to the front of the
-            // queue; the next finished turn retries it.
-            if let Some(item) = retry {
-                queue.update(|list| {
-                    if !list.iter().any(|entry| entry.id == item.id) {
-                        list.insert(0, item);
-                    }
-                });
-                // The server is still busy (e.g. this page reloaded mid-turn):
-                // wait for the next finished turn instead of retrying in a
-                // tight 409 loop.
-                queue_paused.set(true);
-            }
             status.set(format!("error: {error}"));
             busy.set(false);
         }
@@ -3170,12 +3186,9 @@ fn App() -> impl IntoView {
     // False between selecting a session and reading its persisted queue: the
     // persistence effect must not overwrite the file with the empty local list.
     let queue_synced = RwSignal::new(true);
-    // Set when a restored queued turn hit 409 (server still busy); cleared by
-    // the next settled turn so the queue does not retry on every render.
-    let queue_paused = RwSignal::new(false);
-    // Bumped on every settled turn (done/cancelled/error) so the queue drains
-    // exactly once per finished turn instead of polling the server.
-    let turns_finished = RwSignal::new(0u32);
+    // Bumped by the server's `queue` SSE event; the shell re-reads the
+    // persisted list instead of guessing which turn the server started.
+    let queue_version = RwSignal::new(0u32);
     let todo_collapsed = RwSignal::new(true);
     let approval = RwSignal::new(None::<ApprovalInfo>);
     let question = RwSignal::new(None::<QuestionInfo>);
@@ -3832,6 +3845,7 @@ fn App() -> impl IntoView {
                     .collect()
             })
             .unwrap_or_default();
+            let had_restored = !restored.is_empty();
             queue.update(|list| {
                 let mut merged = restored;
                 merged.append(list);
@@ -3842,6 +3856,16 @@ fn App() -> impl IntoView {
             });
             queue_next_id.set(queue.get_untracked().len() as u32 + 1);
             queue_synced.set(true);
+            if had_restored {
+                // An idle server starts the restored turn even without a
+                // local send; a busy one ignores the request.
+                let _ = post_json::<Value>(
+                    &format!("/v1/sessions/{queue_id}/queue/drain"),
+                    &queue_token,
+                    &serde_json::json!({}),
+                )
+                .await;
+            }
         });
         connect_events(
             id,
@@ -3853,7 +3877,7 @@ fn App() -> impl IntoView {
             approval,
             question,
             usage,
-            turns_finished,
+            queue_version,
         );
         broadcast_host_state();
     };
@@ -3891,7 +3915,7 @@ fn App() -> impl IntoView {
                         approval,
                         question,
                         usage,
-                        turns_finished,
+                        queue_version,
                     );
                     refresh_sessions();
                 }
@@ -3981,53 +4005,8 @@ fn App() -> impl IntoView {
             busy,
             streaming,
             status,
-            queue,
-            None,
-            queue_paused,
         );
     };
-
-    // Drain one queued turn per finished turn. `turns_finished` is the edge, so
-    // a failed request does not spin the queue: only a settled turn advances it.
-    Effect::new(move |_| {
-        let _ = turns_finished.get();
-        let queued = queue.get();
-        let _ = current.get();
-        if busy.get() || queue_paused.get() || queued.is_empty() {
-            return;
-        }
-        let Some(session) = current.get_untracked() else {
-            return;
-        };
-        let item = queued[0].clone();
-        queue.update(|list| {
-            list.remove(0);
-        });
-        let retry = item.clone();
-        dispatch_turn(
-            session,
-            token.get_untracked(),
-            item.preset,
-            item.access,
-            item.text,
-            item.attachments,
-            nodes,
-            busy,
-            streaming,
-            status,
-            queue,
-            Some(retry),
-            queue_paused,
-        );
-    });
-
-    // A settled turn unpauses a queue that hit 409 while the page was reloading.
-    Effect::new(move |_| {
-        let finished = turns_finished.get();
-        if finished > 0 {
-            queue_paused.set(false);
-        }
-    });
 
     // Persist the follow-up queue next to the session journal, so a reload or a
     // server restart does not lose it. The shell owns the list and PUTs it whole.
@@ -4049,6 +4028,36 @@ fn App() -> impl IntoView {
                 &serde_json::json!({ "turns": turns }),
             )
             .await;
+        });
+    });
+
+    // Server-driven queue: a `queue` SSE event means the server consumed an
+    // entry, so re-read the persisted list instead of guessing.
+    Effect::new(move |_| {
+        let version = queue_version.get();
+        let Some(session) = current.get() else {
+            return;
+        };
+        if version == 0 || !queue_synced.get_untracked() {
+            return;
+        }
+        let token_value = token.get_untracked();
+        spawn_local(async move {
+            if let Ok(data) = get_json::<SessionQueueResponse>(
+                &format!("/v1/sessions/{session}/queue"),
+                &token_value,
+            )
+            .await
+            {
+                let restored: Vec<QueuedTurn> = data
+                    .turns
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, value)| queued_turn_from_value(value, index as u32 + 1))
+                    .collect();
+                queue.set(restored);
+                queue_next_id.set(queue.get_untracked().len() as u32 + 1);
+            }
         });
     });
 

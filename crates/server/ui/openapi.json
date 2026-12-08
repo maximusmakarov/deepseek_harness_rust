@@ -139,6 +139,13 @@
         "responses": {"200": {"description": "Turn accepted"}, "429": {"description": "Rate limited"}}
       }
     },
+    "/v1/sessions/{id}/queue/drain": {
+      "post": {
+        "summary": "Start the first persisted queued turn when idle",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {"200": {"description": "started flag"}}
+      }
+    },
     "/v1/sessions/{id}/queue": {
       "get": {
         "summary": "Read the persisted follow-up queue",

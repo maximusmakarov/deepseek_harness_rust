@@ -3512,3 +3512,19 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - Проверки: server http **41** (+rename/валидация/рестарт), e2e **86/86**
   (+2: DOM и persisted title), fmt/clippy; OpenAPI/API обновлены,
   `dist`/binary пересобраны.
+
+## Раунд 208 — очередь исполняет сервер, а не вкладка
+
+- После каждого завершённого turn'а сервер сам забирает первый элемент из
+  `<session>/queue.json` и запускает его через собственный HTTP-вход
+  (`POST /turns` с `x-dshr-queued: 1`), поэтому очередь продолжается даже без
+  открытого шелла. PUT при свободной сессии и новый `POST /queue/drain`
+  запускают её сразу.
+- `draining` AtomicBool закрывает гонку «busy ещё false, а self-POST уже в
+  пути»; при ошибке запуска элемент возвращается в начало файла.
+- Новые SSE-события: `queue` (очередь изменилась — шелл перечитывает файл) и
+  `turn_started` (серверный turn — шелл добавляет user-узел, который сам не
+  отправлял). Клиентский drain и 409-retry удалены.
+- Проверки: server http **41** (+drain без self-endpoint не теряет turn),
+  e2e **86/86** (queue-сценарий теперь проходит через серверный запуск), web
+  58, fmt/clippy; OpenAPI/API обновлены, `dist`/binary пересобраны.

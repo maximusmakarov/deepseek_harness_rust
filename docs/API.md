@@ -48,11 +48,12 @@ dshr serve --bind 127.0.0.1 --port 55678
 | GET | `/v1/sessions/{id}/events` | SSE | поток `ServerEvent` |
 | GET | `/v1/sessions/{id}/queue` | — | `{turns: [{prompt, preset?, access?, attachments?}]}` — сохранённая очередь follow-up'ов |
 | PUT | `/v1/sessions/{id}/queue` | `{turns: [...]}` (≤ 20, ≤ 64 МиБ) | `{turns: n}` — атомарная запись `<session>/queue.json` (0600) |
+| POST | `/v1/sessions/{id}/queue/drain` | `{}` | `{started: bool}` — запускает первый сохранённый turn через собственный HTTP-вход (`x-dshr-queued`), если сессия свободна |
 | POST | `/v1/sessions/{id}/cancel` | `{}` | `{cancelled}` |
 | POST | `/v1/sessions/{id}/approvals/{approval_id}` | `{approved}` | `{resolved}` |
 | POST | `/v1/sessions/{id}/questions/{question_id}` | `{answer}` | `{resolved}` |
 
-`ServerEvent` (JSON, поле `type`): `text`, `tool_start`, `tool_end`, `approval`, `review`, `question`, `done`, `cancelled`, `error`.
+`ServerEvent` (JSON, поле `type`): `text`, `tool_start`, `tool_end`, `approval`, `review`, `question`, `queue`, `turn_started`, `done`, `cancelled`, `error`.
 
 `attachments` элемента: `{name?, media_type, data}` (base64). До 5 штук по
 8 МиБ: изображения PNG/JPEG/WebP/GIF уходят image-блоками; PDF

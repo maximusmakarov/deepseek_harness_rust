@@ -376,6 +376,9 @@ struct Runtime {
     questions: Arc<Mutex<HashMap<String, oneshot::Sender<String>>>>,
     question_counter: Arc<AtomicU64>,
     busy: AtomicBool,
+    /// One self-POST drain at a time; the busy flag flips only when that
+    /// request reaches start_turn, which leaves a small race window.
+    draining: AtomicBool,
     /// Last preset/access chosen for this session; a turn without explicit
     /// fields inherits them, so a reload or a second client keeps the mode.
     preset: Mutex<Option<TurnPreset>>,
@@ -393,6 +396,7 @@ impl Runtime {
             questions: Arc::new(Mutex::new(HashMap::new())),
             question_counter: Arc::new(AtomicU64::new(1)),
             busy: AtomicBool::new(false),
+            draining: AtomicBool::new(false),
             preset: Mutex::new(None),
             access: Mutex::new(None),
         }
@@ -435,6 +439,18 @@ pub enum ServerEvent {
         id: String,
         question: String,
         options: Vec<String>,
+    },
+    /// The persisted follow-up queue changed (a queued turn was started or
+    /// restored); the shell re-reads it instead of guessing.
+    Queue {
+        session_id: String,
+        queued: usize,
+    },
+    /// A server-started (queued) turn began: the shell appends the user node it
+    /// never saw a local send for.
+    TurnStarted {
+        prompt: String,
+        images: Vec<String>,
     },
     Done {
         session_id: String,
@@ -871,6 +887,7 @@ pub fn router(state: AppState) -> Router {
                 .put(set_session_queue)
                 .layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
+        .route("/v1/sessions/{id}/queue/drain", post(drain_session_queue))
         .route("/v1/sessions/events", get(session_feed))
         .route("/v1/sessions/{id}/events", get(session_events))
         .route("/v1/sessions/{id}/cancel", post(cancel_turn))
@@ -4052,6 +4069,90 @@ fn write_session_queue(dir: &std::path::Path, turns: &[TurnRequest]) -> std::io:
     std::fs::rename(&temp, &path)
 }
 
+/// Pops the first queued turn and persists the rest; `None` when empty.
+fn take_next_queued(dir: &std::path::Path) -> Option<TurnRequest> {
+    let path = dir.join("queue.json");
+    let mut turns = read_session_queue(&path);
+    if turns.is_empty() {
+        return None;
+    }
+    let next = turns.remove(0);
+    let _ = write_session_queue(dir, &turns);
+    Some(next)
+}
+
+/// Starts the next persisted turn through the server's own HTTP surface (the
+/// turn runner is an HTTP handler; re-entering it keeps one code path). Returns
+/// false when the queue is empty, the session is busy, or no self endpoint is
+/// bound (tests).
+async fn start_next_queued(state: &AppState, id: &str) -> bool {
+    let runtime = state.runtime(id).await;
+    if runtime.busy.load(Ordering::SeqCst) {
+        return false;
+    }
+    if runtime
+        .draining
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return false;
+    }
+    let Ok(session) = state.store.open(id) else {
+        runtime.draining.store(false, Ordering::SeqCst);
+        return false;
+    };
+    let Some(next) = take_next_queued(&session.dir) else {
+        runtime.draining.store(false, Ordering::SeqCst);
+        return false;
+    };
+    let queued = read_session_queue(&session.dir.join("queue.json")).len();
+    let _ = runtime.tx.send(ServerEvent::Queue {
+        session_id: id.to_owned(),
+        queued,
+    });
+    let port = state.config.bind.port();
+    if port == 0 {
+        // No reachable self endpoint (unit tests): keep the turn queued.
+        let mut turns = read_session_queue(&session.dir.join("queue.json"));
+        turns.insert(0, next);
+        let _ = write_session_queue(&session.dir, &turns);
+        runtime.draining.store(false, Ordering::SeqCst);
+        return false;
+    }
+    let state = state.clone();
+    let drain_runtime = Arc::clone(&runtime);
+    let id = id.to_owned();
+    let token = state.config.token.clone();
+    tokio::spawn(async move {
+        let url = format!("http://127.0.0.1:{port}/v1/sessions/{id}/turns");
+        let sent = reqwest::Client::new()
+            .post(url)
+            .bearer_auth(token)
+            .timeout(Duration::from_secs(30))
+            .header("x-dshr-queued", "1")
+            .json(&next)
+            .send()
+            .await;
+        let accepted = matches!(sent, Ok(ref response) if response.status().is_success());
+        drain_runtime.draining.store(false, Ordering::SeqCst);
+        if accepted {
+            return;
+        }
+        // Put the turn back so a later retry (shell or turn end) sees it.
+        if let Ok(session) = state.store.open(&id) {
+            let mut turns = read_session_queue(&session.dir.join("queue.json"));
+            turns.insert(0, next);
+            let _ = write_session_queue(&session.dir, &turns);
+            let runtime = state.runtime(&id).await;
+            let _ = runtime.tx.send(ServerEvent::Queue {
+                session_id: id.clone(),
+                queued: turns.len(),
+            });
+        }
+    });
+    true
+}
+
 /// Follow-ups queued by the shell while a turn runs. The shell owns the list
 /// and PUTs it whole; the server only persists it next to the journal, so a
 /// reload or a server restart does not lose the queue.
@@ -4092,7 +4193,21 @@ async fn set_session_queue(
     let session = state.store.open(&id).map_err(not_found)?;
     write_session_queue(&session.dir, &body.turns)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    // An idle session starts the first queued turn immediately; a busy one
+    // picks it up when its current turn settles.
+    start_next_queued(&state, &id).await;
     Ok(Json(json!({ "turns": body.turns.len() })))
+}
+
+/// The shell asks for a drain after restoring a queue on an idle session.
+async fn drain_session_queue(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&state, &headers, None)?;
+    let started = start_next_queued(&state, &id).await;
+    Ok(Json(json!({ "started": started })))
 }
 
 async fn session_permission(
@@ -4187,12 +4302,24 @@ async fn start_turn(
     Json(body): Json<TurnRequest>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&state, &headers, None)?;
+    let queued = headers
+        .get("x-dshr-queued")
+        .is_some_and(|value| value == "1");
     if body.prompt.trim().is_empty() && body.attachments.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
     if body.attachments.len() > MAX_ATTACHMENTS {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let queued_images: Vec<String> = if queued {
+        body.attachments
+            .iter()
+            .filter(|attachment| attachment.media_type.starts_with("image/"))
+            .map(|attachment| format!("data:{};base64,{}", attachment.media_type, attachment.data))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let prepared = prepare_attachments(body.attachments).await?;
     let preset_given = body.preset.is_some();
     let access_given = body.access.is_some();
@@ -4249,6 +4376,13 @@ async fn start_turn(
         .is_err()
     {
         return Err(StatusCode::CONFLICT);
+    }
+
+    if queued {
+        let _ = runtime.tx.send(ServerEvent::TurnStarted {
+            prompt: body.prompt.clone(),
+            images: queued_images,
+        });
     }
 
     // One adapter instance serves this turn even if Settings reloads another
@@ -4431,6 +4565,9 @@ async fn start_turn(
         }
         runtime.busy.store(false, Ordering::SeqCst);
         *runtime.cancel.lock().await = None;
+        // The persisted follow-up queue runs even if no shell is attached; the
+        // shell only displays and edits it.
+        start_next_queued(&turn_state, &session_id).await;
         publish_session(&turn_state, &session_id).await;
     });
 

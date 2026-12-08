@@ -271,6 +271,28 @@ async fn session_queue_persists_and_validates() {
     .await;
     assert_eq!(listed["turns"][0]["prompt"], "queued follow-up", "{listed}");
 
+    // No self endpoint in tests (bind :0): the drain endpoint reports that it
+    // did not start anything and must keep the turn queued.
+    let (status, drained) = call(
+        &app,
+        "POST",
+        &format!("/v1/sessions/{id}/queue/drain"),
+        Some("test-token"),
+        Body::from("{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{drained}");
+    assert_eq!(drained["started"], false, "{drained}");
+    let (_, kept) = call(
+        &app,
+        "GET",
+        &format!("/v1/sessions/{id}/queue"),
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(kept["turns"].as_array().expect("turns").len(), 1, "{kept}");
+
     // A new AppState over the same home reads the same queue file.
     let restarted = router(state(dir.path()));
     let (_, reloaded) = call(
