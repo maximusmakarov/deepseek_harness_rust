@@ -218,7 +218,8 @@ scripts/package-desktop.sh 0.1.0
 он ждёт выхода приложения, заменяет текущий `.app` и открывает новый. Замена
 пользовательская (кнопка в трее), notarization нет.
 
-С раунда 199 то же самое доступно в Settings → **Updates**: канал Stable/Beta,
+Решение владельца (08.12.2026): notarization не требуется — продукт для личного
+использования, ad-hoc подписи достаточно. С раунда 199 то же самое доступно в Settings → **Updates**: канал Stable/Beta,
 Check now / Download / Install и статус (фаза + версия + типизированная ошибка
 `network|disk|checksum|asset|install|other`). Каждый шаг пишет
 `<home>/desktop-update-state.json`, который сервер отдаёт в `/v1/desktop/update`

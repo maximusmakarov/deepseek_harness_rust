@@ -27,10 +27,10 @@ e2e. Внешние блокеры (Apple Developer ID) не считаются 
 | № | Задача | Статус | DoD |
 |---|---|---|---|
 | P0.1 | **Updater** | ✅ раунд 199 | Канал Stable/Beta, Check/Download/Install в Settings → Updates (desktop) и в трее; SHA256SUMS, helper-замена `.app`; статус в `<home>/desktop-update-state.json`, read-only зеркало в веб General (`/v1/desktop/update`); ошибки типизированы (`network`/`disk`/`checksum`/`asset`/`install`/`other`), диск проверяется до скачивания. Границы: установка — macOS `.app`, без notarization. |
-| P0.2 | **Notarization** | ⏸ внешний блокер | Тулинг — `scripts/notarize-app.sh`; нужны Apple Developer ID, сертификат и app-specific password. Без них — ad-hoc подпись, как сейчас. |
+| P0.2 | **Notarization** | ❌ не требуется | Решение владельца: продукт для личного использования, распространяется ad-hoc-подпись. Тулинг (`scripts/notarize-app.sh`) остаётся на случай смены решения. |
 
 ## Порядок
 
-1. Все P1 закрыты раундами 192–198.
-2. P0.1 закрыт раундом 199. Остаётся только P0.2 (notarization) — внешний
-   блокер: нужны Apple Developer ID, сертификат и app-specific password.
+1. Все P1 закрыты раундами 192–198, P0.1 — раундом 199.
+2. P0.2 (notarization) снят решением владельца: личное использование, ad-hoc
+   подпись достаточна. Открытых пунктов плана нет.

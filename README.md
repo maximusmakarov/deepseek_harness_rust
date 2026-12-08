@@ -262,8 +262,9 @@ docs/adr              001–041
 Текущий пост-паритетный backlog (P0/P1) — [POST-PARITY](docs/POST-PARITY.md):
 settings Account/General (✅ раунды 193, 198) / Agent presets (✅ раунд 194), версии/обновления
 плагинов (✅ раунд 195), queue/plan docks (✅ раунд 192), auto review
-(✅ раунд 196), PDF/произвольные вложения (✅ раунд 197), desktop updater (✅ раунд 199); notarization заблокирована отсутствием Apple
-Developer ID/сертификата.
+(✅ раунд 196), PDF/произвольные вложения (✅ раунд 197), desktop updater (✅ раунд 199).
+Notarization не требуется: проект используется лично, распространяется
+ad-hoc-подпись (решение владельца).
 
 Закрыто в раунде 116: первый релиз `v0.1.0` и GHCR-tap — бутылки в GHCR, tap
 `maximusmakarov/homebrew-dshr`, `brew fetch` проверен
@@ -271,7 +272,7 @@ Developer ID/сертификата.
 
 **Осталось:**
 1. Windows sandbox (persistent helper), сеть Windows.
-2. Tauri: трей, автообновление, notarization (бандл `.app` уже собирается).
+2. Desktop: трей и автообновление ✅ раунд 199 (бандл `.app` собирается); notarization не требуется для личного использования.
 3. Полный Cordis: runtime pack (117), npm-резолвер/CAS (118), шим (119–126: `agents`-мост, `subagents`, `commands` в TUI/агенте/HTTP, `settings`, матрица сервисов) закрыты — четыре плагина с host-половиной работают ([CONFORMANCE](docs/CONFORMANCE.md)); остаются клиентские половины (C-full) и сервисы, которым нужен хостовый рантайм (`llm`/`conversation`/`attachments`); conformance-набор реальных плагинов — n=11, цель ADR-013 §6 (8–12) достигнута с запасом (HMR, аудит, региональный монтаж слотов, экспериментальный `dsh.client.runtime`, PoC тира B `dsh.client.host_modules` и C-lite/C2 — React-компоненты слотов с host-hooks, сервисами `ctx.get('slots')`/`locale`/`ctx.inject`, React-контрактом моста, design-system примитивами, портированными из reference в C2.1–C2.6 (атомы и все 204 иконки, с C2.2 — полный `Tooltip`, с C2.3 — ядро `Menu`/`MenuItemButton`, с C2.4 — reference submenu page-layout, 200-мс hover grace и `MenuGroup`/`observeStickyMenuGroups`, с C2.5 — reference `JsonBlock` и dependency-free `MarkdownText`-подмножество, с C2.6 (раунды 98–101) — полная submenu-механика, C3.1 store-seats и C1.5 fallback-маршруты; остаются upstream markdown-стек и renderer-семантика), одиннадцатью реальными плагинами, C1 host HTTP-маршрутами плагинов и C1.3 слот-контрактом по референсному каталогу (122 слота, правила `SlotCore`) — уже есть); остаются host-сервисы `pluginManager`/settings для UI `dsh-plugin-debugging`/`dsh-plugin-studio`; остаются nightly-прогон и отчёт матрицы, а также C1-остатки (стриминг, отсутствие аутентификации на plugin-маршрутах; сервисы `sessions`/`sessionProjections` с раунда 87 (C1.1) работают из снимка с задержкой ≤ 5 с, prefix-маршруты, таблица `routes` в статусе, фильтр MCP-псевдо-инструментов и loopback-only политика — с раунда 86). Полная React-совместимость (полный design-system, React-контекст шелла, SlotMap-остатки: `hoc`-вложение, renderer-семантика, owner props с функциями, per-frame фильтрация цепочек и полный chat-view; chain-элекция и owner shares трёх реальных сайтов закрыты в C4.1, раунд 102, store seats — в C3.1; каталог/регистрация/kinds/winners/children/deferred inject закрыты в C1.3, раунд 91; host-сервисы `webServer`/`ctx.baseUrl`/`configForms` выровнены по reference-контракту в C1.4, раунд 92, а `registerFallback`/`registerUpgrade` остаются неподдержанными) — уже решение владельца по C-full [ADR-040](docs/adr/040-react-client-half.md) (D не рекомендуется).
 
 Критерии выхода — [docs/PLAN.md §5](docs/PLAN.md#5-фазы), задачи — [docs/ROADMAP.md](docs/ROADMAP.md).
