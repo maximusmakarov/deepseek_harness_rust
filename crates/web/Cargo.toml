@@ -31,6 +31,7 @@ web-sys = { version = "0.3", features = [
   "MessageEvent",
   "Node",
   "NodeList",
+  "PointerEvent",
   "Storage",
   "UrlSearchParams",
   "Window",

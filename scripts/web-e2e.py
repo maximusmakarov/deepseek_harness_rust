@@ -365,6 +365,50 @@ def run(args: argparse.Namespace) -> int:
             )
             == 280,
         )
+        # Drag the sidebar resizer: the width follows the pointer and is
+        # clamped to the reference 264..420 range.
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const handle = document.querySelector('.sidebar-resize');
+                const shell = document.querySelector('.app-shell');
+                handle.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, clientX: 280}));
+                shell.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, clientX: 360}));
+                shell.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, clientX: 360}));
+                return true;
+            })()""",
+        )
+        check(
+            "sidebar resizer grows the column",
+            evaluate(
+                smoke,
+                dt,
+                "Math.round(document.querySelector('.app-sidebar').getBoundingClientRect().width)",
+            )
+            == 360,
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const handle = document.querySelector('.sidebar-resize');
+                const shell = document.querySelector('.app-shell');
+                handle.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, clientX: 360}));
+                shell.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, clientX: 280}));
+                shell.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, clientX: 280}));
+                return true;
+            })()""",
+        )
+        check(
+            "sidebar resizer restores the default width",
+            evaluate(
+                smoke,
+                dt,
+                "Math.round(document.querySelector('.app-sidebar').getBoundingClientRect().width)",
+            )
+            == 280,
+        )
 
         # Send the prompt through the real form path (native setter + input event
         # so the Leptos signal sees the change).

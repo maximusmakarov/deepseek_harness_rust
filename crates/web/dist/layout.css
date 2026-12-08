@@ -7,7 +7,7 @@
 
 .app-shell {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-columns: var(--dshr-sidebar-width, 280px) minmax(0, 1fr);
   height: 100vh;
   min-height: 0;
   overflow: hidden;
@@ -16,6 +16,7 @@
 }
 
 .app-sidebar {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -379,6 +380,31 @@
 
 @media (min-width: 768px) {
   .sidebar-drawer-toggle {
+    display: none;
+  }
+}
+
+.sidebar-resize {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  z-index: 5;
+  width: 6px;
+  cursor: col-resize;
+}
+
+.sidebar-resize:hover {
+  background: var(--dsw-alias-border-l4);
+}
+
+.app-shell.sidebar-collapsed .sidebar-resize,
+.app-shell.sidebar-open .sidebar-resize {
+  display: none;
+}
+
+@media (max-width: 1023px) {
+  .sidebar-resize {
     display: none;
   }
 }

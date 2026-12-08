@@ -2967,3 +2967,14 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Проверки: web 40, web-e2e **37/37** (+model picker options),
   fmt/clippy/wasm-check; `dist` пересобран. Остаток Phase 4: context meter,
   очередь; Phase 3: reasoning/stats/turn navigator; Phase 5: точные карточки.
+
+## Раунд 169 — UI parity A: sidebar width drag (08.12.2026)
+
+- Sidebar получил resize-ручку: pointer drag меняет ширину в диапазоне
+  264–420px (reference clamp), значение сохраняется в
+  `localStorage:dshr-sidebar-width`; collapse/mobile ручку прячут.
+- Ширина колонки задаётся CSS-переменной `--dshr-sidebar-width`, поэтому
+  collapse (56px) и media-query остаются приоритетнее inline-значения.
+- Проверки: web 40, web-e2e **39/39** (+2: drag 280→360 и обратно),
+  fmt/clippy/wasm-check; `dist` пересобран. Остаток Phase 2 — группировка
+  сессий по датам.

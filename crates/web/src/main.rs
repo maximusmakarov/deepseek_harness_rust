@@ -2599,6 +2599,15 @@ fn App() -> impl IntoView {
         .is_some_and(|value| value == "1");
     let sidebar_collapsed = RwSignal::new(initial_sidebar_collapsed);
     let sidebar_mobile_open = RwSignal::new(false);
+    let initial_sidebar_width = web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item("dshr-sidebar-width").ok().flatten())
+        .and_then(|value| value.parse::<i32>().ok())
+        .map_or(280, |width| width.clamp(264, 420));
+    let sidebar_width = RwSignal::new(initial_sidebar_width);
+    let resizing_sidebar = RwSignal::new(false);
+    let resize_start_x = RwSignal::new(0);
+    let resize_start_width = RwSignal::new(initial_sidebar_width);
     let toggle_sidebar = move || {
         let collapsed = !sidebar_collapsed.get_untracked();
         sidebar_collapsed.set(collapsed);
@@ -3549,6 +3558,25 @@ fn App() -> impl IntoView {
             class="app-shell"
             class:sidebar-collapsed=move || sidebar_collapsed.get()
             class:sidebar-open=move || sidebar_mobile_open.get()
+            style=move || format!("--dshr-sidebar-width: {}px", sidebar_width.get())
+            on:pointermove=move |event: web_sys::PointerEvent| {
+                if !resizing_sidebar.get_untracked() {
+                    return;
+                }
+                let delta = event.client_x() - resize_start_x.get_untracked();
+                sidebar_width.set((resize_start_width.get_untracked() + delta).clamp(264, 420));
+            }
+            on:pointerup=move |_event: web_sys::PointerEvent| {
+                if !resizing_sidebar.get_untracked() {
+                    return;
+                }
+                resizing_sidebar.set(false);
+                if let Some(storage) =
+                    web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+                {
+                    let _ = storage.set_item("dshr-sidebar-width", &sidebar_width.get_untracked().to_string());
+                }
+            }
         >
             <aside class="app-sidebar">
                 <header class="sidebar-head">
@@ -3627,6 +3655,16 @@ fn App() -> impl IntoView {
                     <span id="status">{move || status.get()}</span>
                     <span id="version">{move || version.get()}</span>
                 </div>
+                <div
+                    class="sidebar-resize"
+                    title="Resize sidebar"
+                    on:pointerdown=move |event: web_sys::PointerEvent| {
+                        event.prevent_default();
+                        resize_start_x.set(event.client_x());
+                        resize_start_width.set(sidebar_width.get_untracked());
+                        resizing_sidebar.set(true);
+                    }
+                ></div>
             </aside>
             <button
                 class="sidebar-drawer-toggle"
