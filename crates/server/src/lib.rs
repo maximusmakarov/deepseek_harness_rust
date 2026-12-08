@@ -603,6 +603,7 @@ pub fn router(state: AppState) -> Router {
         .route("/layout.css", get(layout_css))
         .route("/chat.css", get(chat_css))
         .route("/composer.css", get(composer_css))
+        .route("/settings.css", get(settings_css))
         .route("/openapi.json", get(openapi))
         .route("/manifest.webmanifest", get(manifest))
         .route("/icon-192.png", get(icon_192))
@@ -3610,6 +3611,10 @@ async fn chat_css() -> Response {
 
 async fn composer_css() -> Response {
     css(include_str!("../../web/dist/composer.css"))
+}
+
+async fn settings_css() -> Response {
+    css(include_str!("../../web/dist/settings.css"))
 }
 
 fn css(body: &'static str) -> Response {

@@ -9,6 +9,9 @@ AppFrame-сетка, sidebar, icons). Снято при 1440×900 с пусто�
 `dshr-chat-1440-dark.png` — Phase 3 start: markdown-ответ (heading, bold,
 inline code, list), composer-карточка, turn-мета в шапке.
 
+`dshr-settings-1440-dark.png` — Phase 5 start: settings overlay с nav,
+Connection-формой и footer.
+
 Эталонные скриншоты DSH снимаются вручную по чек-листу
 [UI-PARITY-MATRIX](../../UI-PARITY-MATRIX.md) и кладутся рядом с префиксом
 `dsh-`. В CI они не сравниваются с dshr пиксельно; после каждого этапа

@@ -1,0 +1,148 @@
+/* Settings overlay: DSH settings shell geometry with the existing sections. */
+
+dialog.settings-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(1040px, 94vw);
+  height: min(760px, 88vh);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 28%);
+}
+
+dialog.settings-dialog::backdrop {
+  background: var(--dsw-alias-bg-mask-1);
+}
+
+dialog.settings-dialog > h3 {
+  display: flex;
+  align-items: center;
+  height: 56px;
+  margin: 0;
+  padding: 0 20px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+dialog.settings-dialog > .settings {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 208px minmax(0, 1fr);
+  min-height: 0;
+}
+
+dialog.settings-dialog .settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px;
+  overflow-y: auto;
+  border-right: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+dialog.settings-dialog .settings-nav button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+}
+
+dialog.settings-dialog .settings-nav button:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+dialog.settings-dialog .settings-nav button.active {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+dialog.settings-dialog .settings-body {
+  min-width: 0;
+  padding: 18px 22px;
+  overflow-y: auto;
+  background: var(--dsw-alias-bg-base);
+}
+
+dialog.settings-dialog > .row {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 20px;
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+dialog.settings-dialog > .row button {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+
+dialog.settings-dialog .settings-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+dialog.settings-dialog .settings-field label {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+dialog.settings-dialog .settings-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-specific-input-major);
+  color: var(--dsw-alias-label-primary);
+}
+
+dialog.settings-dialog .settings-field button,
+dialog.settings-dialog .settings-body .row button {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+
+dialog.settings-dialog .settings-field button:hover,
+dialog.settings-dialog .settings-body .row button:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+/* The Models section already owns its cards; only give it the new padding
+   rhythm and keep its revision-fenced controls intact. */
+dialog.settings-dialog .models-section {
+  max-width: none;
+}
+
+dialog.settings-dialog .settings-body > div > .row {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}

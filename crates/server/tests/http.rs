@@ -286,6 +286,7 @@ async fn serves_pwa_assets() {
     assert!(index.contains("/layout.css"), "{index}");
     assert!(index.contains("/chat.css"), "{index}");
     assert!(index.contains("/composer.css"), "{index}");
+    assert!(index.contains("/settings.css"), "{index}");
 
     for asset in [
         "/style.css",
@@ -293,6 +294,7 @@ async fn serves_pwa_assets() {
         "/layout.css",
         "/chat.css",
         "/composer.css",
+        "/settings.css",
     ] {
         let response = app
             .clone()

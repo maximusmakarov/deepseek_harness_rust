@@ -2925,3 +2925,16 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Проверки: web 40, web-e2e **35/35**, fmt/clippy/wasm-check; `dist`
   пересобран. Остаток Phase 3: reasoning-вид, stats/turn navigator, empty
   hero; Phase 4 composer toolbar/model picker/approval, Phase 5 settings.
+
+## Раунд 166 — UI parity A: settings overlay (08.12.2026)
+
+- Settings переведён с маленького `dialog` на DSH-подобный overlay:
+  1040×760, flex-колонка с header/footer, grid `208px + body`, nav-кнопки с
+  active-состоянием, карточки/поля, mask-backdrop. Footer Close больше не
+  обрезается.
+- Connection-секция получила API token/Connect (перенос из старого header);
+  Models/Web search/Plugins остаются встроенными секциями.
+- Baseline: `docs/screenshots/ui/dshr-settings-1440-dark.png`.
+- Проверки: web 40, server http 28 (settings.css), web-e2e 35/35, fmt/clippy;
+  `dist` пересобран. Остаток Phase 5: Appearance/General-секции и более
+  точные DSH-карточки; Phase 4 composer/approval и Phase 3 stats/hero.

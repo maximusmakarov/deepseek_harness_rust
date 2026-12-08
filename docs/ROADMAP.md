@@ -276,7 +276,7 @@ React-переписывания и C-full.
 | 2 | Shell: layout, sidebar, header | 🟡 grid/sidebar/header/collapse/mobile drawer; drag/группировка — далее |
 | 3 | Чат: transcript, markdown, streaming | 🟡 markdown, tool diff, auto-follow; reasoning/stats/turn nav/hero — далее |
 | 4 | Tool cards, approvals, composer | ⏳ |
-| 5 | Settings shell и секции | ⏳ |
+| 5 | Settings shell и секции | 🟡 overlay/nav/cards/Connection; Appearance и остальное — далее |
 | 6 | Полировка, визуальный регресс, `dist` | ⏳ |
 
 ---

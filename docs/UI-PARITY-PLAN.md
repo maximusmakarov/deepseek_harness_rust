@@ -21,7 +21,9 @@ design tokens, shell-разметки и экранов в существующ�
 | 1. Токены/темы/иконки | ✅ `tokens.css`, `data-ds-dark-theme`, `icons.rs`; механический split `main.rs` — в Phase 2 |
 | 2. AppFrame/sidebar/header | 🟡 grid 280/56, sidebar, header, collapse, mobile drawer, icons; drag ширины и группировка сессий — далее |
 | 3. Чат/markdown | 🟡 markdown, message/tool/composer CSS, structured diff, auto-follow; reasoning/stats/turn navigator/hero — далее |
-| 4–6 | ⏳ |
+| 4. Composer/tools/approval | ⏳ |
+| 5. Settings | 🟡 DSH overlay/nav/cards/Connection; остальные секции — далее |
+| 6. Полировка | ⏳ |
 
 ## 1. Границы
 
