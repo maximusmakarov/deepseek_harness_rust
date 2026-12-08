@@ -71,3 +71,25 @@
   opacity: 0.45;
   cursor: default;
 }
+
+.composer-model {
+  max-width: 260px;
+  margin-right: auto;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.composer-model:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.composer-model:focus-visible {
+  outline-color: var(--dsw-alias-state-business-primary);
+  outline-width: 2px;
+}

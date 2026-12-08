@@ -53,6 +53,39 @@ struct ToolInfo {
     description: String,
 }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+struct ActiveModel {
+    #[serde(default)]
+    provider: String,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    reasoning_effort: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct ProviderModel {
+    id: String,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct ProviderInfo {
+    id: String,
+    display_name: String,
+    #[serde(default)]
+    models: Vec<ProviderModel>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+struct ProvidersResponse {
+    #[serde(default)]
+    active: ActiveModel,
+    #[serde(default)]
+    providers: Vec<ProviderInfo>,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 struct HealthResponse {
     version: String,
@@ -2411,6 +2444,8 @@ fn App() -> impl IntoView {
     let status = RwSignal::new(String::from("offline"));
     let sessions = RwSignal::new(Vec::<SessionSummary>::new());
     let nodes = RwSignal::new(Vec::<ChatNode>::new());
+    let providers = RwSignal::new(Vec::<ProviderInfo>::new());
+    let active_model = RwSignal::new(ActiveModel::default());
     let current = RwSignal::new(None::<String>);
     let prompt = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
@@ -2754,6 +2789,12 @@ fn App() -> impl IntoView {
                         if let Some(code) = health.language {
                             lang.set(dshr_i18n::Lang::parse(&code));
                         }
+                    }
+                    if let Ok(data) =
+                        get_json::<ProvidersResponse>("/v1/config/providers", &value).await
+                    {
+                        active_model.set(data.active);
+                        providers.set(data.providers);
                     }
                     if let Ok(installed) =
                         get_json::<InstalledResponse>("/v1/plugins/installed", &value).await
@@ -3664,6 +3705,62 @@ fn App() -> impl IntoView {
                         }
                     ></textarea>
                     <div class="row">
+                        {move || providers.get().iter().any(|provider| !provider.models.is_empty()).then(|| view! {
+                            <select
+                                class="composer-model"
+                                prop:value=move || {
+                                    let active = active_model.get();
+                                    format!("{}|{}", active.provider, active.model)
+                                }
+                                on:change=move |event| {
+                                    let choice = event_target_value(&event);
+                                    let Some((provider, model)) = choice.split_once('|') else {
+                                        return;
+                                    };
+                                    let provider = provider.to_owned();
+                                    let model = model.to_owned();
+                                    let value = token.get_untracked();
+                                    if value.is_empty() {
+                                        return;
+                                    }
+                                    spawn_local(async move {
+                                        let body = serde_json::json!({
+                                            "provider": provider,
+                                            "model": model,
+                                        });
+                                        match post_json::<Value>("/v1/config/model", &value, &body)
+                                            .await
+                                        {
+                                            Ok(_) => {
+                                                active_model.update(|active| {
+                                                    active.provider = provider;
+                                                    active.model = model;
+                                                    active.reasoning_effort = None;
+                                                });
+                                                status.set("model updated".into());
+                                            }
+                                            Err(error) => {
+                                                status.set(format!("error: {error}"));
+                                            }
+                                        }
+                                    });
+                                }
+                            >
+                                {providers.get().into_iter().map(|provider| {
+                                    let provider_id = provider.id.clone();
+                                    let label = provider.display_name.clone();
+                                    view! {
+                                        <optgroup label=label>
+                                            {provider.models.into_iter().map(|model| {
+                                                let value = format!("{}|{}", provider_id, model.id);
+                                                let label = model.name.unwrap_or_else(|| model.id.clone());
+                                                view! { <option value=value>{label}</option> }
+                                            }).collect_view()}
+                                        </optgroup>
+                                    }
+                                }).collect_view()}
+                            </select>
+                        })}
                         <button type="submit" prop:disabled=move || busy.get()>"Send"</button>
                         <button type="button" on:click=move |_| cancel()>"Cancel"</button>
                         {move || {

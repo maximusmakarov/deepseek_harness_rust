@@ -2953,3 +2953,17 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Проверки: web 40, web-e2e **36/36** (+hero), fmt/clippy/wasm-check;
   `dist` пересобран. Остаток Phase 3: reasoning-вид, stats/turn navigator;
   Phase 4: model picker/context meter; Phase 5: точные DSH-карточки секций.
+
+## Раунд 168 — UI parity A: composer model picker (08.12.2026)
+
+- Shell подгружает `GET /v1/config/providers` при connect: активный маршрут и
+  дерево провайдер/модели. В composer появился select с optgroup-ами
+  (`DeepSeek Flash`, …), отражающий активную модель.
+- Смена модели вызывает существующий `POST /v1/config/model` (provider/model,
+  без новых API), после успеха обновляет active-state и статус; ошибка
+  показывается в статусе.
+- Baseline `docs/screenshots/ui/dshr-chat-1440-dark.png` обновлён — в
+  composer виден model picker.
+- Проверки: web 40, web-e2e **37/37** (+model picker options),
+  fmt/clippy/wasm-check; `dist` пересобран. Остаток Phase 4: context meter,
+  очередь; Phase 3: reasoning/stats/turn navigator; Phase 5: точные карточки.

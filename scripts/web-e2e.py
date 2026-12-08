@@ -279,6 +279,16 @@ def run(args: argparse.Namespace) -> int:
             "empty conversation shows the hero",
             evaluate(smoke, dt, "!!document.querySelector('.empty-hero')") is True,
         )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "document.querySelectorAll('.composer-model option').length > 0",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="model picker options",
+        )
+        check("composer exposes the model picker", True)
         check(
             "official DSH tokens are loaded",
             evaluate(
