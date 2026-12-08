@@ -3510,7 +3510,8 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   title, иначе Leptos переиспользовал строку и старое имя оставалось в DOM
   (поймано e2e).
 - Проверки: server http **41** (+rename/валидация/рестарт), e2e **86/86**
-  (+2: DOM и persisted title), fmt/clippy; OpenAPI/API обновлены,
+  (+1 посчитанный check: persisted title; DOM-имя проверяется отдельным
+  `wait_until` без отдельного check), fmt/clippy; OpenAPI/API обновлены,
   `dist`/binary пересобраны.
 
 ## Раунд 208 — очередь исполняет сервер, а не вкладка
@@ -3518,8 +3519,8 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - После каждого завершённого turn'а сервер сам забирает первый элемент из
   `<session>/queue.json` и запускает его через собственный HTTP-вход
   (`POST /turns` с `x-dshr-queued: 1`), поэтому очередь продолжается даже без
-  открытого шелла. PUT при свободной сессии и новый `POST /queue/drain`
-  запускают её сразу.
+  открытого шелла. Завершение turn'а и явный `POST /queue/drain` запускают её
+  (с раунда 218 PUT только сохраняет список — см. ниже).
 - `draining` AtomicBool закрывает гонку «busy ещё false, а self-POST уже в
   пути»; при ошибке запуска элемент возвращается в начало файла.
 - Новые SSE-события: `queue` (очередь изменилась — шелл перечитывает файл) и
@@ -3546,7 +3547,7 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - `GET /v1/sessions/{id}/export` (auth через header или `?token=`) отдаёт
   `text/markdown` с `Content-Disposition`: заголовок, id/created/model/turns,
   реплики User/Assistant, reasoning в `<details>`, tool-вызовы в `json`-блоках,
-  результаты — в fenced-блоках с обрезкой 4000 символов, изображения — ссылкой.
+  результаты — в fenced-блоках с обрезкой 4000 символов, изображения — пометкой типа (base64 не встраивается).
 - В сайдбаре ссылка **Export** для открытой сессии (`download`), работает без
   JS-сборки blob'а.
 - Проверки: server http **43** (+markdown, content-type/disposition), e2e
@@ -3608,3 +3609,34 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   экспорт, copy, палитра, черновики, paste) и фиксирует, почему host-сервисы
   отложены; индекс ADR обновлён до 001–047.
 - Проверки: docs-only; код и `dist` не менялись.
+
+## Раунд 217 — ревью Standards по 200–216: ADR и чистка
+
+- Независимое ревью `b4d4e6f...HEAD` (ось Standards) нашло устаревший
+  ARCHITECTURE §13.2 (`wide` «всегда true», `{wide:true}` у
+  `sidebar.session.action`) — обновлено.
+- Server-executed очередь — архитектурное решение, зафиксировано в
+  [ADR-048](adr/048-server-executed-queue.md) (self-POST вместо рефакторинга
+  runner'а, `draining`, `queue`/`turn_started`, границы).
+- Мелочи: `plugin_updates` больше не тащит неиспользуемый `enabled`;
+  `delete_session` не дублирует `status.set` в обеих ветках.
+- Проверки: fmt/clippy, server http 43, web 58; поведение не менялось.
+
+## Раунд 218 — ревью Spec по 200–216: гонки очереди и честность доков
+
+- **Цикл failed-drain:** PUT больше не запускает очередь (только завершение
+  turn'а и явный `/queue/drain`). Иначе на read-only рестарте self-POST
+  получал 403, элемент возвращался, `queue`-событие заставляло шелл снова PUT —
+  и цикл повторялся.
+- **Кросс-сессионная гонка:** restore-ответ и `queue`-refresh теперь проверяют
+  `current == id` перед записью в глобальный `queue`; `queue`-SSE событие
+  сверяет `session_id` со своим потоком. Раньше медленный GET прошлой сессии
+  мог подставить её очередь новой и запустить чужой prompt.
+- **Self-POST host:** вместо жёсткого `127.0.0.1` — фактический bind
+  (`0.0.0.0`→`127.0.0.1`, `::`→`[::1]`, конкретный IPv4/IPv6 как есть), иначе
+  `--bind ::1`/LAN-биндинг молча не запускал очередь. Unit-тест
+  `self_base_host`.
+- **E2E:** восстановлен `Page.reload` в cold-start retry (потерялся при
+  правке), чтобы детерминизм действительно проверялся.
+- **Доки:** экспорт изображений — «пометка типа», не ссылка; тест обрезки
+  `clip_for_export`; счётчики раунда 207 исправлены (посчитан один check).

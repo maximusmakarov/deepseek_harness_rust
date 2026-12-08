@@ -352,6 +352,7 @@ def run(args: argparse.Namespace) -> int:
             smoke.wait_until(composer_ready, timeout=LOAD_TIMEOUT, label="web ui loaded")
         except Exception:  # noqa: BLE001 - one reload absorbs a cold start
             print("retrying the page load once")
+            dt.call("Page.reload", {"ignoreCache": True})
             smoke.wait_until(composer_ready, timeout=LOAD_TIMEOUT, label="web ui loaded")
         check("web ui renders the chat composer", True)
         capture_screenshot(dt, args.screenshots, "01-empty")

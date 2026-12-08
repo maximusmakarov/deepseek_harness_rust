@@ -1976,6 +1976,7 @@ fn connect_events(
         status.set("events: error".into());
         return;
     };
+    let event_session = session.clone();
     let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
         let Some(data) = event.data().as_string() else {
             return;
@@ -2037,8 +2038,11 @@ fn connect_events(
             }
             "queue" => {
                 // The server started a persisted follow-up turn; re-read the
-                // list so the dock drops the row it consumed.
-                queue_version.update(|version| *version += 1);
+                // list so the dock drops the row it consumed. Ignore events
+                // that belong to a session this stream is not showing.
+                if value["session_id"].as_str() == Some(event_session.as_str()) {
+                    queue_version.update(|version| *version += 1);
+                }
             }
             "turn_started" => {
                 // Server-started queued turn: the shell never sent this prompt
@@ -3969,6 +3973,11 @@ fn App() -> impl IntoView {
                     .collect()
             })
             .unwrap_or_default();
+            // A slower GET for the previous session must not write its queue
+            // into the newly selected one.
+            if current.get_untracked().as_deref() != Some(queue_id.as_str()) {
+                return;
+            }
             let had_restored = !restored.is_empty();
             queue.update(|list| {
                 let mut merged = restored;
@@ -4110,10 +4119,8 @@ fn App() -> impl IntoView {
                         nodes.set(Vec::new());
                         queue.set(Vec::new());
                         usage.set(UsageView::default());
-                        status.set("session deleted".into());
-                    } else {
-                        status.set("session deleted".into());
                     }
+                    status.set("session deleted".into());
                     sessions.update(|list| list.retain(|session| session.id != id));
                 }
                 Err(error) => status.set(format!("delete error: {error}")),
@@ -4209,6 +4216,9 @@ fn App() -> impl IntoView {
             )
             .await
             {
+                if current.get_untracked().as_deref() != Some(session.as_str()) {
+                    return;
+                }
                 let restored: Vec<QueuedTurn> = data
                     .turns
                     .iter()

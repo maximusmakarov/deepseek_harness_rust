@@ -51,5 +51,6 @@
 | [045](045-journal-group-commit.md) | Group commit журнала сессий | Accepted |
 | [046](046-auto-review.md) | Auto review: ревьюер вместо человека на уровне `auto_review` | Accepted |
 | [047](047-plugin-route-auth.md) | Host-маршруты плагинов: граница loopback+origin вместо per-request auth | Accepted |
+| [048](048-server-executed-queue.md) | Persisted очередь follow-up'ов исполняет сервер через self-POST | Accepted |
 
 Шаблон: [000-template.md](000-template.md).

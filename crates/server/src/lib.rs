@@ -1990,17 +1990,22 @@ async fn plugin_updates(
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     authorize_service(&state, &headers)?;
-    let entries: Vec<(String, bool)> = match state.config.plugins.as_ref() {
+    let names: Vec<String> = match state.config.plugins.as_ref() {
         Some(manager) => manager
             .statuses()
             .into_iter()
-            .map(|plugin| (plugin.name, plugin.enabled))
+            .map(|plugin| plugin.name)
             .collect(),
-        None => state.config.cordis_plugins.clone(),
+        None => state
+            .config
+            .cordis_plugins
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect(),
     };
     let registry = Registry::for_home(&state.config.home);
     let mut plugins = Vec::new();
-    for (name, _) in entries {
+    for name in names {
         let Some((package, installed)) =
             plugin_manifest(&state.config.home, &state.config.profile, &name)
         else {
@@ -4200,6 +4205,21 @@ fn write_session_queue(dir: &std::path::Path, turns: &[TurnRequest]) -> std::io:
     std::fs::rename(&temp, &path)
 }
 
+/// Loopback/self host for the internal turn request: the unspecified addresses
+/// mean localhost, while a specific bind (LAN or `::1`) is used as-is because
+/// that is the only address the server actually listens on.
+fn self_base_host(bind: std::net::SocketAddr) -> Option<String> {
+    if bind.port() == 0 {
+        return None;
+    }
+    Some(match bind.ip() {
+        std::net::IpAddr::V4(ip) if ip.is_unspecified() => "127.0.0.1".to_owned(),
+        std::net::IpAddr::V4(ip) => ip.to_string(),
+        std::net::IpAddr::V6(ip) if ip.is_unspecified() => "[::1]".to_owned(),
+        std::net::IpAddr::V6(ip) => format!("[{ip}]"),
+    })
+}
+
 /// Pops the first queued turn and persists the rest; `None` when empty.
 fn take_next_queued(dir: &std::path::Path) -> Option<TurnRequest> {
     let path = dir.join("queue.json");
@@ -4241,21 +4261,22 @@ async fn start_next_queued(state: &AppState, id: &str) -> bool {
         session_id: id.to_owned(),
         queued,
     });
-    let port = state.config.bind.port();
-    if port == 0 {
+    let bind = state.config.bind;
+    let Some(host) = self_base_host(bind) else {
         // No reachable self endpoint (unit tests): keep the turn queued.
         let mut turns = read_session_queue(&session.dir.join("queue.json"));
         turns.insert(0, next);
         let _ = write_session_queue(&session.dir, &turns);
         runtime.draining.store(false, Ordering::SeqCst);
         return false;
-    }
+    };
+    let port = bind.port();
     let state = state.clone();
     let drain_runtime = Arc::clone(&runtime);
     let id = id.to_owned();
     let token = state.config.token.clone();
     tokio::spawn(async move {
-        let url = format!("http://127.0.0.1:{port}/v1/sessions/{id}/turns");
+        let url = format!("http://{host}:{port}/v1/sessions/{id}/turns");
         let sent = reqwest::Client::new()
             .post(url)
             .bearer_auth(token)
@@ -4324,9 +4345,9 @@ async fn set_session_queue(
     let session = state.store.open(&id).map_err(not_found)?;
     write_session_queue(&session.dir, &body.turns)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    // An idle session starts the first queued turn immediately; a busy one
-    // picks it up when its current turn settles.
-    start_next_queued(&state, &id).await;
+    // Execution is triggered by a settled turn or the explicit drain request,
+    // never by the shell's persist PUT: a PUT after a failed drain would
+    // otherwise retry in a tight loop.
     Ok(Json(json!({ "turns": body.turns.len() })))
 }
 
@@ -5185,5 +5206,39 @@ mod tests {
             axum::http::HeaderValue::from_static("javascript"),
         );
         assert_eq!(request_origin(&headers), "http://127.0.0.1:8080");
+    }
+}
+
+#[cfg(test)]
+mod queue_export_tests {
+    use super::*;
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+
+    #[test]
+    fn the_self_request_uses_the_bound_interface() {
+        let host = |ip: std::net::IpAddr| self_base_host(SocketAddr::new(ip, 8080));
+        assert_eq!(
+            host(Ipv4Addr::UNSPECIFIED.into()).as_deref(),
+            Some("127.0.0.1")
+        );
+        assert_eq!(host(Ipv6Addr::UNSPECIFIED.into()).as_deref(), Some("[::1]"));
+        assert_eq!(
+            host(Ipv4Addr::LOCALHOST.into()).as_deref(),
+            Some("127.0.0.1")
+        );
+        assert_eq!(host(Ipv6Addr::LOCALHOST.into()).as_deref(), Some("[::1]"));
+        assert_eq!(
+            host(Ipv4Addr::new(192, 168, 1, 5).into()).as_deref(),
+            Some("192.168.1.5")
+        );
+        assert!(self_base_host(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0)).is_none());
+    }
+
+    #[test]
+    fn export_clips_long_tool_output() {
+        assert_eq!(clip_for_export("abcd", 4), "abcd");
+        let clipped = clip_for_export(&"x".repeat(10), 4);
+        assert!(clipped.starts_with("xxxx"), "{clipped}");
+        assert!(clipped.ends_with("(truncated)"), "{clipped}");
     }
 }
