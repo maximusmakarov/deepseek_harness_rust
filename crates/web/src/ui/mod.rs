@@ -4,6 +4,7 @@ pub(crate) mod api;
 pub(crate) mod chat;
 pub(crate) mod chat_feed;
 pub(crate) mod chat_node;
+pub(crate) mod queue_dock;
 pub(crate) mod sidebar;
 pub(crate) mod slots;
 pub(crate) mod state;

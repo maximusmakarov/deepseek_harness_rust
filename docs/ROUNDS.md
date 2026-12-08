@@ -4058,3 +4058,19 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - Проверки: web **59**, web-e2e **100/100** против пересобранного `dist`,
   `cargo check` без предупреждений, корневой fmt зелёный.
 - Остаток: composer, queue-dock, диалоги Settings/Plugins, `session_matches`.
+
+## Раунд 237 — P3: queue-dock вынесен из `App`
+
+- Разбиение `App` продолжается: `main.rs` 3664 → **3559** строк, новый
+  `crates/web/src/ui/queue_dock.rs` (141 строка).
+- В модуль ушёл блок очереди над composer'ом: заголовок с `Clear`, список
+  `<li data-queue-id>` с режимом/превью/счётчиками вложений и кнопками
+  ↑/↓/edit/remove. Логика осталась той же — док получает сигналы
+  (`queue`, `current`, `prompt`, `preset`, `access`, `attachments`,
+  `attachment_note`) и мутирует их на месте, поэтому `Callback`-обёртки и
+  переписывание обработчиков не понадобились.
+- Проверки: web **59**, web-e2e **100/100** против пересобранного `dist`
+  (в e2e очередь проверяется отдельно: send/queue, edit вернёт текст в
+  composer), `cargo check` без предупреждений, корневой fmt зелёный.
+- Остаток: composer (форма, вложения, чипы, отправка), todo-dock, диалоги
+  Settings/Plugins, `session_matches`.
