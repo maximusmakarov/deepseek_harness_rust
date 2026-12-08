@@ -3562,3 +3562,16 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   web-sys features `Clipboard`/`Navigator`.
 - Проверки: e2e **92/92** (+1: подменённый clipboard и статус), web 58,
   fmt/clippy; `dist`/binary пересобраны.
+
+## Раунд 212 — палитра команд (Cmd/Ctrl+K)
+
+- Глобальный `keydown`-листенер открывает палитру; в ней: New session,
+  Settings, Plugins, Toggle theme, Toggle sidebar, Export session и все
+  загруженные сессии (динамически из списка).
+- Фильтр по подстроке, навигация ↑/↓ с переносом, Enter запускает выбранный
+  пункт, Escape закрывает, клик по фону — тоже.
+- e2e поймал гонку теста: Enter сразу после ввода уходил в старый список;
+  тест теперь ждёт отфильтрованный пункт (поведение для пользователя обычное —
+  список обновляется до нажатия).
+- Проверки: e2e **95/95** (+3: открытие, запуск Settings, Escape), web 58,
+  fmt/clippy; `dist` пересобран.

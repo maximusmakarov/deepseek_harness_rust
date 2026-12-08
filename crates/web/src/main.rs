@@ -3247,6 +3247,10 @@ fn App() -> impl IntoView {
     // Bumped by the server's `queue` SSE event; the shell re-reads the
     // persisted list instead of guessing which turn the server started.
     let queue_version = RwSignal::new(0u32);
+    // Command palette (Cmd/Ctrl+K).
+    let palette_open = RwSignal::new(false);
+    let palette_query = RwSignal::new(String::new());
+    let palette_index = RwSignal::new(0usize);
     let todo_collapsed = RwSignal::new(true);
     let approval = RwSignal::new(None::<ApprovalInfo>);
     let question = RwSignal::new(None::<QuestionInfo>);
@@ -3818,6 +3822,28 @@ fn App() -> impl IntoView {
     // before the first paint.
     Effect::new(move |_| refresh_sessions());
     connect_session_feed(token.get_untracked(), sessions);
+    Effect::new(move |_| {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let handler = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(
+            move |event: web_sys::KeyboardEvent| {
+                if (event.meta_key() || event.ctrl_key())
+                    && event.key().eq_ignore_ascii_case("k")
+                {
+                    event.prevent_default();
+                    palette_open.update(|open| *open = !*open);
+                    if palette_open.get_untracked() {
+                        palette_query.set(String::new());
+                        palette_index.set(0);
+                    }
+                }
+            },
+        );
+        let _ = window
+            .add_event_listener_with_callback("keydown", handler.as_ref().unchecked_ref());
+        handler.forget();
+    });
 
     let save_permission = move || {
         let Some(id) = current.get_untracked() else {
@@ -4709,6 +4735,48 @@ fn App() -> impl IntoView {
             plugin_hits.get()
         }
     });
+
+    let run_palette = move |id: String| {
+        palette_open.set(false);
+        match id.as_str() {
+            "new" => new_session(),
+            "settings" => {
+                settings_open.set(true);
+                settings_tab.set("connection".into());
+                load_search();
+                load_account();
+                load_ui_config();
+                load_desktop_update();
+            }
+            "plugins" => plugins_open.set(true),
+            "theme" => {
+                let next = if theme.get_untracked() == "dark" {
+                    "light"
+                } else {
+                    "dark"
+                };
+                theme.set(next.to_owned());
+                apply_theme(next.to_owned());
+                broadcast_host_state();
+            }
+            "sidebar" => toggle_sidebar(),
+            "export" => {
+                if let Some(id) = current.get_untracked()
+                    && let Some(window) = web_sys::window()
+                {
+                    let url = format!(
+                        "/v1/sessions/{id}/export?token={}",
+                        token.get_untracked()
+                    );
+                    let _ = window.open_with_url(&url);
+                }
+            }
+            other if other.starts_with("session:") => {
+                open_session(other["session:".len()..].to_owned());
+            }
+            _ => {}
+        }
+    };
 
     let cancel = move || {
         let Some(session) = current.get_untracked() else {
@@ -6318,6 +6386,99 @@ fn App() -> impl IntoView {
                 </div>
             </dialog>
         }})}
+        {move || palette_open.get().then(|| {
+            let query = palette_query.get().trim().to_lowercase();
+            let mut items: Vec<(String, String, String)> = vec![
+                ("new".into(), "New session".into(), "Action".into()),
+                ("settings".into(), "Settings".into(), "Action".into()),
+                ("plugins".into(), "Plugins".into(), "Action".into()),
+                ("theme".into(), "Toggle theme".into(), "Action".into()),
+                ("sidebar".into(), "Toggle sidebar".into(), "Action".into()),
+                ("export".into(), "Export session as Markdown".into(), "Action".into()),
+            ];
+            for session in sessions.get() {
+                let title = session
+                    .title
+                    .clone()
+                    .filter(|title| !title.trim().is_empty())
+                    .unwrap_or_else(|| {
+                        session.id[..session.id.len().min(8)].to_owned()
+                    });
+                items.push((format!("session:{}", session.id), title, "Session".into()));
+            }
+            let filtered: Vec<(String, String, String)> = items
+                .into_iter()
+                .filter(|(_, label, _)| label.to_lowercase().contains(&query))
+                .collect();
+            let count = filtered.len();
+            let ids: Vec<String> = filtered.iter().map(|(id, _, _)| id.clone()).collect();
+            view! {
+                <div class="palette-backdrop" on:click=move |_| palette_open.set(false)>
+                    <div class="command-palette" on:click=|event| event.stop_propagation()>
+                        <input
+                            class="palette-input"
+                            placeholder="Type a command or session…"
+                            autofocus=true
+                            prop:value=move || palette_query.get()
+                            on:input=move |event| {
+                                palette_query.set(event_target_value(&event));
+                                palette_index.set(0);
+                            }
+                            on:keydown=move |event: web_sys::KeyboardEvent| match event.key().as_str() {
+                                "Escape" => {
+                                    event.prevent_default();
+                                    palette_open.set(false);
+                                }
+                                "ArrowDown" => {
+                                    event.prevent_default();
+                                    if count > 0 {
+                                        palette_index.update(|index| *index = (*index + 1) % count);
+                                    }
+                                }
+                                "ArrowUp" => {
+                                    event.prevent_default();
+                                    if count > 0 {
+                                        palette_index.update(|index| *index = (*index + count - 1) % count);
+                                    }
+                                }
+                                "Enter" => {
+                                    event.prevent_default();
+                                    if let Some(id) = ids.get(palette_index.get_untracked()) {
+                                        run_palette(id.clone());
+                                    }
+                                }
+                                _ => {}
+                            }
+                        />
+                        <div class="palette-list">
+                            {if count == 0 {
+                                view! { <p class="palette-empty">"No matching commands"</p> }
+                                    .into_any()
+                            } else {
+                                filtered
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(index, (id, label, kind))| {
+                                        let id_click = id.clone();
+                                        view! {
+                                            <button
+                                                class="palette-item"
+                                                class:active=move || palette_index.get() == index
+                                                on:click=move |_| run_palette(id_click.clone())
+                                            >
+                                                <span>{label}</span>
+                                                <span class="palette-kind">{kind}</span>
+                                            </button>
+                                        }
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .into_any()
+                            }}
+                        </div>
+                    </div>
+                </div>
+            }
+        })}
     }
 }
 

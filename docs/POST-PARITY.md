@@ -26,6 +26,7 @@ e2e. Внешние блокеры (Apple Developer ID) не считаются 
 | P1.10 | **Удаление сессии** | ✅ раунд 209 | `DELETE /v1/sessions/{id}` (409 для занятой), кнопка-корзина с подтверждением, удаление строки из локального списка/кэша/SSE-фида; открытый чат закрывается. Post-plan UX. |
 | P1.11 | **Экспорт транскрипта** | ✅ раунд 210 | `GET /v1/sessions/{id}/export` (Markdown, `Content-Disposition`), ссылка Export в сайдбаре; tool-результаты обрезаны до 4000 символов, изображения — ссылкой. Post-plan UX. |
 | P1.12 | **Копирование сообщения** | ✅ раунд 211 | Кнопка на строке чата (hover/focus) копирует текст узла через Clipboard API; успех/ошибка в статусе. Post-plan UX. |
+| P1.13 | **Command palette** | ✅ раунд 212 | `Cmd/Ctrl+K`: new session, settings, plugins, theme, sidebar, export, переход к любой сессии; фильтр, ↑/↓, Enter, Escape, клик. Post-plan UX. |
 
 ## P0 — desktop
 

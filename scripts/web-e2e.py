@@ -985,6 +985,87 @@ def run(args: argparse.Namespace) -> int:
         )
         check("a chat row copies its text", True)
 
+        # Command palette: Cmd+K opens, Enter runs the filtered command, Escape
+        # closes it again.
+        evaluate(
+            smoke,
+            dt,
+            """document.dispatchEvent(new KeyboardEvent('keydown', {
+                key: 'k', metaKey: true, bubbles: true, cancelable: true,
+            }))""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.command-palette')"),
+            timeout=STEP_TIMEOUT,
+            label="command palette",
+        )
+        check("Cmd+K opens the command palette", True)
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const input = document.querySelector('.palette-input');
+                const setter = Object.getOwnPropertyDescriptor(
+                    window.HTMLInputElement.prototype, 'value').set;
+                setter.call(input, 'settings');
+                input.dispatchEvent(new Event('input', {bubbles: true}));
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "[...document.querySelectorAll('.palette-item')].some(el => el.textContent.includes('Settings'))",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="filtered palette",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """document.querySelector('.palette-input').dispatchEvent(
+                new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})
+            )""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.settings-nav')"),
+            timeout=STEP_TIMEOUT,
+            label="settings from palette",
+        )
+        check("the palette runs the selected command", True)
+        evaluate(smoke, dt, "document.querySelector('.settings-close')?.click()")
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!document.querySelector('.settings-nav')"),
+            timeout=STEP_TIMEOUT,
+            label="settings closed",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """document.dispatchEvent(new KeyboardEvent('keydown', {
+                key: 'k', metaKey: true, bubbles: true, cancelable: true,
+            }))""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.palette-input')"),
+            timeout=STEP_TIMEOUT,
+            label="command palette reopened",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """document.querySelector('.palette-input').dispatchEvent(
+                new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true})
+            )""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!document.querySelector('.command-palette')"),
+            timeout=STEP_TIMEOUT,
+            label="command palette closed",
+        )
+        check("Escape closes the command palette", True)
+
         # Chat/turn model: the shell tags each message with its turn ordinal and
         # keeps the composer/message slot regions mounted for chain entries.
         turns = evaluate(
