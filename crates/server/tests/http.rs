@@ -284,8 +284,16 @@ async fn serves_pwa_assets() {
     let index = String::from_utf8_lossy(&body);
     assert!(index.contains("/tokens.css"), "{index}");
     assert!(index.contains("/layout.css"), "{index}");
+    assert!(index.contains("/chat.css"), "{index}");
+    assert!(index.contains("/composer.css"), "{index}");
 
-    for asset in ["/style.css", "/tokens.css", "/layout.css"] {
+    for asset in [
+        "/style.css",
+        "/tokens.css",
+        "/layout.css",
+        "/chat.css",
+        "/composer.css",
+    ] {
         let response = app
             .clone()
             .oneshot(

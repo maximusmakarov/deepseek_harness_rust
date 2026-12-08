@@ -392,6 +392,15 @@ def run(args: argparse.Namespace) -> int:
             label="streamed answer",
         )
         check("streamed answer is rendered", True)
+        check(
+            "assistant answers render through markdown",
+            evaluate(
+                smoke,
+                dt,
+                "!!document.querySelector('.assistant-text .markdown p')",
+            )
+            is True,
+        )
 
         # Chat/turn model: the shell tags each message with its turn ordinal and
         # keeps the composer/message slot regions mounted for chain entries.

@@ -1,8 +1,13 @@
 # UI screenshot baselines
 
-`dshr-shell-1440-dark.png` — baseline после первого среза Phase 1/2
-(DSH-токены, AppFrame-сетка, sidebar, icons). Снято при 1440×900 с пустой
-сессией, тёмная тема.
+`dshr-shell-1440-dark.png` — baseline после Phase 1/2 (DSH-токены,
+AppFrame-сетка, sidebar, icons). Снято при 1440×900 с пустой сессией, тёмная
+тема.
+
+`dshr-shell-1440-light.png` — та же оболочка в светлой теме.
+
+`dshr-chat-1440-dark.png` — Phase 3 start: markdown-ответ (heading, bold,
+inline code, list), composer-карточка, turn-мета в шапке.
 
 Эталонные скриншоты DSH снимаются вручную по чек-листу
 [UI-PARITY-MATRIX](../../UI-PARITY-MATRIX.md) и кладутся рядом с префиксом

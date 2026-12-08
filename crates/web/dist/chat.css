@@ -1,0 +1,248 @@
+/* Chat transcript skin: DSH-like message column, Markdown and tool cards. */
+
+#messages .chat-node {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin: 14px 0;
+  color: var(--dsw-alias-label-primary);
+}
+
+#messages .chat-node.user {
+  align-items: flex-end;
+}
+
+#messages .chat-node .bubble {
+  max-width: min(82%, 640px);
+  padding: 9px 13px;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#messages .chat-node.assistant .assistant-text {
+  width: 100%;
+  min-width: 0;
+}
+
+/* Markdown: typography follows the reference content scale; code blocks use
+   the markdown tokens so light/dark switch together. */
+.markdown {
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 23px;
+  overflow-wrap: anywhere;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown p {
+  margin: 0 0 11px;
+}
+
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  margin: 18px 0 8px;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.markdown h1 {
+  font-size: 21px;
+}
+
+.markdown h2 {
+  font-size: 18px;
+}
+
+.markdown h3 {
+  font-size: 16px;
+}
+
+.markdown ul,
+.markdown ol {
+  margin: 8px 0 11px;
+  padding-left: 24px;
+}
+
+.markdown li {
+  margin: 2px 0;
+}
+
+.markdown blockquote {
+  margin: 10px 0;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--dsw-alias-border-l4);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.markdown code {
+  padding: 1px 5px;
+  border-radius: var(--dsw-radius-xs);
+  background: var(--dsw-alias-markdown-inline-code);
+  font-family: var(--dsw-font-family-code);
+  font-size: 12.5px;
+}
+
+.markdown pre {
+  margin: 10px 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-markdown-code-block);
+  color: var(--dsw-alias-label-primary);
+}
+
+.markdown pre code {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.markdown table {
+  display: block;
+  max-width: 100%;
+  margin: 10px 0;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.markdown th,
+.markdown td {
+  padding: 6px 10px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  text-align: left;
+}
+
+.markdown th {
+  background: var(--dsw-alias-bg-layer-2);
+  font-weight: 600;
+}
+
+.markdown a {
+  color: var(--dsw-alias-link);
+  text-decoration: none;
+}
+
+.markdown a:hover {
+  text-decoration: underline;
+}
+
+.markdown hr {
+  margin: 16px 0;
+  border: 0;
+  border-top: 1px solid var(--dsw-alias-border-l3);
+}
+
+.markdown img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--dsw-radius-sm);
+}
+
+/* Tool cards: compact process rows rather than a second chat. */
+.tool-card {
+  margin: 6px 0;
+  overflow: hidden;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.tool-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-2);
+  font-size: 12px;
+}
+
+.tool-head strong {
+  font-weight: 600;
+}
+
+.tool-status {
+  margin-left: auto;
+  color: var(--dsw-alias-label-tertiary);
+  font-family: var(--dsw-font-family-code);
+  font-size: 11px;
+}
+
+.tool-card > .tool {
+  margin: 8px 10px;
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--dsw-font-family-code);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+}
+
+.tool-output {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--dsw-font-family-code);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+}
+
+/* Reasoning disclosure. */
+.reasoning {
+  margin: 4px 0 8px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+}
+
+.reasoning summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.reasoning-text {
+  margin: 6px 0 0;
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--dsw-font-family-code);
+  font-size: 12px;
+  line-height: 19px;
+  white-space: pre-wrap;
+}
+
+.turn-tail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 14px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+}
+
+/* The old generic `.message` box rules must not add a second bubble. */
+#messages .message {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}

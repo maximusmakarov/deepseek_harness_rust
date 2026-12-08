@@ -601,6 +601,8 @@ pub fn router(state: AppState) -> Router {
         .route("/style.css", get(style_css))
         .route("/tokens.css", get(tokens_css))
         .route("/layout.css", get(layout_css))
+        .route("/chat.css", get(chat_css))
+        .route("/composer.css", get(composer_css))
         .route("/openapi.json", get(openapi))
         .route("/manifest.webmanifest", get(manifest))
         .route("/icon-192.png", get(icon_192))
@@ -3600,6 +3602,14 @@ async fn tokens_css() -> Response {
 
 async fn layout_css() -> Response {
     css(include_str!("../../web/dist/layout.css"))
+}
+
+async fn chat_css() -> Response {
+    css(include_str!("../../web/dist/chat.css"))
+}
+
+async fn composer_css() -> Response {
+    css(include_str!("../../web/dist/composer.css"))
 }
 
 fn css(body: &'static str) -> Response {

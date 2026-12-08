@@ -1,0 +1,73 @@
+/* Composer card. Keeps the native textarea (IME, focus, paste) while matching
+   the reference input surface: centered card, 12px gap, primary send action. */
+
+.app-main .conversation > form {
+  width: min(100% - 32px, 952px);
+  margin: 0 auto 12px;
+  padding: 0;
+  overflow: hidden;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-panel);
+  background: var(--dsw-specific-input-major);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+}
+
+.app-main .conversation > form textarea {
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  max-height: 240px;
+  margin: 0;
+  padding: 12px 14px 4px;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--dsw-font-family);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.app-main .conversation > form textarea::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.app-main .conversation > form .row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-height: 40px;
+  margin: 0;
+  padding: 4px 10px 8px;
+}
+
+.app-main .conversation > form button {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.app-main .conversation > form button:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.app-main .conversation > form button[type="submit"] {
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-inverted);
+}
+
+.app-main .conversation > form button[type="submit"]:hover {
+  background: var(--dsw-alias-button-primary-hover);
+}
+
+.app-main .conversation > form button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

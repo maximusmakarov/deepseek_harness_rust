@@ -1,10 +1,12 @@
 use std::cell::RefCell;
 
 mod icons;
+mod markdown;
 mod models;
 mod onboarding;
 
 use icons::Icon;
+use markdown::Markdown;
 use models::ModelsSettings;
 use onboarding::Onboarding;
 
@@ -2272,7 +2274,9 @@ fn ChatNodeRow(index: usize) -> impl IntoView {
                         view! { <div class="bubble">{text}</div> }.into_any()
                     } else {
                         view! {
-                            <div class="assistant-text">{text}</div>
+                            <div class="assistant-text">
+                                <Markdown text=text() />
+                            </div>
                             <ToolCallList index=index />
                         }
                             .into_any()

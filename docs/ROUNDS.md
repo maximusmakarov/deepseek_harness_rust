@@ -2886,3 +2886,27 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Проверки: web 36, server `http` 28 (добавлен тест CSS-маршрутов и SRI-ссылок),
   web-e2e **34/34** (+3: токены загружены, collapse 56px, reopen 280px),
   fmt/clippy/wasm-check; `dist` пересобран; baseline-скриншот обновлён.
+
+## Раунд 164 — UI parity A: markdown и chat-каркас (08.12.2026)
+
+- Assistant-сообщения больше не plain text: добавлен безопасный
+  markdown-рендер `crates/web/src/markdown.rs` на `pulldown-cmark` (таблицы,
+  footnotes, strikethrough, tasklists, math-события). Raw HTML из ответа
+  экранируется, ссылки/картинки проходят allowlist (`http(s)`, `mailto`, `#`),
+  поэтому `inner_html` получает только сгенерированную разметку.
+- `pulldown-cmark 0.13.6` и `pulldown-cmark-escape 0.11.0` вендорены в
+  `vendor/` (MIT): registry-cache в агентской песочнице read-only, а vendored
+  path-зависимость делает сборку воспроизводимой. `unicase` пришпилен к
+  закэшированной 2.8.1.
+- Добавлены `chat.css` (markdown-типографика, user/assistant, tool cards,
+  reasoning, turn tail) и `composer.css` (карточка ввода 952px, textarea,
+  primary Send/ghost Cancel); CSS раздаётся сервером и проверяется
+  `serves_pwa_assets`.
+- Baseline: `docs/screenshots/ui/dshr-chat-1440-dark.png` — heading, bold,
+  inline code, list, composer-card.
+- Проверки: web 40 (+4 markdown-теста: commonmark/table/code, raw HTML,
+  unsafe links, empty), server http 28, web-e2e **35/35** (+1: assistant
+  answers render through markdown), fmt/clippy/wasm-check; `dist` пересобран.
+- Остаток Phase 3: официальные tool-карточки/diff, reasoning, stats/turn
+  navigator, auto-follow/scroll-to-bottom, empty hero; Phase 4 composer
+  toolbar/model picker/approval, Phase 5 settings.
