@@ -3924,3 +3924,29 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   сигналы), а не данные; `api.rs` — чистые данные, без `leptos`.
 - Проверки: web **59**, web-e2e **100/100** против пересобранного `dist`,
   `cargo check --tests` без предупреждений, корневой fmt зелёный.
+
+## Раунд 230 — P3: сетевой слой и проекция событий вынесены из `main.rs`
+
+- Четвёртый срез долга `P3 UI: view-компоненты shell в main.rs`: `main.rs`
+  4791 → **3910** строк.
+- **`crates/web/src/ui/net.rs` (304 строки)** — всё, что ходит по сети и в
+  хранилище: типы SSE-листенеров и `thread_local`-слоты (`PANEL_LISTENER`
+  теперь `pub(crate)`, `SOURCE`/`SESSION_FEED` внутри модуля), `close_events`,
+  `initial_token`, `merge_session_summary`/`parse_session_feed`/
+  `connect_session_feed`, `events_url`, черновики (`DRAFT_PREFIX`, `load_draft`/
+  `save_draft`/`clear_draft`), `stored_token`/`store_token` и HTTP-обёртки
+  (`with_auth`, `get_json`, `post_json`, `put_json`, `patch_json`,
+  `delete_request`).
+- **`crates/web/src/ui/events.rs` (608 строк)** — проекция событий и модели
+  composer'а: `current_turn`, `push_text`, `running_assistant`,
+  `push_tool_start`/`push_tool_end`, `connect_events` (SSE чата), `UiAttachment`
+  с `attachment_previews`/`read_attachment_files`, очередь
+  (`QueuedTurn`, `SessionQueueResponse`, `queued_turn_value`/
+  `queued_turn_from_value`), `TodoItemView`/`current_todos`,
+  `TurnSubmission`/`TurnSignals`/`dispatch_turn`.
+- Импорты между модулями: `slots.rs` берёт `get_json` из `net`, `events.rs` —
+  `events_url`/`post_json`/`SOURCE` из `net`, таблицы режимов из `modes` и DTO
+  из `api`. `dock_tests` в `main.rs` подключают `ToolCallView` явно (раньше он
+  приходил из корневого пространства имён).
+- Проверки: web **59**, web-e2e **100/100** против пересобранного `dist`,
+  `cargo check --tests` без предупреждений, корневой fmt зелёный.

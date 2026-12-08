@@ -11,7 +11,8 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
 use crate::ui::chat::ChatNode;
-use crate::{ClientHalfInfo, ClientsResponse, LivePlugin, PluginStatusResponse, get_json};
+use crate::ui::net::get_json;
+use crate::{ClientHalfInfo, ClientsResponse, LivePlugin, PluginStatusResponse};
 
 /// One slot registered by a plugin's client half.
 ///
