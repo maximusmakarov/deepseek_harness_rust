@@ -4,7 +4,7 @@
 dshr serve --bind 127.0.0.1 --port 4317 --rate-limit 60
 ```
 
-- Bearer auth: `Authorization: Bearer <token>`; токен генерируется, если не задан, и печатается при старте.
+- Bearer auth: `Authorization: Bearer <token>`; токен генерируется, если не задан, и печатается при старте. Для `--bind` на loopback (`127.0.0.1`, `::1`) `GET /` дополнительно ставит `HttpOnly; SameSite=Strict` cookie `dshr_session`; same-origin Web UI и SSE используют её, поэтому токен в браузере/десктопе вводить не нужно. На LAN-bind (`0.0.0.0`) cookie не ставится — нужен bearer или `?token=…`.
 - `/v1/health` не требует auth и не лимитируется; отдаёт `{status, version, language, desktop, credential_onboarding}`. `desktop` — маркер `DSHR_DESKTOP` (десктопная оболочка владеет онбордингом), `credential_onboarding` — `ui.credential_onboarding`.
 - Rate limit: `--rate-limit N` или `DSHR_RATE_LIMIT` — N запросов/мин **на bearer-токен**; `0` отключает. Неавторизованные запросы делят bucket `anonymous`.
 - При превышении: `429`, `Retry-After: 60`, JSON `{"error":"rate limit exceeded"}`.

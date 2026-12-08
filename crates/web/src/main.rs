@@ -11,7 +11,7 @@ use ui::icons::Icon;
 use ui::layout::{scroll_messages_to_bottom, session_day};
 use ui::markdown::Markdown;
 
-use gloo_net::http::Request;
+use gloo_net::http::{Request, RequestBuilder};
 use leptos::prelude::*;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -311,13 +311,23 @@ fn parse_session_feed(data: &str) -> Option<SessionSummary> {
     serde_json::from_value(value["session"].clone()).ok()
 }
 
+/// Add the token query only when the shell has an explicit token. Loopback
+/// shells authenticate their EventSource with the same-origin session cookie.
+pub(crate) fn events_url(path: &str, token: &str) -> String {
+    if token.trim().is_empty() {
+        path.to_owned()
+    } else {
+        format!(
+            "{path}?token={}",
+            js_sys::encode_uri_component(token)
+        )
+    }
+}
+
 /// Live sidebar: the server pushes one `session` frame per created, renamed or
 /// finished session, and `resync` when the shell fell behind.
 fn connect_session_feed(token: String, sessions: RwSignal<Vec<SessionSummary>>) {
-    let url = format!(
-        "/v1/sessions/events?token={}",
-        js_sys::encode_uri_component(&token)
-    );
+    let url = events_url("/v1/sessions/events", &token);
     let Ok(source) = EventSource::new(&url) else {
         return;
     };
@@ -360,9 +370,18 @@ fn store_token(token: &str) {
     }
 }
 
+/// Add the bearer header only for an explicit token. A loopback server
+/// authenticates the same-origin shell with its HttpOnly cookie instead.
+pub(crate) fn with_auth(request: RequestBuilder, token: &str) -> RequestBuilder {
+    if token.trim().is_empty() {
+        request
+    } else {
+        request.header("Authorization", &format!("Bearer {token}"))
+    }
+}
+
 async fn get_json<T: DeserializeOwned>(path: &str, token: &str) -> Result<T, String> {
-    let response = Request::get(path)
-        .header("Authorization", &format!("Bearer {token}"))
+    let response = with_auth(Request::get(path), token)
         .send()
         .await
         .map_err(|error| error.to_string())?;
@@ -384,8 +403,7 @@ async fn post_json<T: DeserializeOwned>(
     token: &str,
     body: &Value,
 ) -> Result<T, String> {
-    let response = Request::post(path)
-        .header("Authorization", &format!("Bearer {token}"))
+    let response = with_auth(Request::post(path), token)
         .header("Content-Type", "application/json")
         .json(body)
         .map_err(|error| error.to_string())?
@@ -1570,9 +1588,9 @@ fn connect_events(
     approval: RwSignal<Option<ApprovalInfo>>,
     question: RwSignal<Option<QuestionInfo>>,
 ) {
-    let url = format!(
-        "/v1/sessions/{session}/events?token={}",
-        js_sys::encode_uri_component(&token)
+    let url = events_url(
+        &format!("/v1/sessions/{session}/events"),
+        &token,
     );
     let Ok(source) = EventSource::new(&url) else {
         status.set("events: error".into());
@@ -2536,11 +2554,9 @@ fn App() -> impl IntoView {
 
     let refresh_sessions = move || {
         let value = token.get_untracked();
-        if value.is_empty() {
-            status.set("token required".into());
-            return;
+        if !value.is_empty() {
+            store_token(&value);
         }
-        store_token(&value);
         let status = status;
         spawn_local(async move {
             match get_json::<SessionsResponse>("/v1/sessions", &value).await {
@@ -2611,10 +2627,8 @@ fn App() -> impl IntoView {
     // A token from the URL or localStorage connects without requiring a click:
     // every client half is mounted eagerly, so the shell needs the plugin list
     // before the first paint.
-    if !token.get_untracked().trim().is_empty() {
-        Effect::new(move |_| refresh_sessions());
-        connect_session_feed(token.get_untracked(), sessions);
-    }
+    Effect::new(move |_| refresh_sessions());
+    connect_session_feed(token.get_untracked(), sessions);
 
     let open_session = move |id: String| {
         let value = token.get_untracked();
@@ -2647,10 +2661,6 @@ fn App() -> impl IntoView {
 
     let new_session = move || {
         let value = token.get_untracked();
-        if value.is_empty() {
-            status.set("token required".into());
-            return;
-        }
         let status = status;
         spawn_local(async move {
             match post_json::<NewSessionResponse>("/v1/sessions", &value, &serde_json::json!({}))
@@ -3071,9 +3081,11 @@ fn App() -> impl IntoView {
         plugin_status.set(format!("installing {name}…"));
         spawn_local(async move {
             let body = serde_json::json!({"name": name});
-            let request = gloo_net::http::Request::post("/v1/plugins/install")
-                .header("Authorization", &format!("Bearer {token_value}"))
-                .header("Content-Type", "application/json")
+            let request = with_auth(
+                gloo_net::http::Request::post("/v1/plugins/install"),
+                &token_value,
+            )
+            .header("Content-Type", "application/json")
                 .body(body.to_string());
             let result = match request {
                 Ok(request) => request.send().await,
@@ -3137,9 +3149,11 @@ fn App() -> impl IntoView {
         let token_value = token.get_untracked();
         spawn_local(async move {
             let body = serde_json::json!({"name": name, "rating": rating, "text": text});
-            if let Ok(request) = gloo_net::http::Request::post("/v1/plugins/review")
-                .header("Authorization", &format!("Bearer {token_value}"))
-                .header("Content-Type", "application/json")
+            if let Ok(request) = with_auth(
+                gloo_net::http::Request::post("/v1/plugins/review"),
+                &token_value,
+            )
+            .header("Content-Type", "application/json")
                 .body(body.to_string())
             {
                 let _ = request.send().await;
@@ -3153,9 +3167,11 @@ fn App() -> impl IntoView {
         plugin_status.set(format!("rating {name}: {rating}/5"));
         spawn_local(async move {
             let body = serde_json::json!({"name": name, "rating": rating});
-            if let Ok(request) = gloo_net::http::Request::post("/v1/plugins/rate")
-                .header("Authorization", &format!("Bearer {token_value}"))
-                .header("Content-Type", "application/json")
+            if let Ok(request) = with_auth(
+                gloo_net::http::Request::post("/v1/plugins/rate"),
+                &token_value,
+            )
+            .header("Content-Type", "application/json")
                 .body(body.to_string())
             {
                 let _ = request.send().await;
@@ -3170,8 +3186,7 @@ fn App() -> impl IntoView {
         let token_value = token.get_untracked();
         plugin_status.set("working…".into());
         spawn_local(async move {
-            let request = gloo_net::http::Request::post(path)
-                .header("Authorization", &format!("Bearer {token_value}"))
+            let request = with_auth(gloo_net::http::Request::post(path), &token_value)
                 .header("Content-Type", "application/json")
                 .body(body.to_string());
             match request {
@@ -3409,12 +3424,6 @@ fn App() -> impl IntoView {
                 <SlotRegion region="sidebar.footer" />
                 <div class="sidebar-actions">
                     <button on:click=move |_| plugins_open.set(true)><Icon name="plugins" /><span>"Plugins"</span></button>
-                    {move || token.get().trim().is_empty().then(|| view! {
-                        <button on:click=move |_| {
-                            settings_open.set(true);
-                            settings_tab.set("connection".into());
-                        }>"Connect"</button>
-                    })}
                 </div>
                 <div class="sidebar-status">
                     <span id="status">{move || status.get()}</span>
@@ -3650,19 +3659,7 @@ fn App() -> impl IntoView {
                     <div class="settings-body">
                         {move || (settings_tab.get() == "connection").then(|| view! {
                             <div>
-                                <div class="settings-field">
-                                    <label>"API token"</label>
-                                    <input
-                                        autocomplete="off"
-                                        placeholder="paste the token printed by dshr serve"
-                                        prop:value=move || token.get()
-                                        on:input=move |event| token.set(event_target_value(&event))
-                                    />
-                                    <button on:click=move |_| {
-                                        refresh_sessions();
-                                        load_server();
-                                    }>"Connect"</button>
-                                </div>
+                                <p class="tool">"Loopback sessions authenticate automatically. For a remote server, open its URL with ?token=… or use the desktop attach settings."</p>
                                 <p class="tool" style="white-space: pre-wrap">{move || settings_server.get()}</p>
                                 <p class="tool">"API key, провайдер и сервер задаются на одном экране Settings десктопа (Sign in with DeepSeek, desktop.env / desktop-server.json). Веб-UI показывает состояние подключения."</p>
                                 <div class="row">

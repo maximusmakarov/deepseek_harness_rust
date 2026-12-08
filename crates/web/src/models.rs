@@ -988,7 +988,7 @@ pub(crate) async fn send_with_status(
             });
         }
     };
-    let request = request.header("Authorization", &format!("Bearer {token}"));
+    let request = crate::with_auth(request, token);
     let response = match body {
         Some(body) => {
             request
@@ -1315,10 +1315,7 @@ pub fn ModelsSettings(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl Int
     });
     let feed_token = token.get_untracked();
     if !feed_token.is_empty() {
-        let url = format!(
-            "/v1/config/providers/events?token={}",
-            js_sys::encode_uri_component(&feed_token)
-        );
+        let url = crate::events_url("/v1/config/providers/events", &feed_token);
         if let Ok(source) = EventSource::new(&url) {
             let on_providers = Closure::<dyn FnMut(MessageEvent)>::new(
                 move |event: MessageEvent| {

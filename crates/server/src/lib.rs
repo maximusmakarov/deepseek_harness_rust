@@ -576,10 +576,11 @@ async fn rate_limit(State(state): State<AppState>, request: Request, next: Next)
     if !path.starts_with("/v1/") || path == "/v1/health" || state.config.rate_limit_per_min == 0 {
         return next.run(request).await;
     }
-    let key = request
-        .headers()
+    let headers = request.headers();
+    let key = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
+        .or_else(|| session_cookie(headers))
         .unwrap_or("anonymous");
     if state.rate_limit.allow(key) {
         next.run(request).await
@@ -3507,6 +3508,18 @@ async fn session_events(
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
+fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|cookies| {
+            cookies.split(';').find_map(|cookie| {
+                let (name, value) = cookie.trim().split_once('=')?;
+                (name == "dshr_session").then_some(value)
+            })
+        })
+}
+
 pub(crate) fn authorize(
     state: &AppState,
     headers: &HeaderMap,
@@ -3516,8 +3529,10 @@ pub(crate) fn authorize(
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "));
+    let cookie_token = session_cookie(headers);
     if header_token == Some(state.config.token.as_str())
         || query_token == Some(state.config.token.as_str())
+        || cookie_token == Some(state.config.token.as_str())
     {
         Ok(())
     } else {
@@ -3535,8 +3550,20 @@ fn not_found(error: DshrError) -> StatusCode {
     }
 }
 
-async fn index() -> Html<&'static str> {
-    Html(include_str!("../../web/dist/index.html"))
+/// The web shell. A loopback server drops an HttpOnly session cookie so the
+/// local browser (and the desktop webview) can talk to the API without the
+/// generated token; a LAN bind keeps the bearer requirement and sets no cookie.
+async fn index(State(state): State<AppState>) -> Response {
+    let mut response = Html(include_str!("../../web/dist/index.html")).into_response();
+    if state.config.bind.ip().is_loopback()
+        && let Ok(cookie) = axum::http::HeaderValue::from_str(&format!(
+            "dshr_session={}; Path=/; HttpOnly; SameSite=Strict",
+            state.config.token
+        ))
+    {
+        response.headers_mut().insert(header::SET_COOKIE, cookie);
+    }
+    response
 }
 
 async fn web_js() -> Response {

@@ -1148,3 +1148,55 @@ async fn plugin_commands_are_listed_and_run_over_http() {
     .expect("json");
     assert_eq!(body["output"], json!("hello:world"));
 }
+
+#[tokio::test]
+async fn loopback_index_authenticates_the_shell_with_a_session_cookie() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+
+    let index = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("index");
+    assert_eq!(index.status(), StatusCode::OK);
+    let cookie = index
+        .headers()
+        .get("set-cookie")
+        .expect("loopback index must set a session cookie")
+        .to_str()
+        .expect("cookie")
+        .to_owned();
+    assert!(cookie.contains("HttpOnly"), "{cookie}");
+    assert!(cookie.contains("SameSite=Strict"), "{cookie}");
+    let pair = cookie.split(';').next().expect("pair").to_owned();
+
+    let with_cookie = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/sessions")
+                .header("cookie", &pair)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("with cookie");
+    assert_eq!(with_cookie.status(), StatusCode::OK);
+
+    let without = app
+        .oneshot(
+            Request::builder()
+                .uri("/v1/sessions")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("without cookie");
+    assert_eq!(without.status(), StatusCode::UNAUTHORIZED);
+}

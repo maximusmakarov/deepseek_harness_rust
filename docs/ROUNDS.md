@@ -3081,3 +3081,17 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Осознанно вне скоупа: React C-full, usage-статистика/context meter (нет
   данных в API), полный вынос view-компонентов из `main.rs` (TECH-DEBT),
   ручные эталонные скриншоты DSH.
+
+## Раунд 179 — loopback auto-auth без токена в UI (08.12.2026)
+
+- `GET /` на loopback-bind ставит `HttpOnly; SameSite=Strict` cookie
+  `dshr_session=<token>`; `authorize` принимает её наравне с bearer/query, а
+  rate-limit ключуется тем же cookie. Для `0.0.0.0` cookie не ставится.
+- Web UI: убран ввод API token из Settings → Connection и кнопка Connect в
+  sidebar; `get_json`/`post_json`/plugin-запросы/SSE добавляют bearer только
+  при явном токене. При пустом токене same-origin запросы идут по cookie.
+- `refresh_sessions`/`new_session`/Onboarding больше не требуют непустой токен;
+  `?token=` и localStorage остаются для remote/attach сценариев.
+- Проверки: server `http` 29 (loopback cookie, no-cookie 401), web 40,
+  ручной headless smoke без `?token` (`session-visible True`, `status
+  connected`), curl cookie jar 200/401. Остальные гейты — в предыдущих раундах.

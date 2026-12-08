@@ -107,9 +107,6 @@ pub fn Onboarding(token: RwSignal<String>, lang: RwSignal<Lang>) -> impl IntoVie
 
     let load = move || {
         let value = token.get_untracked();
-        if value.is_empty() {
-            return;
-        }
         spawn_local(async move {
             let health_reply = send("GET", "/v1/health", &value, None).await;
             let snapshot_reply = send("GET", "/v1/config/providers", &value, None).await;

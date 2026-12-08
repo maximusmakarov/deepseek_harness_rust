@@ -197,7 +197,7 @@ cargo build
 
 # сервер + Web UI
 ./target/debug/dshr serve --port 55678
-# открыть http://127.0.0.1:55678 и вставить токен из вывода
+# открыть http://127.0.0.1:55678 — loopback-сессия авторизуется cookie автоматически
 
 # плагины (MCP)
 ./target/debug/dshr plugin add fs --command npx --arg -y --arg @modelcontextprotocol/server-filesystem --arg .
