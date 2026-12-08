@@ -3143,3 +3143,17 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   отсутствует у старых клиентов и не меняет их поведение.
 - Проверки: agent 2 preset-теста, server http 30 (+preset validation),
   web-e2e **45/45** (+slash/roles/chip), clippy/fmt; `dist` пересобран.
+
+## Раунд 183 — реальная оркестрация через subagent (08.12.2026)
+
+- Orchestration больше не только read-only роль: сервер регистрирует
+  `SubagentTool` для turn'а с этим preset. Родитель остаётся без правок/shell,
+  а ребёнок запускается в новой сессии с **Coding**-правами (workspace-write/
+  server mode) и базовым tool set без вложенного `subagent`.
+- `ApprovalPolicy` разрешает `subagent`/`workflow`/`team`/`schedule` только в
+  Orchestration; иначе эти инструменты по-прежнему требуют approval.
+- Ребёнок использует тот же provider/store и несёт role prompt Coding;
+  результат возвращается родителю как tool result.
+- Проверки: server `http` **31/31** (+orchestration делегирует и получает
+  `child result`), agent presets, web 40, e2e 46/46, plugin-smoke 99/99,
+  workspace clippy/fmt.

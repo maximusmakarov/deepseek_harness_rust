@@ -1236,3 +1236,107 @@ async fn turn_presets_are_validated_and_forwarded() {
     assert_eq!(status, StatusCode::OK, "{accepted}");
     assert_eq!(accepted["accepted"], true);
 }
+
+#[tokio::test]
+async fn orchestration_mode_can_delegate_to_a_coding_subagent() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let provider = Arc::new(ScriptedProvider::new(
+        "test-model",
+        vec![
+            vec![
+                StreamChunk::Start {
+                    model: "test-model".into(),
+                },
+                StreamChunk::ToolUseStart {
+                    index: 0,
+                    id: "call-subagent".into(),
+                    name: "subagent".into(),
+                },
+                StreamChunk::ToolInputDelta {
+                    index: 0,
+                    json: r#"{"prompt":"do the work"}"#.into(),
+                },
+                StreamChunk::Done {
+                    stop_reason: StopReason::ToolUse,
+                },
+            ],
+            vec![
+                StreamChunk::Start {
+                    model: "test-model".into(),
+                },
+                StreamChunk::TextDelta {
+                    text: "child result".into(),
+                },
+                StreamChunk::Done {
+                    stop_reason: StopReason::EndTurn,
+                },
+            ],
+            vec![
+                StreamChunk::Start {
+                    model: "test-model".into(),
+                },
+                StreamChunk::TextDelta {
+                    text: "parent done".into(),
+                },
+                StreamChunk::Done {
+                    stop_reason: StopReason::EndTurn,
+                },
+            ],
+        ],
+    ));
+    let app = router(AppState::new(
+        ServerConfig {
+            bind: "127.0.0.1:0".parse().expect("addr"),
+            token: "test-token".into(),
+            workspace: PathBuf::from(dir.path()),
+            mode: PermissionMode::DangerFull,
+            system_prompt: "test".into(),
+            max_steps: 4,
+            max_tokens: 64,
+            output_limit: 10_000,
+            rate_limit_per_min: 0,
+            auto_title: false,
+            home: dir.path().to_path_buf(),
+            profile: "default".into(),
+            cordis_plugins: Vec::new(),
+            plugins: None,
+            allow_plugin_routes_lan: false,
+            internal_token: None,
+            wasm: None,
+            language: "en".into(),
+        },
+        provider,
+        Arc::new(ToolRegistry::with_builtin()),
+        Arc::new(SessionStore::new(dir.path().join("sessions"))),
+    ));
+
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::from("{}"),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().expect("id").to_owned();
+    let (status, accepted) = call(
+        &app,
+        "POST",
+        &format!("/v1/sessions/{id}/turns"),
+        Some("test-token"),
+        Body::from(json!({"prompt": "delegate this", "preset": "orchestration"}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (_, session) = call(
+        &app,
+        "GET",
+        &format!("/v1/sessions/{id}"),
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    let messages = session["messages"].to_string();
+    assert!(messages.contains("child result"), "{messages}");
+}

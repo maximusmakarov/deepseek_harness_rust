@@ -24,8 +24,8 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use dshr_agent::{
-    Agent, AgentConfig, AgentObserver, ApprovalPolicy, ApprovalRequest, Approver, PermissionMode,
-    ToolCallInfo, TurnPreset,
+    Agent, AgentConfig, AgentObserver, ApprovalPolicy, ApprovalRequest, Approver, NullObserver,
+    PermissionMode, SubagentRunner, SubagentTool, ToolCallInfo, TurnPreset,
 };
 use dshr_cordis::client::{FrameMode, FrameSpec, PageRuntime};
 use dshr_core::DshrError;
@@ -3226,6 +3226,41 @@ struct TurnRequest {
     preset: Option<String>,
 }
 
+/// Child-agent runner for Orchestration mode. It runs a fresh session with
+/// Coding permissions and the base tool set (no nested `subagent`), so the
+/// orchestrator can delegate implementation without editing directly.
+struct ServerSubagentRunner {
+    provider: Arc<dyn LlmProvider>,
+    tools: Arc<ToolRegistry>,
+    store: Arc<SessionStore>,
+    policy: ApprovalPolicy,
+    config: AgentConfig,
+}
+
+#[async_trait::async_trait]
+impl SubagentRunner for ServerSubagentRunner {
+    async fn run(&self, prompt: String, cancel: CancellationToken) -> Result<String, String> {
+        let cwd = self.policy.workspace.display().to_string();
+        let session = self
+            .store
+            .create(self.provider.name(), self.provider.model(), &cwd)
+            .map_err(|error| error.to_string())?;
+        let mut agent = Agent::new(
+            Arc::clone(&self.provider),
+            Arc::clone(&self.tools),
+            Arc::clone(&self.store),
+            session,
+            self.policy.clone(),
+            self.config.clone(),
+        );
+        agent
+            .run_turn(&prompt, cancel, &NullObserver)
+            .await
+            .map(|report| report.text)
+            .map_err(|error| error.to_string())
+    }
+}
+
 async fn start_turn(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -3299,9 +3334,35 @@ async fn start_turn(
         compaction: Some(dshr_compaction::CompactionConfig::default()),
         budget: None,
     };
+    let mut tools = Arc::clone(&state.tools);
+    if preset == Some(TurnPreset::Orchestration) {
+        let child_policy = ApprovalPolicy {
+            mode: state.config.mode,
+            preset: Some(TurnPreset::Coding),
+            ..policy.clone()
+        };
+        let child_config = AgentConfig {
+            system_prompt: format!(
+                "{}\n\n{}",
+                state.config.system_prompt,
+                TurnPreset::Coding.system_prompt()
+            ),
+            ..agent_config.clone()
+        };
+        let runner = Arc::new(ServerSubagentRunner {
+            provider: Arc::clone(&provider),
+            tools: Arc::clone(&state.tools),
+            store: Arc::clone(&state.store),
+            policy: child_policy,
+            config: child_config,
+        });
+        let parent_tools = state.tools.filtered(&[], &["subagent".to_string()]);
+        parent_tools.register(SubagentTool::new(runner));
+        tools = Arc::new(parent_tools);
+    }
     let mut agent = Agent::new(
         Arc::clone(&provider),
-        Arc::clone(&state.tools),
+        tools,
         Arc::clone(&state.store),
         session,
         policy,

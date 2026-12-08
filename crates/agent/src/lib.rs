@@ -294,6 +294,11 @@ impl ApprovalPolicy {
                     Decision::Ask("shell commands require approval".into())
                 }
             }
+            "subagent" | "workflow" | "team" | "schedule"
+                if self.preset == Some(TurnPreset::Orchestration) =>
+            {
+                Decision::Allow
+            }
             _ => Decision::Ask("unknown tool".into()),
         }
     }
