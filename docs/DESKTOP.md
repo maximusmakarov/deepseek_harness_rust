@@ -19,9 +19,9 @@ open dist/dshr.app
 
 `scripts/package-desktop.sh` кладёт в bundle оба бинаря (`dshr-desktop` и
 `dshr serve`), поэтому встроенный сервер отдаёт актуальный `crates/web/dist`.
-Full access в access-меню включается только если встроенный сервер запущен с
-`--danger`; по умолчанию desktop, как и `dshr serve`, работает в
-`workspace-write`.
+Full access в access-меню открывается после DSH-style risk gate (checkbox +
+disabled confirm). Встроенный сервер по умолчанию работает в
+`workspace-write`; read-only сервер пункт отключает.
 
 ## Самодостаточное приложение (по умолчанию)
 
