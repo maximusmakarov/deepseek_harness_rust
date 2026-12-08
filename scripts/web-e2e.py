@@ -723,6 +723,10 @@ def run(args: argparse.Namespace) -> int:
         )
         check("streamed answer is rendered", True)
         check(
+            "context meter appears after a turn",
+            evaluate(smoke, dt, "!!document.querySelector('.context-meter')") is True,
+        )
+        check(
             "turn tail exposes the turn navigator",
             evaluate(
                 smoke,

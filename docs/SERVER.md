@@ -19,7 +19,8 @@ dshr serve --bind 127.0.0.1 --port 4317 --rate-limit 60
 read-only, coding keeps the server mode; `access` — `read_only`/
 `workspace_write`/`danger_full`: full access разрешён на workspace-сервере
 после явного подтверждения в UI, на read-only сервере — нет; `attachments` —
-до 5 inline PNG/JPEG/WebP/GIF по 8 МиБ), `/v1/sessions/{id}/events` (SSE), `/v1/sessions/{id}/cancel`, `/v1/sessions/{id}/permission` (GET/PUT
+до 5 inline PNG/JPEG/WebP/GIF по 8 МиБ), `/v1/sessions/{id}/events` (SSE; snapshot `GET /v1/sessions/{id}` несёт
+aggregate `usage`/`last_input_tokens`/`steps`/`llm_ms`), `/v1/sessions/{id}/cancel`, `/v1/sessions/{id}/permission` (GET/PUT
 `preset`/`access`), approvals, `/v1/rpc`.
 
 `/v1/config/model` (GET/POST) — активный маршрут/модель/base URL и reasoning effort (`reasoning_effort`: пустое значение убирает ключ, непустое обязано быть объявленным уровнем модели, иначе `400`). POST пишет `config.yaml` и сразу применяет его: ответ несёт `restart_required: false`, `applied`, `active_provider`, `apply_error`.

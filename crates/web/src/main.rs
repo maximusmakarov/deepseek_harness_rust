@@ -40,6 +40,42 @@ struct SessionsResponse {
 #[derive(Clone, Debug, Deserialize)]
 struct SessionResponse {
     messages: Vec<Message>,
+    #[serde(default)]
+    usage: UsageView,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+struct UsageView {
+    #[serde(default)]
+    input_tokens: u64,
+    #[serde(default)]
+    output_tokens: u64,
+    #[serde(default)]
+    cache_creation_input_tokens: u64,
+    #[serde(default)]
+    cache_read_input_tokens: u64,
+    #[serde(default)]
+    last_input_tokens: u64,
+    #[serde(default)]
+    steps: u64,
+    #[serde(default)]
+    llm_ms: u64,
+}
+
+impl UsageView {
+    fn total_tokens(&self) -> u64 {
+        self.input_tokens + self.output_tokens
+    }
+}
+
+fn format_tokens(value: u64) -> String {
+    if value >= 1_000_000 {
+        format!("{:.1}m", value as f64 / 1_000_000.0)
+    } else if value >= 1_000 {
+        format!("{:.1}k", value as f64 / 1_000.0)
+    } else {
+        value.to_string()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -69,6 +105,8 @@ struct ProviderModel {
     id: String,
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    context_window: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1623,6 +1661,7 @@ fn connect_events(
     status: RwSignal<String>,
     approval: RwSignal<Option<ApprovalInfo>>,
     question: RwSignal<Option<QuestionInfo>>,
+    usage: RwSignal<UsageView>,
 ) {
     let url = events_url(
         &format!("/v1/sessions/{session}/events"),
@@ -1686,6 +1725,16 @@ fn connect_events(
                 streaming.set(false);
                 busy.set(false);
                 status.set("done".into());
+                if let Ok(report) = serde_json::from_value::<UsageView>(value["usage"].clone()) {
+                    usage.update(|total| {
+                        total.input_tokens += report.input_tokens;
+                        total.output_tokens += report.output_tokens;
+                        total.cache_creation_input_tokens += report.cache_creation_input_tokens;
+                        total.cache_read_input_tokens += report.cache_read_input_tokens;
+                        total.last_input_tokens = report.input_tokens;
+                        total.steps += value["steps"].as_u64().unwrap_or(0);
+                    });
+                }
                 let text = value["text"].as_str().unwrap_or_default().to_owned();
                 nodes.update(|items| {
                     if let Some(last) = items.last_mut()
@@ -2509,6 +2558,7 @@ fn App() -> impl IntoView {
     let current = RwSignal::new(None::<String>);
     let prompt = RwSignal::new(String::new());
     let attachments = RwSignal::new(Vec::<UiAttachment>::new());
+    let usage = RwSignal::new(UsageView::default());
     let attachment_next_id = RwSignal::new(0u32);
     let preset = RwSignal::new(initial_preset());
     let access = RwSignal::new(initial_access());
@@ -2536,6 +2586,20 @@ fn App() -> impl IntoView {
         preset_options(&query)
     });
     let show_preset_menu = move || preset_menu_open.get() || slash_query.get().is_some();
+    let context_window = Memo::new(move |_| {
+        let active = active_model.get();
+        providers
+            .get()
+            .into_iter()
+            .find(|provider| provider.id == active.provider)
+            .and_then(|provider| {
+                provider
+                    .models
+                    .into_iter()
+                    .find(|model| model.id == active.model)
+                    .and_then(|model| model.context_window)
+            })
+    });
     let busy = RwSignal::new(false);
     let streaming = RwSignal::new(false);
     let at_bottom = RwSignal::new(true);
@@ -2996,6 +3060,7 @@ fn App() -> impl IntoView {
         nodes.set(Vec::new());
         streaming.set(false);
         approval.set(None);
+        usage.set(UsageView::default());
         let id_for_load = id.clone();
         let value_for_load = value.clone();
         let status = status;
@@ -3025,13 +3090,14 @@ fn App() -> impl IntoView {
             {
                 Ok(data) => {
                     nodes.set(build_chat_nodes(&data.messages));
+                    usage.set(data.usage);
                     status.set(id_for_load.clone());
                 }
                 Err(error) => status.set(format!("error: {error}")),
             }
         });
         connect_events(
-            id, value, nodes, streaming, busy, status, approval, question,
+            id, value, nodes, streaming, busy, status, approval, question, usage,
         );
         broadcast_host_state();
     };
@@ -3052,6 +3118,7 @@ fn App() -> impl IntoView {
                     nodes.set(Vec::new());
                     streaming.set(false);
                     approval.set(None);
+                    usage.set(UsageView::default());
                     current.set(Some(id.clone()));
                     broadcast_host_state();
                     save_permission();
@@ -3064,6 +3131,7 @@ fn App() -> impl IntoView {
                         status,
                         approval,
                         question,
+                        usage,
                     );
                     refresh_sessions();
                 }
@@ -3850,7 +3918,19 @@ fn App() -> impl IntoView {
                                     .get()
                                     .into_iter()
                                     .find(|summary| Some(&summary.id) == session_id.as_ref())
-                                    .map(|summary| format!("{} · {} turns", summary.model, summary.turns))
+                                    .map(|summary| {
+                                        let tokens = usage.get().total_tokens();
+                                        if tokens == 0 {
+                                            format!("{} · {} turns", summary.model, summary.turns)
+                                        } else {
+                                            format!(
+                                                "{} · {} turns · {} tokens",
+                                                summary.model,
+                                                summary.turns,
+                                                format_tokens(tokens),
+                                            )
+                                        }
+                                    })
                                     .unwrap_or_else(|| "Select or create a session".to_owned())
                             }}</div>
                         </div>
@@ -4180,6 +4260,36 @@ fn App() -> impl IntoView {
                                 }).collect_view()}
                             </select>
                         })}
+                        {move || {
+                            let state = usage.get();
+                            let window = context_window.get();
+                            let used = state.last_input_tokens;
+                            if current.get().is_none() {
+                                return None;
+                            }
+                            let percent = window
+                                .filter(|window| *window > 0)
+                                .map(|window| ((used as f64 / window as f64) * 100.0).min(100.0))
+                                .unwrap_or(0.0);
+                            let label = match window {
+                                Some(window) => format!("{} / {}", format_tokens(used), format_tokens(window)),
+                                None => format!("{} ctx", format_tokens(used)),
+                            };
+                            let title = format!(
+                                "Context: {} input / {} output tokens · {} steps",
+                                state.input_tokens,
+                                state.output_tokens,
+                                state.steps,
+                            );
+                            Some(view! {
+                                <div class="context-meter" title=title>
+                                    <span class="context-track">
+                                        <span class="context-fill" style=format!("width: {percent:.1}%")></span>
+                                    </span>
+                                    <span>{label}</span>
+                                </div>
+                            })
+                        }}
                         <label class="attach-button" title="Attach image">
                             <Icon name="paperclip" />
                             <input

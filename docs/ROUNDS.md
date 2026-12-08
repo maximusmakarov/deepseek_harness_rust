@@ -3223,3 +3223,13 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   открытии сессии и сохраняет при каждом выборе/подтверждении Full access.
 - Проверки: server http **33/33** (+image +permission), web 40, e2e **55/55**
   (+attachment preview/remove), clippy/fmt; OpenAPI/API обновлены.
+
+## Раунд 189 — usage и context meter (08.12.2026)
+
+- `GET /v1/sessions/{id}` отдаёт aggregate `usage` (input/output/cache,
+  `last_input_tokens`, `steps`, `llm_ms`); live `done` event обновляет totals.
+- Composer показывает context meter (`used / context_window`, progress bar) и
+  `ctx`-fallback; шапка сессии — суммарные tokens. Окно контекста берётся из
+  `context_window` активной модели в `/v1/config/providers`.
+- Проверки: server http 33 (+usage keys), web 40, e2e **56/56** (+context
+  meter), clippy/fmt; `dist`/binary пересобраны.

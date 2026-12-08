@@ -3225,9 +3225,35 @@ async fn get_session(
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&state, &headers, None)?;
     let session = state.store.open(&id).map_err(not_found)?;
+    let mut usage = Usage::default();
+    let mut last_input_tokens = 0;
+    let mut steps = 0_u64;
+    let mut llm_ms = 0_u64;
+    for event in &session.events {
+        if let dshr_session::SessionEvent::AssistantMessage {
+            usage: event_usage,
+            latency_ms,
+            ..
+        } = event
+        {
+            usage.merge(*event_usage);
+            last_input_tokens = event_usage.input_tokens;
+            steps += 1;
+            llm_ms = llm_ms.saturating_add(latency_ms.unwrap_or(0));
+        }
+    }
     Ok(Json(json!({
         "session": session.header,
         "messages": session.derive_messages(),
+        "usage": {
+            "input_tokens": usage.input_tokens,
+            "output_tokens": usage.output_tokens,
+            "cache_creation_input_tokens": usage.cache_creation_input_tokens,
+            "cache_read_input_tokens": usage.cache_read_input_tokens,
+            "last_input_tokens": last_input_tokens,
+            "steps": steps,
+            "llm_ms": llm_ms,
+        },
     })))
 }
 
