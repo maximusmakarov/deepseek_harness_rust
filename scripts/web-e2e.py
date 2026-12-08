@@ -189,6 +189,8 @@ def start_serve(binary: Path, home: Path, workspace: Path, port: int, cassette: 
             TOKEN,
             "--cassette",
             str(cassette),
+            "--profile",
+            "default",
             "--model",
             "deepseek-flash",
             # Nested sandboxes (a CI container or an agent sandbox) cannot run
@@ -300,7 +302,9 @@ def run(args: argparse.Namespace) -> int:
     try:
         # One npm-installed Cordis plugin so the Installed tab has a real
         # manifest version; the entry is a no-op sidecar plugin.
-        plugin_store = home / "cordis" / "packages" / "desktop" / "demo"
+        # The profile is pinned below (`--profile default`), so the install
+        # directory is packages/demo regardless of the host's DSH_PROFILE.
+        plugin_store = home / "cordis" / "packages" / "demo"
         (plugin_store / "node_modules" / "demo-plugin").mkdir(parents=True)
         (plugin_store / "package.json").write_text(json.dumps({
             "name": "demo",
@@ -489,6 +493,30 @@ def run(args: argparse.Namespace) -> int:
         check(
             "the text attachment can be removed too",
             evaluate(smoke, dt, "!document.querySelector('.attachment-thumb.file')") is True,
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const input = document.querySelector(".attach-button input[type=file]");
+                const file = new File(["MZ"], "setup.exe", {type: "application/x-msdownload"});
+                const transfer = new DataTransfer();
+                transfer.items.add(file);
+                input.files = transfer.files;
+                input.dispatchEvent(new Event("change", {bubbles: true}));
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.attachment-note')"),
+            timeout=STEP_TIMEOUT,
+            label="unsupported attachment note",
+        )
+        note = evaluate(smoke, dt, "document.querySelector('.attachment-note')?.innerText || ''")
+        check(
+            "an unsupported file is refused with a visible reason",
+            "setup.exe" in note and "unsupported" in note.lower(),
+            note,
         )
         evaluate(
             smoke,
@@ -972,9 +1000,14 @@ def run(args: argparse.Namespace) -> int:
 
         # Account shows the local identity from the health handshake, and
         # General writes ui.language through the user layer (live for Models).
+        # Identity fields (home/workspace) are only served to an authenticated
+        # caller now, so the Account check reads health with the token.
         health = json.loads(
             urllib.request.urlopen(
-                urllib.request.Request(f"http://127.0.0.1:{serve_port}/v1/health")
+                urllib.request.Request(
+                    f"http://127.0.0.1:{serve_port}/v1/health",
+                    headers={"Authorization": f"Bearer {TOKEN}"},
+                )
             ).read()
         )
         evaluate(

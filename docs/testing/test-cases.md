@@ -315,7 +315,7 @@ S1 — блокер, S2 — функциональный пробел, S3 — к
 | REL-02 | 5 таргетов, SHA256SUMS, Ed25519, provenance | I | ✅ CI |
 | REL-03 | Бутлы/формула/ghcr-публикация (mock-регистр) | I | ✅ CI |
 | REL-04 | DMG/`.app`, `codesign --verify` | I | ✅ |
-| REL-05 | Notarization + staple + `spctl` | I | ⏸ внешний блокер (нет Apple Developer Program) |
+| REL-05 | Notarization + staple + `spctl` | I | ❌ не требуется (решение владельца); ad-hoc подпись |
 
 ## Покрытие
 

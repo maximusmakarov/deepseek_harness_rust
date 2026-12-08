@@ -626,3 +626,11 @@
   font-size: 10px;
   letter-spacing: 0.04em;
 }
+
+.attachment-note {
+  margin: 0;
+  padding: 8px 12px 0;
+  color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary));
+  font-size: 11px;
+  line-height: 16px;
+}

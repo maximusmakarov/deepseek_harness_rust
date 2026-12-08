@@ -47,5 +47,8 @@
 | [041](041-c-full-decision.md) | C-full: решение по полной React-совместимости (отложена, точечные инкременты) | Superseded by 042 (C-full — отдельная фаза) |
 | [042](042-c-full-phase.md) | C-full отдельной фазой: renderer-семантика ядра, mounted-model сессий, host-сервисы | Accepted; фаза закрыта 16.11.2026 |
 | [043](043-reasoning-effort-wire.md) | Reasoning effort на проводе: конфиг соединения, а не запрос | Accepted |
+| [044](044-live-provider-reload.md) | Live-применение провайдера без рестарта | Accepted |
+| [045](045-journal-group-commit.md) | Group commit журнала сессий | Accepted |
+| [046](046-auto-review.md) | Auto review: ревьюер вместо человека на уровне `auto_review` | Accepted |
 
 Шаблон: [000-template.md](000-template.md).

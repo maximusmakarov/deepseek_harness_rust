@@ -333,16 +333,20 @@ tool/call → schema validate → approval policy → sandbox policy
 ### 7.3. Approvals
 
 ```rust
-pub enum PermissionMode { ReadOnly, WorkspaceWrite, DangerFull }
+pub enum PermissionMode { ReadOnly, WorkspaceWrite, DangerFull, AutoReview }
 
 pub struct PermissionPolicy {
     pub mode: PermissionMode,
     pub rules: Vec<Rule>,          // tool/pattern → allow|deny|ask
     pub remember: RememberScope,   // session | project | command
+    pub reviewer: Option<Arc<dyn Reviewer>>,  // AutoReview: вместо человека
 }
 ```
 
 - Решение фиксируется событием `permission/decision` (аудит).
+- `AutoReview` ведёт себя как `WorkspaceWrite`, но `ask` уходит ревьюеру;
+  каждое решение — строка `<home>/review-audit.jsonl` и SSE `review`
+  ([ADR-046](adr/046-auto-review.md)). Ошибка/таймаут ревьюера → `deny`.
 - «Запомнить» ограничено областью; сброс — командой.
 - Неизвестное правило → `ask` → при отсутствии ответчика `deny` (fail-closed).
 

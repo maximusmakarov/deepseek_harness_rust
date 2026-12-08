@@ -328,6 +328,21 @@ struct InstalledPlugin {
     version: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+struct PluginUpdateEntry {
+    name: String,
+    #[serde(default)]
+    latest: String,
+    #[serde(default)]
+    error: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct PluginUpdatesResponse {
+    #[serde(default)]
+    plugins: Vec<PluginUpdateEntry>,
+}
+
 /// Latest registry version of one installed plugin (empty when the check
 /// failed, with the error kept for the card).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2560,10 +2575,21 @@ fn attachment_kind(media_type: &str, name: &str) -> &'static str {
     }
 }
 
+/// Image previews of the user bubble: non-image attachments have an empty
+/// preview and must not become an empty `<img>` (or inflate imageCount).
+fn attachment_previews(attachments: &[UiAttachment]) -> Vec<String> {
+    attachments
+        .iter()
+        .filter(|attachment| !attachment.preview.is_empty())
+        .map(|attachment| attachment.preview.clone())
+        .collect()
+}
+
 fn read_attachment_files(
     files: web_sys::FileList,
     attachments: RwSignal<Vec<UiAttachment>>,
     next_id: RwSignal<u32>,
+    note: RwSignal<String>,
 ) {
     for index in 0..files.length() {
         let Some(file) = files.get(index) else {
@@ -2571,12 +2597,16 @@ fn read_attachment_files(
         };
         let file_media = file.type_().to_ascii_lowercase();
         let name = file.name();
-        if file.size() > 8.0 * 1024.0 * 1024.0
-            || !attachment_accepted(&file_media, &name)
-        {
+        if file.size() > 8.0 * 1024.0 * 1024.0 {
+            note.set(format!("{name} is larger than 8 MiB"));
+            continue;
+        }
+        if !attachment_accepted(&file_media, &name) {
+            note.set(format!("{name} has an unsupported type"));
             continue;
         }
         if attachments.get_untracked().len() >= 5 {
+            note.set("At most 5 attachments per message".to_owned());
             break;
         }
         let Ok(reader) = web_sys::FileReader::new() else {
@@ -2622,6 +2652,7 @@ fn read_attachment_files(
                     preview,
                 });
             });
+            note.set(String::new());
         });
         reader.set_onload(Some(onload.unchecked_ref()));
         let _ = reader.read_as_data_url(&file);
@@ -2691,10 +2722,7 @@ fn dispatch_turn(
     streaming: RwSignal<bool>,
     status: RwSignal<String>,
 ) {
-    let images = attachments
-        .iter()
-        .map(|attachment| attachment.preview.clone())
-        .collect();
+    let images = attachment_previews(&attachments);
     nodes.update(|items| {
         let turn = items.iter().filter(|node| node.kind == "user").count() + 1;
         let seq = items.len();
@@ -2951,6 +2979,8 @@ fn App() -> impl IntoView {
     let current = RwSignal::new(None::<String>);
     let prompt = RwSignal::new(String::new());
     let attachments = RwSignal::new(Vec::<UiAttachment>::new());
+    // Why the last picked file was refused; cleared by the next accepted file.
+    let attachment_note = RwSignal::new(String::new());
     let usage = RwSignal::new(UsageView::default());
     let attachment_next_id = RwSignal::new(0u32);
     let preset = RwSignal::new(initial_preset());
@@ -3706,6 +3736,7 @@ fn App() -> impl IntoView {
         let access_value = access.get_untracked();
         prompt.set(String::new());
         attachments.set(Vec::new());
+        attachment_note.set(String::new());
         // A running turn owns the session (the server answers 409 otherwise), so
         // the next message waits in the local queue and drains on `done`.
         if busy.get_untracked() {
@@ -4161,44 +4192,34 @@ fn App() -> impl IntoView {
 
     let check_updates = move || {
         let token_value = token.get_untracked();
-        let plugins = installed_plugins.get_untracked();
         let status = plugin_status;
         plugin_updates.set(BTreeMap::new());
         checking_updates.set(true);
         spawn_local(async move {
-            let mut checked = 0usize;
-            let mut found = BTreeMap::new();
-            for plugin in plugins {
-                let Some(package) = plugin.package.clone() else {
-                    continue;
-                };
-                let encoded = js_sys::encode_uri_component(&package);
-                let url = format!("/v1/plugins/info?name={encoded}");
-                match get_json::<PluginInfoView>(&url, &token_value).await {
-                    Ok(info) => {
-                        found.insert(
-                            plugin.name.clone(),
-                            PluginUpdate {
-                                latest: info.version,
-                                error: String::new(),
-                            },
-                        );
-                        checked += 1;
-                    }
-                    Err(error) => {
-                        found.insert(
-                            plugin.name.clone(),
-                            PluginUpdate {
-                                latest: String::new(),
-                                error: error.to_string(),
-                            },
-                        );
-                    }
+            // The server resolves the newest version that still satisfies each
+            // wrapper range, so `^1.0.0` is never offered a 2.0.0 update.
+            match get_json::<PluginUpdatesResponse>("/v1/plugins/updates", &token_value).await {
+                Ok(response) => {
+                    let checked = response.plugins.len();
+                    let found = response
+                        .plugins
+                        .into_iter()
+                        .map(|entry| {
+                            (
+                                entry.name,
+                                PluginUpdate {
+                                    latest: entry.latest,
+                                    error: entry.error,
+                                },
+                            )
+                        })
+                        .collect();
+                    plugin_updates.set(found);
+                    status.set(format!("checked {checked} plugin update(s)"));
                 }
+                Err(error) => status.set(format!("update check error: {error}")),
             }
-            plugin_updates.set(found);
             checking_updates.set(false);
-            status.set(format!("checked {checked} plugin update(s)"));
         });
     };
 
@@ -4647,19 +4668,31 @@ fn App() -> impl IntoView {
                             <ul class="queue-dock-list">
                                 {items.into_iter().map(|item| {
                                     let id = item.id;
+                                    let images = item
+                                        .attachments
+                                        .iter()
+                                        .filter(|attachment| attachment.media_type.starts_with("image/"))
+                                        .count();
+                                    let files = item.attachments.len() - images;
                                     let preview = if item.text.trim().is_empty() {
-                                        "Image attachment".to_owned()
+                                        if images > 0 {
+                                            "Image attachment".to_owned()
+                                        } else {
+                                            "File attachment".to_owned()
+                                        }
                                     } else {
                                         item.text.clone()
                                     };
                                     let mode = preset_label(&item.preset);
-                                    let images = item.attachments.len();
                                     view! {
                                         <li class="queue-dock-item" data-queue-id=id.to_string()>
                                             <span class="queue-dock-mode">{mode}</span>
                                             <span class="queue-dock-text">{preview}</span>
                                             {(images > 0).then(|| view! {
                                                 <span class="queue-dock-files">{format!("{images} img")}</span>
+                                            })}
+                                            {(files > 0).then(|| view! {
+                                                <span class="queue-dock-files">{format!("{files} file")}</span>
                                             })}
                                             <button
                                                 type="button"
@@ -4739,10 +4772,13 @@ fn App() -> impl IntoView {
                     on:drop=move |event: web_sys::DragEvent| {
                         event.prevent_default();
                         if let Some(files) = event.data_transfer().and_then(|data| data.files()) {
-                            read_attachment_files(files, attachments, attachment_next_id);
+                            read_attachment_files(files, attachments, attachment_next_id, attachment_note);
                         }
                     }
                 >
+                    {move || (!attachment_note.get().is_empty()).then(|| view! {
+                        <p class="attachment-note" role="status">{move || attachment_note.get()}</p>
+                    })}
                     {move || show_preset_menu().then(|| view! {
                         <div class="preset-menu" role="listbox" aria-label="Mode">
                             <div class="preset-menu-head">
@@ -5069,7 +5105,7 @@ fn App() -> impl IntoView {
                                         .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
                                     {
                                         if let Some(files) = input.files() {
-                                            read_attachment_files(files, attachments, attachment_next_id);
+                                            read_attachment_files(files, attachments, attachment_next_id, attachment_note);
                                         }
                                         input.set_value("");
                                     }
@@ -6231,6 +6267,28 @@ mod attachment_tests {
             "archive.zip"
         ));
         assert!(!attachment_accepted("", "binary"));
+    }
+
+    #[test]
+    fn only_images_contribute_previews() {
+        let image = UiAttachment {
+            id: 1,
+            name: "pixel.png".to_owned(),
+            media_type: "image/png".to_owned(),
+            data: String::new(),
+            preview: "data:image/png;base64,AAAA".to_owned(),
+        };
+        let text = UiAttachment {
+            id: 2,
+            name: "notes.txt".to_owned(),
+            media_type: "text/plain".to_owned(),
+            data: String::new(),
+            preview: String::new(),
+        };
+        assert_eq!(
+            attachment_previews(&[image, text]),
+            vec!["data:image/png;base64,AAAA".to_owned()]
+        );
     }
 
     #[test]

@@ -67,6 +67,12 @@
         "responses": {"200": {"description": "Installed plugin list"}}
       }
     },
+    "/v1/plugins/updates": {
+      "get": {
+        "summary": "Installed plugins with the registry version their wrapper range resolves to",
+        "responses": {"200": {"description": "name/package/installed/latest/update_available"}}
+      }
+    },
     "/v1/plugins/update": {
       "post": {
         "summary": "Update one plugin through the npm resolver (keeps its alias)",

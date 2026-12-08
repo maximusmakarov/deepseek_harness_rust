@@ -155,7 +155,9 @@ Windows-ресурс использует `crates/desktop/icons/icon.ico`, `wind
 Секреты `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`, `APPLE_CERTIFICATE`,
 `APPLE_CERTIFICATE_PASSWORD`, `DSHR_CODESIGN_IDENTITY` включают импорт
 сертификата, Developer ID-подпись и `notarytool submit --wait` + staple.
-Без них `.app` подписывается ad-hoc.
+Без них `.app` подписывается ad-hoc. Решение владельца (08.12.2026):
+notarization не требуется для личного использования; тулинг сохранён на случай
+внешней раздачи.
 
 ## Воспроизводимость
 

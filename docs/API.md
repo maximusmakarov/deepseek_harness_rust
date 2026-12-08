@@ -15,7 +15,7 @@ dshr serve --bind 127.0.0.1 --port 55678
 
 | Метод | Путь | Тело / параметры | Ответ |
 |---|---|---|---|
-| GET | `/v1/health` | — | `{status, version, language, desktop, credential_onboarding, default_preset, enter_to_send, permission_mode, home, workspace, profile, license}` |
+| GET | `/v1/health` | — | `{status, version, language, desktop, credential_onboarding, default_preset, enter_to_send, permission_mode}`; `home`/`workspace`/`profile`/`license` добавляются только с валидным токеном/cookie |
 | GET | `/v1/tools` | — | `{tools: [{name, description, input_schema}]}` |
 | GET | `/v1/plugins/search` | `?q=` | `{packages: [{name, version, description}]}` (npm registry) |
 | GET | `/v1/plugins/info` | `?name=` | npm metadata (version/description/homepage/repository) |
@@ -30,6 +30,7 @@ dshr serve --bind 127.0.0.1 --port 55678
 | POST | `/v1/plugins/toggle` | `{name, enabled}` | `{ok, output}` (enable/disable) |
 | POST | `/v1/plugins/remove` | `{name}` | `{ok, output}` |
 | POST | `/v1/plugins/update` | `{name}` | `{ok, output, package?, version?}` — `plugin npm update <name>` (сохраняет alias; неизвестный плагин → 404) |
+| GET | `/v1/plugins/updates` | — | `{plugins: [{name, package, installed, requirement, latest, update_available, error}]}` — `latest` берётся из registry с учётом диапазона wrapper'а (`^1.0.0` не получает 2.0.0) |
 | GET | `/v1/config/model` | — | `{provider, active_provider, model, base_url, routes, note}` (`active_provider` — живой адаптер) |
 | POST | `/v1/config/model` | `{provider, model, base_url?, reasoning_effort?}` | `{ok, restart_required: false, applied, active_provider, apply_error, provider, model}` (пишет user-слой `config.yaml`, 0600; ключи не принимает; reload — сразу) |
 | GET | `/v1/config/ui` | — | `{language, credential_onboarding, default_preset, enter_to_send}` (`ui.*` из user-слоя) |

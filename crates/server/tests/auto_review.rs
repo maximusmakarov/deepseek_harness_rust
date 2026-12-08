@@ -151,6 +151,16 @@ async fn the_reviewer_decides_and_the_decision_is_audited() {
             .contains("workspace"),
         "{line}"
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(dir.path().join("review-audit.jsonl"))
+            .expect("audit metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "audit file must stay private");
+    }
 
     let (_, session) = call(&app, "GET", &format!("/v1/sessions/{id}"), None).await;
     assert!(session.to_string().contains("done"), "{session}");
@@ -167,6 +177,32 @@ async fn a_read_only_server_refuses_auto_review() {
         "POST",
         &format!("/v1/sessions/{id}/turns"),
         Some(json!({"prompt": "hi", "access": "auto_review"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+#[tokio::test]
+async fn a_stored_auto_review_level_is_refused_on_a_read_only_restart() {
+    let dir = tempfile::tempdir().expect("dir");
+    let app = router(state(dir.path(), PermissionMode::WorkspaceWrite));
+    let (_, created) = call(&app, "POST", "/v1/sessions", Some(json!({}))).await;
+    let id = created["session"]["id"].as_str().expect("id").to_owned();
+    let (status, stored) = call(
+        &app,
+        "PUT",
+        &format!("/v1/sessions/{id}/permission"),
+        Some(json!({"access": "auto_review"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+
+    // Same home, read-only server: the persisted level must not bypass 403.
+    let restarted = router(state(dir.path(), PermissionMode::ReadOnly));
+    let (status, _) = call(
+        &restarted,
+        "POST",
+        &format!("/v1/sessions/{id}/turns"),
+        Some(json!({"prompt": "hi"})),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);

@@ -34,7 +34,7 @@ reference-клон community-плагина `dsh-desktop@233b76c`, устано�
 | Recovery/safe mode: plugin management, rollback, switch profile, diagnostics | при сбое старта — recovery-окно (Retry/Safe mode/Diagnostics/Config/Disable+Enable всех plugins/по-плагинные Cordis/профили/Quit); safe-mode, last-known-good + Rollback profile | ⚠️ |
 | `--export-diagnostics`: zip с логами, crash dumps, system-info | `--check`, `--export-diagnostics` (zip: логи, конфиг, system-info) | ✅ |
 | Платформы: macOS/Windows installer, Linux deb/AppImage/tar.gz | macOS `.app` + DMG, Linux `.deb`/tar.gz и Windows zip в release CI; Windows-installer'а нет | ⚠️ |
-| Автообновление/подпись/notarization | ad-hoc по умолчанию; Developer ID + notarization при наличии секретов (не прогонялось) | ⚠️ |
+| Автообновление/подпись/notarization | ad-hoc по умолчанию; Developer ID + notarization не требуются (решение владельца), тулинг сохранён | ✅ |
 
 ## Официальный `apps/desktop` (`0.2.2-rc.3`, `39163dd`)
 
@@ -51,7 +51,7 @@ reference-клон community-плагина `dsh-desktop@233b76c`, устано�
 | Welcome: browser sign-in (PKCE) и API-key page | окно Settings с **Sign in with DeepSeek** (публичный OAuth `platform.deepseek.com`, PKCE S256) и ручным токеном/API-key; `desktop.env` 0600 | ✅ |
 | NSIS-инсталлятор: локали, uninstall-data, restart-banner | macOS `.app`+DMG, Linux deb/tar.gz, Windows zip; черновик per-user NSIS (`packaging/windows/dshr.nsi`, ru/en, user-PATH, uninstall) + ручной workflow, **не проверен на Windows** | ⏸ отложено (черновик) |
 | Обновления: каналы, mandatory-policy, журнал, переиспользование блоков | Stable/Beta, скачивание с SHA256SUMS, установка macOS | ⏸ отложено |
-| Подпись: Windows EV, notarization, publisher | ad-hoc по умолчанию; тулинг Developer ID/notarytool | ⏸ отложено |
+| Подпись: Windows EV, publisher | ad-hoc по умолчанию; notarization снята решением владельца | ⏸ отложено |
 | Recovery: журнал операций, backup patch, диагностический отчёт | recovery-окно (профили, плагины, safe mode), `--export-diagnostics` | ⚠️ |
 | Browser guests и file-drag bridge | CUA через Chrome; drag-and-drop папки на окно | ⚠️ иначе |
 | i18n оболочки (8 языков) и локализованные нативные меню | трей и диалоги: ru/en по `DSHR_DESKTOP_LANG` или системной локали, остальные строки en; 8 языков нет | ⚠️ |
@@ -94,8 +94,8 @@ P0 закрыто: трей/close-to-tray, профили, фиксирован�
 диагностика, `apply_patch`, `ask_user` (включая ACP), каналы и установка обновлений,
 recovery-окно с профилями/плагинами, first-run home. 16.11.2026 закрыт P0
 официальной оболочки: single-instance lock, login-shell environment и CLI-launcher.
-Осталось: прогон notarization с секретами Apple; NSIS/подпись/обновления
-официальной оболочки — отложены решением владельца.
+Осталось: NSIS/подпись/обновления официальной оболочки — отложены решением
+владельца; notarization не требуется (личное использование, ad-hoc подпись).
 P1: plugin market — каталог с категориями/поиском и карточкой пакета сделан; GUI-менеджер
 плагинов есть; внешней (общей) базы отзывов нет — отзывы живут в home.
 Раунды 127–133 закрыли самодостаточность десктопа и Settings: встроенный
@@ -392,7 +392,7 @@ DMG, Linux/Windows desktop-джобы, notarization-тулинг).
   четыре платформы. Требуется `brew trust maximusmakarov/dshr` (Homebrew 7).
 - **Windows sandbox:** нужен реальный Windows-хост; локально проверяется только
   компиляция, ignored-тест вынесен в Windows CI.
-- **Notarization:** нужны Apple Developer ID, сертификат и app-specific password.
+- **Notarization:** не требуется — продукт для личного использования, ad-hoc подписи достаточно; тулинг остаётся.
 - **Desktop CI/brew:** release-джобы выполняются только на теге; Linux/Windows
   desktop-сборка и упаковка отдельно проверены в Actions, локально — dry-run.
 

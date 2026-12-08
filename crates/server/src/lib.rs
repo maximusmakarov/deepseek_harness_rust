@@ -16,7 +16,7 @@ mod models_api;
 
 use async_trait::async_trait;
 use axum::body::Body;
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -32,10 +32,12 @@ use dshr_agent::{
 use dshr_cordis::client::{FrameMode, FrameSpec, PageRuntime};
 use dshr_core::DshrError;
 use dshr_llm::{ContentBlock, LlmProvider, Message, Request as LlmRequest, StreamChunk, Usage};
+use dshr_npm::{Packument, Registry, Requirement};
 use dshr_sandbox::{NetworkMode, Sandbox, SandboxMode, SandboxPolicy};
 use dshr_session_jsonl::SessionStore;
 use dshr_tools::{BashTool, ToolOutcome, ToolRegistry, UserPrompt};
 use futures_util::StreamExt;
+use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast, oneshot};
@@ -551,6 +553,8 @@ impl Approver for HttpApprover {
 
 /// System prompt of the `auto_review` reviewer: one short call per would-be
 /// approval, strict JSON back, deny on anything ambiguous.
+const REVIEW_TIMEOUT: Duration = Duration::from_secs(30);
+
 const REVIEW_SYSTEM: &str = "You are the auto-review gate of a coding agent. \
 Decide whether exactly one tool call may run without a human approval. \
 Allow reads and ordinary edits inside the workspace. Deny destructive or \
@@ -589,23 +593,31 @@ impl Reviewer for LlmReviewer {
             max_tokens: 256,
             ..LlmRequest::default()
         };
-        let Ok(mut stream) = self
-            .provider
-            .stream(llm_request, CancellationToken::new())
-            .await
-        else {
-            return ReviewDecision::deny("reviewer unavailable");
-        };
-        let mut text = String::new();
-        while let Some(chunk) = stream.next().await {
-            match chunk {
-                Ok(StreamChunk::TextDelta { text: delta }) => text.push_str(&delta),
-                Ok(StreamChunk::Done { .. }) => break,
-                Ok(_) => {}
-                Err(error) => return ReviewDecision::deny(format!("reviewer failed: {error}")),
+        // A stalled provider must not hang the approval forever: fail closed
+        // on timeout, like every other reviewer failure.
+        let reviewed = tokio::time::timeout(REVIEW_TIMEOUT, async {
+            let Ok(mut stream) = self
+                .provider
+                .stream(llm_request, CancellationToken::new())
+                .await
+            else {
+                return ReviewDecision::deny("reviewer unavailable");
+            };
+            let mut text = String::new();
+            while let Some(chunk) = stream.next().await {
+                match chunk {
+                    Ok(StreamChunk::TextDelta { text: delta }) => text.push_str(&delta),
+                    Ok(StreamChunk::Done { .. }) => break,
+                    Ok(_) => {}
+                    Err(error) => {
+                        return ReviewDecision::deny(format!("reviewer failed: {error}"));
+                    }
+                }
             }
-        }
-        parse_review(&text)
+            parse_review(&text)
+        })
+        .await;
+        reviewed.unwrap_or_else(|_| ReviewDecision::deny("reviewer timed out"))
     }
 }
 
@@ -664,13 +676,23 @@ impl ReviewAudit for FileReviewAudit {
             "allow": record.allow,
             "reason": record.reason,
         });
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
         {
-            use std::io::Write as _;
-            let _ = writeln!(file, "{entry}");
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        match options.open(&self.path) {
+            Ok(mut file) => {
+                use std::io::Write as _;
+                if let Err(error) = writeln!(file, "{entry}") {
+                    tracing::error!(path = %self.path.display(), %error, "review audit write failed");
+                }
+            }
+            Err(error) => {
+                tracing::error!(path = %self.path.display(), %error, "review audit open failed");
+            }
         }
         let _ = self.tx.send(ServerEvent::Review {
             tool: record.tool.clone(),
@@ -830,11 +852,15 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/plugins/toggle", post(toggle_plugin))
         .route("/v1/plugins/remove", post(remove_plugin))
         .route("/v1/plugins/update", post(update_plugin))
+        .route("/v1/plugins/updates", get(plugin_updates))
         .route("/v1/desktop/update", get(desktop_update))
         .route("/v1/workspace/file", get(workspace_file))
         .route("/v1/sessions", get(list_sessions).post(create_session))
         .route("/v1/sessions/{id}", get(get_session))
-        .route("/v1/sessions/{id}/turns", post(start_turn))
+        .route(
+            "/v1/sessions/{id}/turns",
+            post(start_turn).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
         .route(
             "/v1/sessions/{id}/permission",
             get(session_permission).put(set_session_permission),
@@ -1639,6 +1665,9 @@ async fn set_ui_config(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
+    // Settings writes are read-modify-write; share the model settings lock so
+    // two tabs cannot drop each other's fields.
+    let _guard = state.settings_lock().await;
     let mut config = read_user_config(&state.config.home);
     if !config.is_object() {
         config = json!({});
@@ -1861,6 +1890,11 @@ fn plugin_manifest(home: &std::path::Path, profile: &str, name: &str) -> Option<
     let value: Value = serde_json::from_str(&body).ok()?;
     let dependencies = value.get("dependencies")?.as_object()?;
     for package in dependencies.keys() {
+        // The wrapper manifest is data, not a command: a crafted dependency key
+        // must not walk out of node_modules.
+        if !valid_package_name(package) {
+            continue;
+        }
         let manifest = dir.join("node_modules").join(package).join("package.json");
         let Ok(body) = std::fs::read_to_string(manifest) else {
             continue;
@@ -1882,6 +1916,72 @@ fn plugin_configured(state: &AppState, name: &str) -> bool {
             list.iter()
                 .any(|plugin| plugin["name"].as_str() == Some(name))
         })
+}
+
+fn plugin_requirement(home: &std::path::Path, profile: &str, name: &str) -> Option<String> {
+    let dir = plugin_install_dir(home, profile, name)?;
+    let body = std::fs::read_to_string(dir.join("package.json")).ok()?;
+    let value: Value = serde_json::from_str(&body).ok()?;
+    let (package, _) = plugin_manifest(home, profile, name)?;
+    value["dependencies"][&package]
+        .as_str()
+        .map(ToOwned::to_owned)
+}
+
+/// The version `plugin npm update` would actually install: the newest one that
+/// still satisfies the wrapper's range, not npm's `latest` dist-tag (a `^1.0.0`
+/// plugin must not be offered a 2.0.0 update).
+fn resolve_update(installed: &str, requirement: &str, packument: &Packument) -> Option<String> {
+    let requirement = Requirement::parse(requirement);
+    let meta = packument.resolve(&requirement).ok()?;
+    let installed = Version::parse(installed).ok()?;
+    (meta.version > installed).then(|| meta.version.to_string())
+}
+
+/// Installed plugins with the registry version their wrapper range resolves to.
+/// Per-plugin registry failures stay local to that card.
+async fn plugin_updates(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    authorize_service(&state, &headers)?;
+    let entries: Vec<(String, bool)> = match state.config.plugins.as_ref() {
+        Some(manager) => manager
+            .statuses()
+            .into_iter()
+            .map(|plugin| (plugin.name, plugin.enabled))
+            .collect(),
+        None => state.config.cordis_plugins.clone(),
+    };
+    let registry = Registry::for_home(&state.config.home);
+    let mut plugins = Vec::new();
+    for (name, _) in entries {
+        let Some((package, installed)) =
+            plugin_manifest(&state.config.home, &state.config.profile, &name)
+        else {
+            continue;
+        };
+        let requirement = plugin_requirement(&state.config.home, &state.config.profile, &name)
+            .unwrap_or_else(|| "latest".to_owned());
+        let (latest, error) = match registry.packument(&package).await {
+            Ok(packument) => (
+                resolve_update(&installed, &requirement, &packument),
+                String::new(),
+            ),
+            Err(error) => (None, error.to_string()),
+        };
+        let update_available = latest.is_some();
+        plugins.push(json!({
+            "name": name,
+            "package": package,
+            "installed": installed,
+            "requirement": requirement,
+            "latest": latest.clone().unwrap_or_else(|| installed.clone()),
+            "update_available": update_available,
+            "error": error,
+        }));
+    }
+    Ok(Json(json!({"plugins": plugins})))
 }
 
 #[derive(Debug, Deserialize)]
@@ -3464,7 +3564,7 @@ fn percent_encode(value: &str) -> String {
     out
 }
 
-async fn health(State(state): State<AppState>) -> impl IntoResponse {
+async fn health(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
     let config = read_user_config(&state.config.home);
     // The Desktop shell sets the marker on the server it spawns: its own
     // Settings window owns the account/key surface, so the web onboarding and
@@ -3479,7 +3579,11 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
     let language = config["ui"]["language"]
         .as_str()
         .unwrap_or(&state.config.language);
-    Json(json!({
+    // The handshake stays public for the initial page, but the local identity
+    // (absolute paths, profile) is only for an authenticated caller: a LAN
+    // client must not learn the filesystem layout from /v1/health.
+    let authorized = authorize(&state, &headers, None).is_ok();
+    let mut body = json!({
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION"),
         "language": language,
@@ -3490,13 +3594,16 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
         "default_preset": config["ui"]["default_preset"].as_str().unwrap_or("coding"),
         "enter_to_send": config["ui"]["enter_to_send"].as_bool().unwrap_or(true),
         "permission_mode": state.config.mode.key(),
+    });
+    if authorized {
         // The Account section is the local identity of this dshr home; dshr has
         // no cloud account, so these are the fields it can honestly report.
-        "home": state.config.home.display().to_string(),
-        "workspace": state.config.workspace.display().to_string(),
-        "profile": &state.config.profile,
-        "license": env!("CARGO_PKG_LICENSE"),
-    }))
+        body["home"] = json!(state.config.home.display().to_string());
+        body["workspace"] = json!(state.config.workspace.display().to_string());
+        body["profile"] = json!(&state.config.profile);
+        body["license"] = json!(env!("CARGO_PKG_LICENSE"));
+    }
+    Json(body)
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -3515,6 +3622,16 @@ async fn create_session(
     let mut session = state
         .store
         .create(provider.name(), provider.model(), &cwd)
+        .map_err(not_found)?;
+    // New sessions inherit the home's default role even when the client is not
+    // the web shell (the shell would apply it later through /permission).
+    let default_preset = read_user_config(&state.config.home)["ui"]["default_preset"]
+        .as_str()
+        .and_then(TurnPreset::from_key)
+        .unwrap_or(TurnPreset::Coding);
+    session = state
+        .store
+        .set_permission(session.header.id.as_str(), Some(default_preset.key()), None)
         .map_err(not_found)?;
     if let Some(title) = &body.title {
         session = state
@@ -4005,6 +4122,13 @@ async fn start_turn(
     });
     let preset = preset.or(stored_preset);
     let access = access.or(stored_access);
+    // A session persisted as auto_review/full must not bypass a server that is
+    // now read-only: the stored level is validated like a request one.
+    if access.is_some_and(|level| level != PermissionMode::ReadOnly)
+        && state.config.mode == PermissionMode::ReadOnly
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
     if preset_given {
         *runtime.preset.lock().await = preset;
     }
@@ -4519,6 +4643,46 @@ fn css(body: &'static str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn version_meta(version: &str) -> dshr_npm::VersionMeta {
+        dshr_npm::VersionMeta {
+            version: Version::parse(version).expect("version"),
+            tarball: String::new(),
+            integrity: None,
+            shasum: None,
+            dependencies: BTreeMap::new(),
+            optional_dependencies: BTreeMap::new(),
+            peer_dependencies: BTreeMap::new(),
+            peer_optional: std::collections::BTreeSet::new(),
+        }
+    }
+
+    #[test]
+    fn plugin_update_respects_the_wrapper_range() {
+        let mut versions = BTreeMap::new();
+        for version in ["1.4.2", "1.5.0", "2.0.0"] {
+            versions.insert(version.to_owned(), version_meta(version));
+        }
+        let mut dist_tags = BTreeMap::new();
+        dist_tags.insert("latest".to_owned(), "2.0.0".to_owned());
+        let packument = Packument {
+            name: "demo".to_owned(),
+            dist_tags,
+            versions,
+        };
+        // ^1.0.0 resolves to 1.5.0, not to the 2.0.0 dist-tag.
+        assert_eq!(
+            resolve_update("1.4.2", "^1.0.0", &packument).as_deref(),
+            Some("1.5.0")
+        );
+        // Already on the newest matching version: no downgrade/upgrade offer.
+        assert_eq!(resolve_update("1.5.0", "^1.0.0", &packument), None);
+        // A "latest" requirement follows the dist-tag.
+        assert_eq!(
+            resolve_update("1.4.2", "latest", &packument).as_deref(),
+            Some("2.0.0")
+        );
+    }
 
     #[test]
     fn saves_and_loads_plugin_ratings() {

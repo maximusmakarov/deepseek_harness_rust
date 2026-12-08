@@ -3394,4 +3394,38 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Проверки: desktop **50** unit (+3: типы ошибок, round-trip статуса, `df`) +
   3 integration; server http **36** (+endpoint); web 53; e2e **79/79** (+1:
   строка скрыта без desktop-оболочки), fmt/clippy; `dist` и binary
-  пересобраны. Notarization остаётся внешним блокером.
+  пересобраны. Notarization не требуется (решение владельца, личное использование).
+
+## Раунд 200 — ревью раундов 192–199 и исправления (08.12.2026)
+
+Независимое ревью `1a1ec45...HEAD` по двум осям (Standards и Spec, отдельные
+субагенты). Подтверждённые находки исправлены:
+
+- **Безопасность/данные:** `/v1/health` больше не отдаёт `home`/`workspace`/
+  `profile`/`license` без авторизации (LAN-клиент не видит раскладку ФС);
+  `plugin_manifest` проверяет ключ dependency перед `node_modules/<pkg>` (нельзя
+  выйти из каталога); аудит auto review пишется с 0600, ошибка записи логируется;
+  ревьюер получил таймаут 30 с (fail-closed).
+- **Семантика:** `ui.default_preset` теперь применяется сервером при
+  `POST /v1/sessions` (не только веб-шеллом); сохранённый `auto_review` не
+  обходит read-only сервер после рестарта (403 на turn); `POST /v1/config/ui`
+  сериализуется тем же settings-мьютексом.
+- **Вложения:** лимит тела turn'а поднят до 64 МиБ (дефолтные 2 МиБ axum делали
+  «8 МиБ» недостижимыми); не-изображения больше не дают пустой `<img>` и
+  `imageCount`; отклонённый файл показывает причину в composer'е.
+- **Плагины:** проверка обновлений идёт через новый `GET /v1/plugins/updates`,
+  который резолвит registry-версию **в диапазоне wrapper'а** (`^1.0.0` не
+  получает 2.0.0), а не по `latest` dist-tag; очередь сообщений считает `img`
+  и `file` раздельно.
+- **E2E-детерминизм:** `web-e2e` пиннит `--profile default` и сеет
+  `packages/demo`, поэтому не зависит от `DSH_PROFILE` хоста (раньше проходил
+  локально только с `desktop`).
+- **Документы:** ADR-046 (auto review), ARCHITECTURE §7.3; решение по
+  notarization разнесено в README/PARITY/RELEASE/REL-05; сняты устаревшие
+  утверждения TECH-DEBT про `registerUpgrade`/C5.6.
+
+Проверки: server http **39** (+3: default preset, 3 МиБ вложение, escape
+manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
+**54** (+1 previews), e2e **80/80** (+1 unsupported-file note), desktop 50+3,
+`cargo deny` зелёный, fmt/clippy чисто; `dist` и binary пересобраны.
+Мелочи-смелы (дубликация таблиц типов, 9–10 сигналов) записаны в TECH-DEBT P3.

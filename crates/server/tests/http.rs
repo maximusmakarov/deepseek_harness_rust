@@ -151,6 +151,73 @@ async fn creates_session_runs_turn_and_lists_it() {
 }
 
 #[tokio::test]
+async fn new_sessions_inherit_the_configured_default_preset() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("config.yaml"),
+        "version: 1\nui:\n  default_preset: plan\n",
+    )
+    .expect("config");
+    let app = router(state(dir.path()));
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::from("{}"),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().expect("id");
+    assert_eq!(created["session"]["preset"], "plan", "{created}");
+    let (_, permission) = call(
+        &app,
+        "GET",
+        &format!("/v1/sessions/{id}/permission"),
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(permission["preset"], "plan", "{permission}");
+}
+
+#[tokio::test]
+async fn a_large_text_attachment_passes_the_body_limit() {
+    use base64::Engine as _;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::from("{}"),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().expect("id");
+    // Above axum's 2 MB default: the turns route raises the cap to 64 MiB so
+    // the documented 8 MiB attachments are actually reachable.
+    let payload = "a".repeat(3 * 1024 * 1024);
+    let data = base64::engine::general_purpose::STANDARD.encode(payload);
+    let (status, accepted) = call(
+        &app,
+        "POST",
+        &format!("/v1/sessions/{id}/turns"),
+        Some("test-token"),
+        Body::from(
+            json!({
+                "prompt": "read this",
+                "attachments": [{"name": "big.txt", "media_type": "text/plain", "data": data}],
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+    assert_eq!(accepted["accepted"], true);
+}
+
+#[tokio::test]
 async fn health_reports_the_configured_language() {
     // The Web bundle is a compiled-in static that cannot read config.yaml, so
     // the public health handshake is the only way it learns `ui.language`.
@@ -166,18 +233,28 @@ async fn health_reports_the_configured_language() {
     assert_eq!(body["default_preset"], "coding", "{body}");
     assert_eq!(body["enter_to_send"], true, "{body}");
     assert_eq!(body["permission_mode"], "danger_full", "{body}");
-    assert_eq!(body["license"], "MIT OR Apache-2.0", "{body}");
+    // Local identity (absolute paths) is withheld from an unauthenticated
+    // caller; the public handshake still carries the language/UI switches.
+    assert!(body.get("home").is_none(), "{body}");
+    assert!(body.get("workspace").is_none(), "{body}");
+    assert!(body.get("profile").is_none(), "{body}");
+    assert!(body.get("license").is_none(), "{body}");
+
+    let (_, identity) = call(&app, "GET", "/v1/health", Some("test-token"), Body::empty()).await;
+    assert_eq!(identity["license"], "MIT OR Apache-2.0", "{identity}");
     assert!(
-        body["home"].as_str().is_some_and(|home| !home.is_empty()),
-        "{body}"
+        identity["home"]
+            .as_str()
+            .is_some_and(|home| !home.is_empty()),
+        "{identity}"
     );
     assert!(
-        body["workspace"]
+        identity["workspace"]
             .as_str()
             .is_some_and(|workspace| !workspace.is_empty()),
-        "{body}"
+        "{identity}"
     );
-    assert_eq!(body["profile"], "default", "{body}");
+    assert_eq!(identity["profile"], "default", "{identity}");
 
     std::fs::write(
         dir.path().join("config.yaml"),
@@ -598,6 +675,36 @@ async fn lists_installed_cordis_plugins() {
     assert_eq!(body["plugins"][0]["enabled"], true);
     assert_eq!(body["plugins"][0]["package"], "demo-plugin", "{body}");
     assert_eq!(body["plugins"][0]["version"], "1.4.2", "{body}");
+}
+
+#[tokio::test]
+async fn plugin_manifest_ignores_escaping_dependency_keys() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let install = dir.path().join("cordis/packages/demo");
+    std::fs::create_dir_all(install.join("node_modules/evil")).expect("dirs");
+    std::fs::write(
+        install.join("package.json"),
+        r#"{"name":"demo","private":true,"dependencies":{"../../../../etc":"^1.0.0"}}"#,
+    )
+    .expect("wrapper");
+    // A real package.json outside the expected node_modules tree must not be
+    // accepted through a crafted dependency key.
+    std::fs::write(
+        dir.path().join("cordis/packages/package.json"),
+        r#"{"name":"escape","version":"6.6.6"}"#,
+    )
+    .expect("escape");
+    let app = router(state(dir.path()));
+    let (_, body) = call(
+        &app,
+        "GET",
+        "/v1/plugins/installed",
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(body["plugins"][0]["version"], Value::Null, "{body}");
+    assert_eq!(body["plugins"][0]["package"], Value::Null, "{body}");
 }
 
 #[tokio::test]
@@ -1453,7 +1560,9 @@ async fn session_permission_round_trips_and_validates() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(empty["preset"], Value::Null);
+    // New sessions inherit the server-side default role; access stays unset
+    // until the client picks a level (server mode applies meanwhile).
+    assert_eq!(empty["preset"], "coding");
     assert_eq!(empty["access"], Value::Null);
 
     let (status, saved) = call(
