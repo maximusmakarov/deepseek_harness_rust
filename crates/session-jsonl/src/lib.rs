@@ -101,6 +101,8 @@ impl SessionStore {
             model: model.to_owned(),
             cwd: cwd.to_owned(),
             title: None,
+            preset: None,
+            access: None,
         };
         write_header(&dir, &header)?;
         OpenOptions::new()
@@ -266,6 +268,21 @@ impl SessionStore {
         Ok(session)
     }
 
+    /// Persists the session's mode/access choice beside the event log.
+    pub fn set_permission(
+        &self,
+        id: &str,
+        preset: Option<&str>,
+        access: Option<&str>,
+    ) -> Result<Session> {
+        let mut session = self.open(id)?;
+        session.header.preset = preset.map(str::to_owned);
+        session.header.access = access.map(str::to_owned);
+        write_header(&session.dir, &session.header)?;
+        refresh_summary(&session.dir, &session);
+        Ok(session)
+    }
+
     /// Creates a new session from the events of `id` up to `at_seq` (inclusive).
     pub fn fork(&self, id: &str, at_seq: Option<u64>) -> Result<Session> {
         let source = self.open(id)?;
@@ -303,6 +320,8 @@ impl SessionStore {
             model: source.header.model.clone(),
             cwd: source.header.cwd.clone(),
             title: source.header.title.clone(),
+            preset: source.header.preset.clone(),
+            access: source.header.access.clone(),
         };
         write_header(&dir, &header)?;
         write_events(&dir.join(EVENTS_FILE), &events)?;

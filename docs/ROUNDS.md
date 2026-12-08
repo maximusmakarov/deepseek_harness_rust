@@ -3233,3 +3233,12 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   `context_window` активной модели в `/v1/config/providers`.
 - Проверки: server http 33 (+usage keys), web 40, e2e **56/56** (+context
   meter), clippy/fmt; `dist`/binary пересобраны.
+
+## Раунд 190 — permission переживает рестарт сервера (08.12.2026)
+
+- `SessionHeader` получил `preset`/`access` (serde default), запись идёт в
+  `session.json` через `SessionStore::set_permission`.
+- `GET/PUT /v1/sessions/{id}/permission` читают header как fallback и пишут его
+  при изменении; `start_turn` также наследует header, если runtime пуст.
+- Проверки: server http 33 (+restart: новый AppState видит plan/read_only),
+  web 40, e2e 56/56; clippy/fmt.

@@ -1401,6 +1401,21 @@ async fn session_permission_round_trips_and_validates() {
     assert_eq!(loaded["preset"], "plan");
     assert_eq!(loaded["access"], "read_only");
 
+    // A fresh AppState shares the on-disk session header; the choice survives
+    // a server restart, not just the runtime cache.
+    let restarted = router(state(dir.path()));
+    let (status, reloaded) = call(
+        &restarted,
+        "GET",
+        &format!("/v1/sessions/{id}/permission"),
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reloaded["preset"], "plan");
+    assert_eq!(reloaded["access"], "read_only");
+
     let (status, _) = call(
         &app,
         "PUT",

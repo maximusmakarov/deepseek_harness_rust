@@ -3354,10 +3354,22 @@ async fn session_permission(
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&state, &headers, None)?;
-    state.store.open(&id).map_err(not_found)?;
+    let session = state.store.open(&id).map_err(not_found)?;
     let runtime = state.runtime(&id).await;
-    let preset = *runtime.preset.lock().await;
-    let access = *runtime.access.lock().await;
+    let preset = (*runtime.preset.lock().await).or_else(|| {
+        session
+            .header
+            .preset
+            .as_deref()
+            .and_then(TurnPreset::from_key)
+    });
+    let access = (*runtime.access.lock().await).or_else(|| {
+        session
+            .header
+            .access
+            .as_deref()
+            .and_then(PermissionMode::from_key)
+    });
     Ok(Json(permission_json(preset, access)))
 }
 
@@ -3376,22 +3388,48 @@ async fn set_session_permission(
     Json(body): Json<PermissionBody>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&state, &headers, None)?;
-    state.store.open(&id).map_err(not_found)?;
-    let preset = body.preset.as_deref().map(validate_preset).transpose()?;
-    let access = body
+    let session = state.store.open(&id).map_err(not_found)?;
+    let requested_preset = body.preset.as_deref().map(validate_preset).transpose()?;
+    let requested_access = body
         .access
         .as_deref()
         .map(|value| validate_access(&state, value))
         .transpose()?;
     let runtime = state.runtime(&id).await;
-    if body.preset.is_some() {
-        *runtime.preset.lock().await = preset;
-    }
-    if body.access.is_some() {
-        *runtime.access.lock().await = access;
-    }
-    let preset = *runtime.preset.lock().await;
-    let access = *runtime.access.lock().await;
+    let current_preset = (*runtime.preset.lock().await).or_else(|| {
+        session
+            .header
+            .preset
+            .as_deref()
+            .and_then(TurnPreset::from_key)
+    });
+    let current_access = (*runtime.access.lock().await).or_else(|| {
+        session
+            .header
+            .access
+            .as_deref()
+            .and_then(PermissionMode::from_key)
+    });
+    let preset = if body.preset.is_some() {
+        requested_preset
+    } else {
+        current_preset
+    };
+    let access = if body.access.is_some() {
+        requested_access
+    } else {
+        current_access
+    };
+    *runtime.preset.lock().await = preset;
+    *runtime.access.lock().await = access;
+    state
+        .store
+        .set_permission(
+            &id,
+            preset.map(TurnPreset::key),
+            access.map(PermissionMode::key),
+        )
+        .map_err(not_found)?;
     Ok(Json(permission_json(preset, access)))
 }
 
@@ -3430,8 +3468,20 @@ async fn start_turn(
         .transpose()?;
     let session = state.store.open(&id).map_err(not_found)?;
     let runtime = state.runtime(&id).await;
-    let stored_preset = *runtime.preset.lock().await;
-    let stored_access = *runtime.access.lock().await;
+    let stored_preset = (*runtime.preset.lock().await).or_else(|| {
+        session
+            .header
+            .preset
+            .as_deref()
+            .and_then(TurnPreset::from_key)
+    });
+    let stored_access = (*runtime.access.lock().await).or_else(|| {
+        session
+            .header
+            .access
+            .as_deref()
+            .and_then(PermissionMode::from_key)
+    });
     let preset = preset.or(stored_preset);
     let access = access.or(stored_access);
     if preset_given {
@@ -3439,6 +3489,16 @@ async fn start_turn(
     }
     if access_given {
         *runtime.access.lock().await = access;
+    }
+    if preset_given || access_given {
+        state
+            .store
+            .set_permission(
+                &id,
+                preset.map(TurnPreset::key),
+                access.map(PermissionMode::key),
+            )
+            .map_err(not_found)?;
     }
     if runtime
         .busy
