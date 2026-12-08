@@ -777,3 +777,122 @@ export default {
     let missing: serde_json::Value = serde_json::from_str(&missing.content).expect("json");
     assert_eq!(missing["error"], "unknown skill provider");
 }
+
+/// The plugin's exported `Config` schema becomes a settings namespace: the user
+/// layer reaches `apply`, `configure({auto:false})` flips the page policy, and a
+/// second `configure` on the same instance is refused (C5.6a).
+#[tokio::test]
+async fn plugin_config_is_a_settings_namespace() {
+    if std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("node is not installed; skipping Cordis sidecar test");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(dir.path().join("cordis")).expect("cordis dir");
+    std::fs::write(
+        dir.path().join("cordis/settings.json"),
+        r#"{"settings-demo": {"level": "debug"}}"#,
+    )
+    .expect("settings document");
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"name": "settings-demo"}"#,
+    )
+    .expect("manifest");
+    std::fs::write(
+        dir.path().join("plugin.mjs"),
+        r#"
+export const Config = Object.assign(
+  (value = {}) => ({ level: "info", retries: 2, ...value }),
+  { toJSON: () => ({ type: "object", properties: { level: { type: "string" } } }) },
+);
+
+export default {
+  apply(ctx, config) {
+    ctx.settings.configure({ auto: false });
+    let second = "";
+    try {
+      ctx.settings.configure({ auto: true });
+    } catch (error) {
+      second = String(error && error.message ? error.message : error);
+    }
+    ctx.tool({
+      name: "config_probe",
+      description: "config",
+      handler: async () =>
+        JSON.stringify({
+          config,
+          second,
+          described: ctx.settings.describe().map((item) => ({
+            ns: item.ns,
+            autoGenerate: item.autoGenerate,
+            value: item.value,
+          })),
+        }),
+    });
+  },
+};
+"#,
+    )
+    .expect("plugin");
+
+    let connection = connect(
+        CordisPluginSpec {
+            name: "settings-config".into(),
+            entry: "plugin.mjs".into(),
+            root: dir.path().to_path_buf(),
+            env: Default::default(),
+            grants: dshr_config::CordisGrants::default(),
+        },
+        dir.path(),
+    )
+    .await
+    .expect("connect");
+    let tool = connection
+        .tools
+        .iter()
+        .find(|tool| tool.name() == "cordis__settings-config__config_probe")
+        .expect("probe tool");
+    let ctx = ToolCtx {
+        cwd: dir.path().to_path_buf(),
+        session_id: SessionId::new(),
+        output_limit: 10_000,
+        spill_dir: dir.path().join("spills"),
+        cancel: CancellationToken::new(),
+        prompt: None,
+    };
+    let content = tool.execute(&ctx, json!({})).await.expect("call").content;
+    let value: serde_json::Value = serde_json::from_str(&content).expect("json");
+
+    // The user layer wins over the schema default, and defaults still fill gaps.
+    assert_eq!(value["config"]["level"], json!("debug"), "{value}");
+    assert_eq!(value["config"]["retries"], json!(2), "{value}");
+    // The namespace is the package name and the plugin owns its page.
+    assert_eq!(
+        value["described"][0]["ns"],
+        json!("settings-demo"),
+        "{value}"
+    );
+    assert_eq!(
+        value["described"][0]["autoGenerate"],
+        json!(false),
+        "{value}"
+    );
+    assert_eq!(
+        value["described"][0]["value"]["level"],
+        json!("debug"),
+        "{value}"
+    );
+    // One policy per plugin instance, like the reference.
+    assert!(
+        value["second"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("already configured"),
+        "{value}"
+    );
+}

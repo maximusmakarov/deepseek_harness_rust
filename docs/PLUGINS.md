@@ -289,7 +289,7 @@ Cordis-sidecar больше не требует системного `node`: е�
 | `webServer` | работает | loopback-маршруты плагина, прокси сервера (C1) |
 | `slots`, `locale` | работает | реестр слотов/локаль моста (C-lite) |
 | `agents` | работает | мост к дереву агентов хоста (`/v1/internal/agents`) |
-| `settings` | работает | послойное разрешение + персист (`<home>/cordis/settings.json`) |
+| `settings` | работает | `register(ns, schema, {base, applies})`, слои defaults → base → user, персист `<home>/cordis/settings.json` (C5.6a, раунд 224): `Config` плагина — его namespace под именем пакета, значение уходит в `apply(ctx, config)`, `configure({auto})` задаёт `autoGenerate` в `describe()` |
 | `commands` | работает | реестр + инструменты `cmd__*` + `/v1/commands` + TUI `/name` |
 | `subagents` | работает (реестр) | провайдеры + события; `start`/`startActivation` нет по построению |
 | `loader` | честная заглушка | `loaded: true`, `await()` — no-op |

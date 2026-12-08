@@ -9,6 +9,8 @@ import { createRequire } from "node:module";
 
 const entry = process.argv[2];
 const root = path.resolve(process.env.DSHR_CORDIS_ROOT || process.cwd());
+// Created early because the settings document is loaded synchronously at boot.
+const require = createRequire(path.resolve(root, entry));
 const tools = new Map();
 const eventListeners = new Map();
 const promptSections = [];
@@ -700,6 +702,8 @@ const settingsPath = hostBridgeFile
   ? path.join(path.dirname(hostBridgeFile), "settings.json")
   : "";
 const settingsNamespaces = new Map();
+// C5.6a: automatic-page policy of this plugin instance (`settings.configure`).
+let settingsPresentation;
 let settingsDoc = loadSettingsDocument();
 
 function loadSettingsDocument() {
@@ -745,6 +749,8 @@ function resolveSettings(entry) {
 function settingsDescriptor(entry) {
   return {
     ns: entry.ns,
+    // A plugin brings its own page unless it asked for a generated one.
+    autoGenerate: entry.ns === pluginNamespace ? (settingsPresentation?.auto ?? true) : true,
     schema: typeof entry.schema?.toJSON === "function" ? entry.schema.toJSON() : undefined,
     value: entry.value,
     base: entry.base,
@@ -846,8 +852,20 @@ const settingsService = {
     persistSettingsDocument();
     commitSettings(entry);
   },
-  // Compatibility with the newer plugin-facing form API (`ctx.settings.configure`).
-  configure: () => () => {},
+  // Plugin-facing page policy (reference `configure(presentation, owner)`): the
+  // caller owns its settings page unless `auto` asks for a generated one. dshr
+  // has no fibers, so the policy belongs to this sidecar's single plugin.
+  configure: (presentation) => {
+    if (settingsPresentation !== undefined) {
+      throw new Error("Settings presentation is already configured for this plugin instance");
+    }
+    const policy = { ...(presentation ?? {}) };
+    settingsPresentation = policy;
+    return () => {
+      if (settingsPresentation !== policy) return;
+      settingsPresentation = undefined;
+    };
+  },
 };
 
 function expectSettings(ns, expectedRevision) {
@@ -1376,7 +1394,6 @@ addTool({
   },
 });
 
-const require = createRequire(path.resolve(root, entry));
 let resolvedEntry = path.resolve(root, entry);
 try {
   resolvedEntry = require.resolve(resolvedEntry);
@@ -1385,6 +1402,35 @@ try {
 }
 const module = await import(pathToFileURL(resolvedEntry).href);
 const plugin = module.default ?? module;
+
+// C5.6a: a plugin's exported `Config` schema is its settings namespace, so the
+// settings document, the config form and the value handed to `apply` all agree.
+// The namespace id is the package name (the entry id in DSH terms).
+async function pluginNameFromPackage(directory) {
+  try {
+    const manifest = JSON.parse(await fs.readFile(path.join(directory, "package.json"), "utf8"));
+    if (typeof manifest.name === "string" && manifest.name.trim()) return manifest.name.trim();
+  } catch {
+    // No readable manifest: the directory name is the best stable id.
+  }
+  return path.basename(directory) || null;
+}
+
+function pluginConfigSchema(candidate, namespace) {
+  return namespace?.Config ?? namespace?.config ?? candidate?.Config ?? candidate?.config;
+}
+
+const pluginNamespace = await pluginNameFromPackage(root);
+{
+  const schema = pluginConfigSchema(plugin, module);
+  if (pluginNamespace && schema) {
+    try {
+      settingsService.register(pluginNamespace, schema, {});
+    } catch (error) {
+      console.error("[cordis] plugin settings registration failed:", error);
+    }
+  }
+}
 
 let cordis = null;
 try {
@@ -1431,8 +1477,18 @@ function resolvePluginConfig(candidate, namespace) {
   return {};
 }
 
+// The layered settings value (schema defaults → base → user section) is what
+// the plugin sees, so an edit in the settings document reaches `apply`.
+function pluginConfig() {
+  if (pluginNamespace) {
+    const value = settingsService.get(pluginNamespace);
+    if (value !== undefined) return value;
+  }
+  return resolvePluginConfig(plugin, module);
+}
+
 if (!applied && typeof plugin.apply === "function") {
-  await plugin.apply(ctx, resolvePluginConfig(plugin, module));
+  await plugin.apply(ctx, pluginConfig());
 } else if (!applied && typeof plugin === "function") {
   await plugin(ctx);
 } else if (!applied && plugin.tools) {

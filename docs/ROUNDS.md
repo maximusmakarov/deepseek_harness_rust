@@ -3779,3 +3779,29 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   не тронут.
 - Доки: [ADR-050](adr/050-plugin-skill-providers.md) (Accepted), TECH-DEBT
   (строка про `skills` → в «Закрыто»), PLUGINS (матрица сервисов).
+
+## Раунд 224 — C5.6a: `Config` плагина как settings-namespace
+
+- Долг `P2 settings-движка нет` сдвинут: плагинный конфиг больше не живёт
+  отдельно от настроек. Появилось:
+  - **namespace из пакета**: после импорта модуля `Config` (named export) или
+    `config` регистрируется как settings-namespace с id = `name` из
+    `package.json` (fallback — имя каталога);
+  - **слои доезжают до плагина**: `apply(ctx, config)` получает разрешённое
+    значение (defaults схемы → base → user-секция `settings.json`), а не только
+    дефолты схемы; при отсутствии схемы поведение прежнее
+    (`resolvePluginConfig`);
+  - **`configure({auto})`** больше не заглушка: политика авто-страницы
+    записывается (`autoGenerate` в `describe()`), повторный `configure` на том же
+    инстансе отклоняется, disposer снимает политику; `applies` остаётся `live`;
+  - **починен латентный баг загрузки**: `require` (createRequire) создавался
+    ниже первого синхронного чтения документа, ошибка глоталась `try/catch`, и
+    `<home>/cordis/settings.json` на каждом старте читался как пустой —
+    настройки переживали запись, но не перезапуск. Теперь `require` объявлен до
+    загрузки; pre-seeded `level: debug` действительно доезжает до плагина.
+- Проверки: sidecar **11** (+1: `plugin_config_is_a_settings_namespace` —
+  namespace, слои, `autoGenerate:false`, отказ второго `configure`), cordis lib
+  45, manager 10, server 11, skills 8, http 44, smoke 99/99, fmt/clippy.
+  `dist` не менялся.
+- Границы C5.6 (остаток записан в TECH-DEBT): legacy-импорт `settings.yaml`,
+  redaction секретов в `describe()`, генерация страниц форм, миграции схем.
