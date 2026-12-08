@@ -3643,3 +3643,11 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - **Self-POST теперь покрыт интеграционным тестом:** TCP-listener на случайном
   порту, `/queue/drain` → сервер сам POST'ит turn, в журнале появляются prompt
   и ответ, `queue.json` пуст (http **44**).
+
+## Раунд 219 — TECH-DEBT/PERF-PLAN: perf-план помечен закрытым
+
+- Строка `P1 Perf` в TECH-DEBT описывала работу, уже сделанную в раунде 160
+  (summary sidecar v2, metadata-only list, TTL-кэш, `spawn_blocking`,
+  `append_batch`/ADR-045). Переведена в Done со ссылкой на замеры.
+- PERF-PLAN больше не называется «активным приоритетом».
+- Проверки: docs-only; код не менялся.
