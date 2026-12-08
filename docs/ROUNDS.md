@@ -3805,3 +3805,26 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   `dist` не менялся.
 - Границы C5.6 (остаток записан в TECH-DEBT): legacy-импорт `settings.yaml`,
   redaction секретов в `describe()`, генерация страниц форм, миграции схем.
+
+## Раунд 225 — npm-резолвер: `workspace:`/`link:` спеки в опубликованном пакете
+
+- Долг `P2 Conformance: dsh-plugin-market` закрыт по факту установки:
+  `dshr plugin npm add dsh-plugin-market@1.3.0` завершается успехом (15
+  пакетов), а под `serve` host-половина регистрирует маршруты
+  `/plugin-market/{config,packages,curated,client.js}`.
+- Причина прежнего отказа — испорченный апстрим-манифест:
+  `dependencies` опубликованного пакета содержат `@deepseek-ai/cordis:
+  "workspace:^"` и `@deepseek-ai/schemastery: "link:..\..\vendor\schemastery"`.
+  npm на таких спеках падает; из registry ни workspace, ни vendor-каталога нет.
+- Правило резолвера (осознанно терпимое, не молчаливое): в зависимостях
+  *опубликованного* пакета `workspace:*`/`^`/`~` и `workspace:` без диапазона,
+  а также `link:`/`file:`/`portal:` переписываются в registry-latest
+  (`Requirement::Tag("latest")`) и сопровождаются WARN с именем и спекой;
+  `workspace:<range>` сохраняет диапазон; `npm:`-алиасы и git-URL остаются
+  `Invalid` — у них другое значение, а не потерянное место.
+- Проверки: `dshr-npm` **+3** unit-теста (workspace-спеки, path-спеки,
+  обычные спеки не тронуты), живая установка market (15 пакетов,
+  `@deepseek-ai/cordis@4.1.0`, `@deepseek-ai/schemastery@3.19.0`),
+  `serve` + `/v1/plugins/status` (running, маршруты), conformance для market
+  (`install_code 0`, `mount_code 0`), fmt/clippy, smoke 99/99.
+- Доки: CONFORMANCE (строка матрицы и вывод), TECH-DEBT (строка).

@@ -325,7 +325,7 @@ async fn build_tree(
             queue.push_back(Request {
                 from_dir: from_dir.clone(),
                 name: name.clone(),
-                requirement: Requirement::parse(requirement),
+                requirement: registry_requirement(name, requirement),
                 optional: false,
                 peer: false,
             });
@@ -335,7 +335,7 @@ async fn build_tree(
                 queue.push_back(Request {
                     from_dir: from_dir.clone(),
                     name: name.clone(),
-                    requirement: Requirement::parse(requirement),
+                    requirement: registry_requirement(name, requirement),
                     optional: true,
                     peer: false,
                 });
@@ -347,7 +347,7 @@ async fn build_tree(
         // peers to host versions that may be unpublished, and the sidecar
         // provides those services itself.
         for (name, requirement) in &meta.peer_dependencies {
-            let requirement = Requirement::parse(requirement);
+            let requirement = registry_requirement(name, requirement);
             if !peer_seen.insert((name.clone(), requirement.key())) {
                 continue;
             }
@@ -361,6 +361,52 @@ async fn build_tree(
         }
     }
     Ok(tree)
+}
+
+/// Requirement for one dependency of a *published* package.
+///
+/// Registry tarballs sometimes ship workspace-only specs: `dsh-plugin-market@1.3.0`
+/// declares `@deepseek-ai/cordis: workspace:^` and
+/// `@deepseek-ai/schemastery: link:..\\..\\vendor\\schemastery` in its published
+/// `dependencies`. npm refuses those outright; a registry install has no workspace
+/// and no vendor directory to honour, so the spec is downgraded to the registry
+/// latest (or to the version inside a `workspace:` range) and the rewrite is
+/// reported — leaving the user with a package that cannot be installed at all
+/// would be worse than the mismatch the warning names.
+fn registry_requirement(name: &str, spec: &str) -> Requirement {
+    let spec = spec.trim();
+    if let Some(rest) = spec.strip_prefix("workspace:") {
+        let rest = rest.trim();
+        let requirement = match rest {
+            "" | "*" | "^" | "~" => Requirement::Tag("latest".to_owned()),
+            other => Requirement::parse(other),
+        };
+        if matches!(requirement, Requirement::Invalid(_)) {
+            tracing::warn!(
+                name,
+                spec,
+                "npm: workspace spec is not a range; installing the registry latest"
+            );
+            return Requirement::Tag("latest".to_owned());
+        }
+        tracing::warn!(
+            name,
+            spec,
+            "npm: workspace spec rewritten for a registry install"
+        );
+        return requirement;
+    }
+    for prefix in ["link:", "file:", "portal:"] {
+        if spec.starts_with(prefix) {
+            tracing::warn!(
+                name,
+                spec,
+                "npm: local path dependency rewritten to the registry latest"
+            );
+            return Requirement::Tag("latest".to_owned());
+        }
+    }
+    Requirement::parse(spec)
 }
 
 /// `node_modules` directories visible from `from_dir`, shallowest first.
@@ -556,6 +602,67 @@ mod tests {
             strip_package_dir(Path::new("node_modules/node_modules")),
             Some(PathBuf::new())
         );
+    }
+
+    #[test]
+    fn workspace_specs_are_downgraded_for_a_registry_install() {
+        // `workspace:*`/`^`/`~` mean "the version in the monorepo", unknowable here.
+        for spec in ["workspace:*", "workspace:^", "workspace:~", "workspace:"] {
+            assert!(
+                matches!(registry_requirement("pkg", spec), Requirement::Tag(tag) if tag == "latest"),
+                "{spec}"
+            );
+        }
+        // A `workspace:` range or exact version keeps its meaning.
+        match registry_requirement("pkg", "workspace:^4.1.0") {
+            Requirement::Range(range) => {
+                assert!(range.matches(&Version::parse("4.1.7").expect("v")))
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        assert!(matches!(
+            registry_requirement("pkg", "workspace:4.1.0"),
+            Requirement::Range(_)
+        ));
+    }
+
+    #[test]
+    fn local_path_dependencies_fall_back_to_the_registry() {
+        for spec in [
+            "link:../vendor/schemastery",
+            "link:..\\..\\vendor\\schemastery",
+            "file:./vendor/x",
+            "portal:../x",
+        ] {
+            assert!(
+                matches!(registry_requirement("pkg", spec), Requirement::Tag(tag) if tag == "latest"),
+                "{spec}"
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_specs_are_left_alone() {
+        match registry_requirement("pkg", "^1.2.0") {
+            Requirement::Range(range) => {
+                assert!(range.matches(&Version::parse("1.9.0").expect("v")))
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        assert!(matches!(
+            registry_requirement("pkg", "latest"),
+            Requirement::Tag(_)
+        ));
+        // Aliases and git URLs stay unsupported: their meaning is different,
+        // not just misplaced.
+        assert!(matches!(
+            registry_requirement("pkg", "npm:other@1"),
+            Requirement::Invalid(_)
+        ));
+        assert!(matches!(
+            registry_requirement("pkg", "git+https://example.invalid/x.git"),
+            Requirement::Invalid(_)
+        ));
     }
 
     #[test]
