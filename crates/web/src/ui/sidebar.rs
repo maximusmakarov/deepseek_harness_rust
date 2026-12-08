@@ -145,3 +145,54 @@ pub(crate) fn sidebar_head(
                 </label>
     }
 }
+
+/// Sidebar footer: the Plugins button, the export link, the status line and the
+/// resize handle. The drawer toggle and the `</aside>` stay with the shell.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sidebar_tail(
+    current: RwSignal<Option<String>>,
+    token: RwSignal<String>,
+    status: RwSignal<String>,
+    version: RwSignal<String>,
+    sidebar_width: RwSignal<i32>,
+    resize_start_x: RwSignal<i32>,
+    resize_start_width: RwSignal<i32>,
+    resizing: RwSignal<bool>,
+    open_plugins: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let resizing_sidebar = resizing;
+    view! {
+                <SlotRegion region="sidebar.footer" />
+                <div class="sidebar-actions">
+                    <button on:click=move |_| open_plugins()><Icon name="plugins" /><span>"Plugins"</span></button>
+                    {move || current.get().map(|id| {
+                        let href = format!(
+                            "/v1/sessions/{id}/export?token={}",
+                            token.get()
+                        );
+                        view! {
+                            <a
+                                class="sidebar-export"
+                                href=href
+                                download=format!("{id}.md")
+                                title="Export this session as Markdown"
+                            ><Icon name="download" /><span>"Export"</span></a>
+                        }
+                    })}
+                </div>
+                <div class="sidebar-status">
+                    <span id="status">{move || status.get()}</span>
+                    <span id="version">{move || version.get()}</span>
+                </div>
+                <div
+                    class="sidebar-resize"
+                    title="Resize sidebar"
+                    on:pointerdown=move |event: web_sys::PointerEvent| {
+                        event.prevent_default();
+                        resize_start_x.set(event.client_x());
+                        resize_start_width.set(sidebar_width.get_untracked());
+                        resizing_sidebar.set(true);
+                    }
+                ></div>
+    }
+}

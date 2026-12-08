@@ -11,7 +11,7 @@ use ui::events::*;
 use ui::health::*;
 use ui::modes::*;
 use ui::plugins::PackageCard;
-use ui::sidebar::{session_list, sidebar_head};
+use ui::sidebar::{session_list, sidebar_head, sidebar_tail};
 use ui::state::UiState;
 use ui::net::*;
 use ui::slots::*;
@@ -1824,38 +1824,17 @@ fn App() -> impl IntoView {
                     delete_session,
                 )}
                 </div>
-                <SlotRegion region="sidebar.footer" />
-                <div class="sidebar-actions">
-                    <button on:click=move |_| plugins_open.set(true)><Icon name="plugins" /><span>"Plugins"</span></button>
-                    {move || current.get().map(|id| {
-                        let href = format!(
-                            "/v1/sessions/{id}/export?token={}",
-                            token.get()
-                        );
-                        view! {
-                            <a
-                                class="sidebar-export"
-                                href=href
-                                download=format!("{id}.md")
-                                title="Export this session as Markdown"
-                            ><Icon name="download" /><span>"Export"</span></a>
-                        }
-                    })}
-                </div>
-                <div class="sidebar-status">
-                    <span id="status">{move || status.get()}</span>
-                    <span id="version">{move || version.get()}</span>
-                </div>
-                <div
-                    class="sidebar-resize"
-                    title="Resize sidebar"
-                    on:pointerdown=move |event: web_sys::PointerEvent| {
-                        event.prevent_default();
-                        resize_start_x.set(event.client_x());
-                        resize_start_width.set(sidebar_width.get_untracked());
-                        resizing_sidebar.set(true);
-                    }
-                ></div>
+                {sidebar_tail(
+                    current,
+                    token,
+                    status,
+                    version,
+                    sidebar_width,
+                    resize_start_x,
+                    resize_start_width,
+                    resizing_sidebar,
+                    move || plugins_open.set(true),
+                )}
             </aside>
             <button
                 class="sidebar-drawer-toggle"

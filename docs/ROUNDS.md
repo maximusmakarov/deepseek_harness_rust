@@ -4025,3 +4025,20 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   `cargo check` без предупреждений, корневой fmt зелёный.
 - Остаток: экшены/статус/resize сайдбара, чат-скролл, composer, диалоги
   настроек и плагинов.
+
+## Раунд 235 — P3: хвост сайдбара вынесен из `App`
+
+- Разбиение `App` продолжается: `main.rs` 3723 → **3702** строки,
+  `ui/sidebar.rs` 198 строк.
+- Вынесены `<SlotRegion region="sidebar.footer" />`, блок `sidebar-actions`
+  (кнопка Plugins и ссылка Export с `download`), `sidebar-status`
+  (строки `#status` и `#version`) и `sidebar-resize` с `pointerdown`-хэндлером.
+  `</aside>` и кнопка `sidebar-drawer-toggle` остаются в шелле, потому что
+  закрывающий тег нельзя отдать отдельным `view!`.
+- Сигнатура: `sidebar_tail(current, token, status, version, sidebar_width,
+  resize_start_x, resize_start_width, resizing, open_plugins)` — девять
+  параметров, все `Copy` (сигналы и замыкание), поэтому `Callback` не нужен.
+- Проверки: web **59**, web-e2e **100/100** против пересобранного `dist`,
+  `cargo check` без предупреждений, корневой fmt зелёный.
+- Остаток: чат-скролл (лента, «Load older», turn-tail), composer, диалоги
+  Settings/Plugins, `session_matches`.
