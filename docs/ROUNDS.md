@@ -2989,3 +2989,13 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Проверки: web 40, web-e2e **40/40** (+grouping), fmt/clippy/wasm-check;
   `dist` пересобран. Остаток: Phase 3 stats/turn navigator, Phase 4 context
   meter, Phase 5 точные карточки, Phase 6 visual regression/полировка.
+
+## Раунд 171 — UI parity A: Models в settings overlay (08.12.2026)
+
+- Models-секция адаптирована под новый settings shell: карточки провайдеров
+  на `bg-layer-1`, нормальный вес текста, tag-чипы без border, кнопки
+  ghost-стиля, поля с `input-major`; классы и revision-fence не менялись.
+- Baseline: `docs/screenshots/ui/dshr-settings-models-1440-dark.png`.
+- Проверки: web 40, web-e2e **40/40**, `dist` пересобран. Остаток Phase 5:
+  Web search/Plugins карточки и Appearance-полировка; Phase 3/4 — stats и
+  context meter; Phase 6 — visual regression/полировка.

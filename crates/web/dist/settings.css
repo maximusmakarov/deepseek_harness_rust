@@ -157,3 +157,97 @@ dialog.settings-dialog .settings-body > div > .row {
   background: var(--dsw-alias-button-primary-fill);
   color: var(--dsw-alias-label-primary-inverted);
 }
+
+/* Models tab inside the new settings body: the component predates the DSH
+   overlay, so only skin it here — classes and revision-fenced behavior stay. */
+dialog.settings-dialog .models-section {
+  min-width: 0;
+  gap: 14px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+dialog.settings-dialog .models-section > .tool {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 400;
+  line-height: 20px;
+}
+
+dialog.settings-dialog .models-row {
+  padding: 12px 14px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+dialog.settings-dialog .models-name {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+}
+
+dialog.settings-dialog .models-tag {
+  padding: 2px 8px;
+  border: 0;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+}
+
+dialog.settings-dialog .models-tag.active {
+  background: var(--dsw-alias-state-business-tertiary);
+  color: var(--dsw-alias-state-business-primary);
+}
+
+dialog.settings-dialog .models-actions {
+  gap: 4px;
+}
+
+dialog.settings-dialog .models-actions button,
+dialog.settings-dialog .models-editor button,
+dialog.settings-dialog .models-confirm button,
+dialog.settings-dialog .models-add button {
+  padding: 5px 9px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+dialog.settings-dialog .models-actions button:hover,
+dialog.settings-dialog .models-editor button:hover,
+dialog.settings-dialog .models-confirm button:hover,
+dialog.settings-dialog .models-add button:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+dialog.settings-dialog .models-editor-card {
+  padding: 14px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+dialog.settings-dialog .models-field label {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+dialog.settings-dialog .models-field input,
+dialog.settings-dialog .models-field select,
+dialog.settings-dialog .models-add select {
+  padding: 7px 9px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-specific-input-major);
+  color: var(--dsw-alias-label-primary);
+}
+
+dialog.settings-dialog .models-editor-card .row,
+dialog.settings-dialog .models-add .row {
+  gap: 6px;
+  flex-wrap: wrap;
+}
