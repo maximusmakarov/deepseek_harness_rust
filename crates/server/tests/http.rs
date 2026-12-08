@@ -1351,3 +1351,63 @@ async fn orchestration_mode_can_delegate_to_a_coding_subagent() {
     let messages = session["messages"].to_string();
     assert!(messages.contains("child result"), "{messages}");
 }
+
+#[tokio::test]
+async fn session_permission_round_trips_and_validates() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::from("{}"),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().expect("id").to_owned();
+
+    let (status, empty) = call(
+        &app,
+        "GET",
+        &format!("/v1/sessions/{id}/permission"),
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty["preset"], Value::Null);
+    assert_eq!(empty["access"], Value::Null);
+
+    let (status, saved) = call(
+        &app,
+        "PUT",
+        &format!("/v1/sessions/{id}/permission"),
+        Some("test-token"),
+        Body::from(json!({"preset": "plan", "access": "read_only"}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["preset"], "plan");
+    assert_eq!(saved["access"], "read_only");
+
+    let (_, loaded) = call(
+        &app,
+        "GET",
+        &format!("/v1/sessions/{id}/permission"),
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(loaded["preset"], "plan");
+    assert_eq!(loaded["access"], "read_only");
+
+    let (status, _) = call(
+        &app,
+        "PUT",
+        &format!("/v1/sessions/{id}/permission"),
+        Some("test-token"),
+        Body::from(json!({"access": "auto_review"}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

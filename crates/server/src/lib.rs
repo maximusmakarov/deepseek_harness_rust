@@ -371,6 +371,10 @@ struct Runtime {
     questions: Arc<Mutex<HashMap<String, oneshot::Sender<String>>>>,
     question_counter: Arc<AtomicU64>,
     busy: AtomicBool,
+    /// Last preset/access chosen for this session; a turn without explicit
+    /// fields inherits them, so a reload or a second client keeps the mode.
+    preset: Mutex<Option<TurnPreset>>,
+    access: Mutex<Option<PermissionMode>>,
 }
 
 impl Runtime {
@@ -384,6 +388,8 @@ impl Runtime {
             questions: Arc::new(Mutex::new(HashMap::new())),
             question_counter: Arc::new(AtomicU64::new(1)),
             busy: AtomicBool::new(false),
+            preset: Mutex::new(None),
+            access: Mutex::new(None),
         }
     }
 }
@@ -685,6 +691,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/sessions", get(list_sessions).post(create_session))
         .route("/v1/sessions/{id}", get(get_session))
         .route("/v1/sessions/{id}/turns", post(start_turn))
+        .route(
+            "/v1/sessions/{id}/permission",
+            get(session_permission).put(set_session_permission),
+        )
         .route("/v1/sessions/events", get(session_feed))
         .route("/v1/sessions/{id}/events", get(session_events))
         .route("/v1/sessions/{id}/cancel", post(cancel_turn))
@@ -3283,6 +3293,72 @@ impl SubagentRunner for ServerSubagentRunner {
     }
 }
 
+fn validate_preset(value: &str) -> Result<TurnPreset, StatusCode> {
+    TurnPreset::from_key(value).ok_or(StatusCode::BAD_REQUEST)
+}
+
+fn validate_access(state: &AppState, value: &str) -> Result<PermissionMode, StatusCode> {
+    let level = PermissionMode::from_key(value).ok_or(StatusCode::BAD_REQUEST)?;
+    if level != PermissionMode::ReadOnly && state.config.mode == PermissionMode::ReadOnly {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(level)
+}
+
+fn permission_json(preset: Option<TurnPreset>, access: Option<PermissionMode>) -> Value {
+    json!({
+        "preset": preset.map(TurnPreset::key),
+        "access": access.map(PermissionMode::key),
+    })
+}
+
+async fn session_permission(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&state, &headers, None)?;
+    state.store.open(&id).map_err(not_found)?;
+    let runtime = state.runtime(&id).await;
+    let preset = *runtime.preset.lock().await;
+    let access = *runtime.access.lock().await;
+    Ok(Json(permission_json(preset, access)))
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct PermissionBody {
+    #[serde(default)]
+    preset: Option<String>,
+    #[serde(default)]
+    access: Option<String>,
+}
+
+async fn set_session_permission(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<PermissionBody>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&state, &headers, None)?;
+    state.store.open(&id).map_err(not_found)?;
+    let preset = body.preset.as_deref().map(validate_preset).transpose()?;
+    let access = body
+        .access
+        .as_deref()
+        .map(|value| validate_access(&state, value))
+        .transpose()?;
+    let runtime = state.runtime(&id).await;
+    if body.preset.is_some() {
+        *runtime.preset.lock().await = preset;
+    }
+    if body.access.is_some() {
+        *runtime.access.lock().await = access;
+    }
+    let preset = *runtime.preset.lock().await;
+    let access = *runtime.access.lock().await;
+    Ok(Json(permission_json(preset, access)))
+}
+
 async fn start_turn(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -3293,28 +3369,26 @@ async fn start_turn(
     if body.prompt.trim().is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let preset = match body.preset.as_deref() {
-        None => None,
-        Some(key) => Some(TurnPreset::from_key(key).ok_or(StatusCode::BAD_REQUEST)?),
-    };
-    let access = match body.access.as_deref() {
-        None => None,
-        Some(key) => {
-            let level = PermissionMode::from_key(key).ok_or(StatusCode::BAD_REQUEST)?;
-            if level == PermissionMode::DangerFull && state.config.mode == PermissionMode::ReadOnly
-            {
-                return Err(StatusCode::FORBIDDEN);
-            }
-            if level == PermissionMode::WorkspaceWrite
-                && state.config.mode == PermissionMode::ReadOnly
-            {
-                return Err(StatusCode::FORBIDDEN);
-            }
-            Some(level)
-        }
-    };
+    let preset_given = body.preset.is_some();
+    let access_given = body.access.is_some();
+    let preset = body.preset.as_deref().map(validate_preset).transpose()?;
+    let access = body
+        .access
+        .as_deref()
+        .map(|value| validate_access(&state, value))
+        .transpose()?;
     let session = state.store.open(&id).map_err(not_found)?;
     let runtime = state.runtime(&id).await;
+    let stored_preset = *runtime.preset.lock().await;
+    let stored_access = *runtime.access.lock().await;
+    let preset = preset.or(stored_preset);
+    let access = access.or(stored_access);
+    if preset_given {
+        *runtime.preset.lock().await = preset;
+    }
+    if access_given {
+        *runtime.access.lock().await = access;
+    }
     if runtime
         .busy
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)

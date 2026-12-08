@@ -80,6 +80,14 @@ struct ProviderInfo {
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
+struct PermissionResponse {
+    #[serde(default)]
+    preset: Option<String>,
+    #[serde(default)]
+    access: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
 struct ProvidersResponse {
     #[serde(default)]
     active: ActiveModel,
@@ -407,6 +415,31 @@ async fn post_json<T: DeserializeOwned>(
     body: &Value,
 ) -> Result<T, String> {
     let response = with_auth(Request::post(path), token)
+        .header("Content-Type", "application/json")
+        .json(body)
+        .map_err(|error| error.to_string())?
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    if !response.ok() {
+        return Err(format!(
+            "HTTP {}: {}",
+            response.status(),
+            response.status_text()
+        ));
+    }
+    response
+        .json::<T>()
+        .await
+        .map_err(|error| error.to_string())
+}
+
+async fn put_json<T: DeserializeOwned>(
+    path: &str,
+    token: &str,
+    body: &Value,
+) -> Result<T, String> {
+    let response = with_auth(Request::put(path), token)
         .header("Content-Type", "application/json")
         .json(body)
         .map_err(|error| error.to_string())?
@@ -2871,6 +2904,26 @@ fn App() -> impl IntoView {
     Effect::new(move |_| refresh_sessions());
     connect_session_feed(token.get_untracked(), sessions);
 
+    let save_permission = move || {
+        let Some(id) = current.get_untracked() else {
+            return;
+        };
+        let value = token.get_untracked();
+        let preset_value = preset.get_untracked();
+        let access_value = access.get_untracked();
+        spawn_local(async move {
+            let _ = put_json::<Value>(
+                &format!("/v1/sessions/{id}/permission"),
+                &value,
+                &serde_json::json!({
+                    "preset": preset_value,
+                    "access": access_value,
+                }),
+            )
+            .await;
+        });
+    };
+
     let open_session = move |id: String| {
         let value = token.get_untracked();
         current.set(Some(id.clone()));
@@ -2880,6 +2933,23 @@ fn App() -> impl IntoView {
         let id_for_load = id.clone();
         let value_for_load = value.clone();
         let status = status;
+        let permission_id = id.clone();
+        let permission_token = value.clone();
+        spawn_local(async move {
+            if let Ok(data) = get_json::<PermissionResponse>(
+                &format!("/v1/sessions/{permission_id}/permission"),
+                &permission_token,
+            )
+            .await
+            {
+                if let Some(value) = data.preset {
+                    preset.set(value);
+                }
+                if let Some(value) = data.access {
+                    access.set(value);
+                }
+            }
+        });
         spawn_local(async move {
             match get_json::<SessionResponse>(
                 &format!("/v1/sessions/{id_for_load}"),
@@ -2918,6 +2988,7 @@ fn App() -> impl IntoView {
                     approval.set(None);
                     current.set(Some(id.clone()));
                     broadcast_host_state();
+                    save_permission();
                     connect_events(
                         id,
                         value.clone(),
@@ -3781,6 +3852,7 @@ fn App() -> impl IntoView {
                                             on:click=move |_| {
                                                 preset.set(option_key.to_owned());
                                                 store_preset(option_key);
+                                                save_permission();
                                                 preset_menu_open.set(false);
                                                 if prompt.get_untracked().starts_with('/') {
                                                     prompt.set(String::new());
@@ -3846,6 +3918,7 @@ fn App() -> impl IntoView {
                                             }
                                             access.set(option_key.to_owned());
                                             store_access(option_key);
+                                            save_permission();
                                             access_menu_open.set(false);
                                         }
                                     >
@@ -3921,6 +3994,7 @@ fn App() -> impl IntoView {
                                         let option = options[preset_index.get_untracked().min(options.len() - 1)];
                                         preset.set(option.key.to_owned());
                                         store_preset(option.key);
+                                        save_permission();
                                         preset_menu_open.set(false);
                                         if prompt.get_untracked().starts_with('/') {
                                             prompt.set(String::new());
@@ -4093,6 +4167,7 @@ fn App() -> impl IntoView {
                         on:click=move |_| {
                             access.set("danger_full".to_owned());
                             store_access("danger_full");
+                            save_permission();
                             full_access_confirm.set(false);
                             full_access_ack.set(false);
                         }

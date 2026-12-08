@@ -53,6 +53,25 @@
         "responses": {"200": {"description": "Session view"}, "404": {"description": "Not found"}}
       }
     },
+    "/v1/sessions/{id}/permission": {
+      "get": {
+        "summary": "Read the session's persisted mode and access level",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {"200": {"description": "Current preset/access"}}
+      },
+      "put": {
+        "summary": "Persist the session's mode and access level",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"type": "object", "properties": {
+            "preset": {"type": "string", "enum": ["plan", "coding", "question", "orchestration"]},
+            "access": {"type": "string", "enum": ["read_only", "workspace_write", "danger_full"]}
+          }}}}
+        },
+        "responses": {"200": {"description": "Stored preset/access"}, "400": {"description": "Invalid level"}}
+      }
+    },
     "/v1/sessions/{id}/turns": {
       "post": {
         "summary": "Start a turn",

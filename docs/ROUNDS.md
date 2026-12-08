@@ -3197,3 +3197,15 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Проверки: web 40, e2e **53/53** (+gate unchecked/ack/chip), server http 31,
   manual API 200 для `danger_full` на workspace, manual curl 403 для read-only
   ветки; clippy/fmt.
+
+## Раунд 187 — per-session preset/access persistence (08.12.2026)
+
+- Runtime сессии хранит последние `preset`/`access`; turn без явных полей
+  наследует их, поэтому reload/второй клиент не сбрасывает режим.
+- `GET/PUT /v1/sessions/{id}/permission` отдают/сохраняют выбор; invalid
+  уровень → 400, read-only сервер не принимает workspace/full.
+- Web UI: при открытии сессии подтягивает permission, при выборе режима/
+  уровня и подтверждении Full access сохраняет через PUT; на новой сессии
+  фиксирует текущие значения.
+- Проверки: server http **32/32** (+permission round-trip), web 40, e2e 53/53,
+  clippy/fmt; OpenAPI/API docs обновлены.
