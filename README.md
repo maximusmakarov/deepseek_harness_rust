@@ -254,7 +254,7 @@ crates/desktop        Tauri v2 desktop shell over dshr serve
 crates/cordis         JS/npm plugin sidecar (Cordis prototype)
 crates/cli            run, tui, prompt, sessions, doctor, config show
 .github/workflows     fmt, clippy, nextest, deny, coverage
-docs/adr              001–041
+docs/adr              001–047
 ```
 
 ## 9. Что дальше
@@ -265,6 +265,14 @@ settings Account/General (✅ раунды 193, 198) / Agent presets (✅ рау
 (✅ раунд 196), PDF/произвольные вложения (✅ раунд 197), desktop updater (✅ раунд 199).
 Notarization не требуется: проект используется лично, распространяется
 ad-hoc-подпись (решение владельца).
+
+После паритета (раунды 200–215): очередь follow-up'ов персистится и
+исполняется **сервером** (переживает reload/рестарт, порядок и элементы
+редактируются), поиск/переименование/удаление сессий, экспорт транскрипта в
+Markdown, копирование сообщения, палитра `Cmd/Ctrl+K`, черновики composer'а и
+вставка файлов из буфера. Host-сервисы (`llm`/`conversation`/`attachments`/
+`sandboxPolicy`) осознанно отложены: ни один из n=11 реальных плагинов их не
+запрашивает.
 
 Закрыто в раунде 116: первый релиз `v0.1.0` и GHCR-tap — бутылки в GHCR, tap
 `maximusmakarov/homebrew-dshr`, `brew fetch` проверен
