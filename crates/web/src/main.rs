@@ -5193,8 +5193,9 @@ fn App() -> impl IntoView {
                                 >"Clear"</button>
                             </div>
                             <ul class="queue-dock-list">
-                                {items.into_iter().map(|item| {
+                                {items.into_iter().enumerate().map(|(position, item)| {
                                     let id = item.id;
+                                    let last = count.saturating_sub(1);
                                     let images = item
                                         .attachments
                                         .iter()
@@ -5221,6 +5222,32 @@ fn App() -> impl IntoView {
                                             {(files > 0).then(|| view! {
                                                 <span class="queue-dock-files">{format!("{files} file")}</span>
                                             })}
+                                            <button
+                                                type="button"
+                                                class="queue-dock-move"
+                                                title="Move up"
+                                                disabled=position == 0
+                                                on:click=move |_| {
+                                                    queue.update(|list| {
+                                                        if position > 0 {
+                                                            list.swap(position, position - 1);
+                                                        }
+                                                    });
+                                                }
+                                            ><Icon name="chevron-up" /></button>
+                                            <button
+                                                type="button"
+                                                class="queue-dock-move"
+                                                title="Move down"
+                                                disabled=position == last
+                                                on:click=move |_| {
+                                                    queue.update(|list| {
+                                                        if position < list.len().saturating_sub(1) {
+                                                            list.swap(position, position + 1);
+                                                        }
+                                                    });
+                                                }
+                                            ><Icon name="chevron-down" /></button>
                                             <button
                                                 type="button"
                                                 class="queue-dock-remove"

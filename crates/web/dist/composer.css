@@ -511,6 +511,7 @@
   font-size: 10px;
 }
 
+.queue-dock-move,
 .queue-dock-remove {
   flex: none;
   display: inline-flex;
@@ -525,11 +526,17 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+.queue-dock-move:hover,
 .queue-dock-remove:hover {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
 
+.queue-dock-move:disabled {
+  opacity: 0.3;
+}
+
+.queue-dock-move .icon,
 .queue-dock-remove .icon {
   width: 12px;
   height: 12px;

@@ -2684,6 +2684,75 @@ def run(args: argparse.Namespace) -> int:
             timeout=STEP_TIMEOUT,
             label="queue approval dialog",
         )
+        # Reordering the queue: two parked messages, move the second above the
+        # first, verify the DOM and the persisted file, then clear both.
+        def queue_message(value: str) -> None:
+            evaluate(
+                smoke,
+                dt,
+                """(() => {
+                    const ta = document.querySelector('textarea');
+                    const setter = Object.getOwnPropertyDescriptor(
+                        window.HTMLTextAreaElement.prototype, 'value').set;
+                    setter.call(ta, %s);
+                    ta.dispatchEvent(new Event('input', {bubbles: true}));
+                    document.querySelector('button[type=submit]').click();
+                    return true;
+                })()"""
+                % json.dumps(value),
+            )
+            smoke.wait_until(
+                lambda: evaluate(
+                    smoke,
+                    dt,
+                    "document.querySelector('[data-testid=queue-dock]')?.innerText.includes(%s)"
+                    % json.dumps(value),
+                ),
+                timeout=STEP_TIMEOUT,
+                label=f"queued {value}",
+            )
+
+        queue_message("alpha queued")
+        queue_message("beta queued")
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const rows = document.querySelectorAll('.queue-dock-item');
+                rows[1].querySelector('[title="Move up"]').click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "[...document.querySelectorAll('.queue-dock-text')].map(n => n.textContent).join('|') === 'beta queued|alpha queued'",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="reordered queue",
+        )
+        check("the queue order can be changed", True)
+        smoke.wait_until(
+            lambda: queue_file_contains('"prompt": "beta queued"')
+            and queue_file_contains('"prompt": "alpha queued"'),
+            timeout=STEP_TIMEOUT,
+            label="reordered queue persisted",
+        )
+        reordered = next((home / "sessions").glob("*/queue.json")).read_text()
+        check(
+            "the reordered queue is persisted in order",
+            reordered.index("beta queued") < reordered.index("alpha queued"),
+            reordered[:200],
+        )
+        evaluate(smoke, dt, "document.querySelector('.queue-dock-clear')?.click()")
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!document.querySelector('[data-testid=queue-dock]')"),
+            timeout=STEP_TIMEOUT,
+            label="queue cleared",
+        )
+        check("Clear empties the queue", True)
+
         evaluate(
             smoke,
             dt,
