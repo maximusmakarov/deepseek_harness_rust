@@ -107,6 +107,11 @@
           "content": {"application/json": {"schema": {"type": "object", "required": ["title"], "properties": {"title": {"type": "string", "minLength": 1, "maxLength": 200}}}}}
         },
         "responses": {"200": {"description": "Renamed session"}, "400": {"description": "Invalid title"}}
+      },
+      "delete": {
+        "summary": "Delete a session and its journal",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {"204": {"description": "Deleted"}, "404": {"description": "Not found"}, "409": {"description": "Turn running"}}
       }
     },
     "/v1/sessions/{id}/permission": {

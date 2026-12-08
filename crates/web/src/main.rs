@@ -486,6 +486,14 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
+fn close_events() {
+    SOURCE.with(|slot| {
+        if let Some((source, _)) = slot.borrow_mut().take() {
+            source.close();
+        }
+    });
+}
+
 fn main() {
     console_error_panic_hook::set_once();
     leptos::mount::mount_to_body(App);
@@ -566,6 +574,12 @@ fn connect_session_feed(token: String, sessions: RwSignal<Vec<SessionSummary>>) 
         let Some(data) = event.data().as_string() else {
             return;
         };
+        if let Ok(value) = serde_json::from_str::<Value>(&data)
+            && let Some(removed) = value["removed"].as_str()
+        {
+            sessions.update(|list| list.retain(|session| session.id != removed));
+            return;
+        }
         if let Some(summary) = parse_session_feed(&data) {
             sessions.update(|list| merge_session_summary(list, summary));
         }
@@ -702,6 +716,21 @@ async fn patch_json<T: DeserializeOwned>(
         .json::<T>()
         .await
         .map_err(|error| error.to_string())
+}
+
+async fn delete_request(path: &str, token: &str) -> Result<(), String> {
+    let response = with_auth(Request::delete(path), token)
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    if !response.ok() {
+        return Err(format!(
+            "HTTP {}: {}",
+            response.status(),
+            response.status_text()
+        ));
+    }
+    Ok(())
 }
 
 /// One slot registered by a plugin's client half.
@@ -3962,6 +3991,37 @@ fn App() -> impl IntoView {
         });
     };
 
+    let delete_session = move |id: String| {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        if !window
+            .confirm_with_message("Delete this session and its journal?")
+            .unwrap_or(false)
+        {
+            return;
+        }
+        let token_value = token.get_untracked();
+        spawn_local(async move {
+            match delete_request(&format!("/v1/sessions/{id}"), &token_value).await {
+                Ok(()) => {
+                    if current.get_untracked().as_deref() == Some(id.as_str()) {
+                        close_events();
+                        current.set(None);
+                        nodes.set(Vec::new());
+                        queue.set(Vec::new());
+                        usage.set(UsageView::default());
+                        status.set("session deleted".into());
+                    } else {
+                        status.set("session deleted".into());
+                    }
+                    sessions.update(|list| list.retain(|session| session.id != id));
+                }
+                Err(error) => status.set(format!("delete error: {error}")),
+            }
+        });
+    };
+
     let send = move || {
         let Some(session) = current.get_untracked() else {
             status.set("no session".into());
@@ -4813,6 +4873,7 @@ fn App() -> impl IntoView {
                         let meta = format!("{} · {} turns", session.model, session.turns);
                         let rename_id = id.clone();
                         let rename_title = title.clone();
+                        let delete_id = id.clone();
                         let active = current.get().as_deref() == Some(session.id.as_str());
                         let context = serde_json::json!({ "session": session.id }).to_string();
                         view! {
@@ -4831,6 +4892,11 @@ fn App() -> impl IntoView {
                                     title="Rename session"
                                     on:click=move |_| rename_session(rename_id.clone(), rename_title.clone())
                                 ><Icon name="edit" /></button>
+                                <button
+                                    class="session-delete"
+                                    title="Delete session"
+                                    on:click=move |_| delete_session(delete_id.clone())
+                                ><Icon name="trash" /></button>
                                 {move || {
                                     let owner = if wide_layout.get() {
                                         "{\"wide\":true}"

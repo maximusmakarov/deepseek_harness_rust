@@ -181,6 +181,69 @@ async fn new_sessions_inherit_the_configured_default_preset() {
 }
 
 #[tokio::test]
+async fn session_delete_removes_the_journal() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::from("{}"),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().expect("id");
+
+    let (status, _) = call(
+        &app,
+        "DELETE",
+        &format!("/v1/sessions/{id}"),
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(
+        &app,
+        "GET",
+        &format!("/v1/sessions/{id}"),
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // The warm list cache must not keep the deleted row.
+    let (_, listed) = call(
+        &app,
+        "GET",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(listed["sessions"].as_array().expect("sessions").len(), 0);
+    let restarted = router(state(dir.path()));
+    let (_, listed) = call(
+        &restarted,
+        "GET",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(listed["sessions"].as_array().expect("sessions").len(), 0);
+    let (status, _) = call(
+        &app,
+        "DELETE",
+        &format!("/v1/sessions/{id}"),
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn session_rename_persists_and_validates() {
     let dir = tempfile::tempdir().expect("tempdir");
     let app = router(state(dir.path()));

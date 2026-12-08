@@ -157,6 +157,28 @@ impl SessionStore {
         Ok(session)
     }
 
+    /// Removes a session directory after checking that its header matches the
+    /// requested id. The caller refuses running sessions; this only owns the
+    /// filesystem side.
+    pub fn delete(&self, id: &str) -> Result<()> {
+        if id.is_empty() || id.contains('/') || id.contains('\\') || id == "." || id == ".." {
+            return Err(DshrError::not_found(format!("session '{id}' not found")));
+        }
+        let dir = self.root.join(id);
+        if !dir.is_dir() {
+            return Err(DshrError::not_found(format!("session '{id}' not found")));
+        }
+        let header = read_header(&dir)?;
+        if header.id.as_str() != id {
+            return Err(DshrError::config(format!(
+                "session id mismatch: header '{}' vs directory '{id}'",
+                header.id
+            )));
+        }
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
     pub fn append(&self, session: &mut Session, event: SessionEvent) -> Result<()> {
         self.append_batch(session, vec![event])
     }

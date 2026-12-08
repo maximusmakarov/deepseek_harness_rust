@@ -352,7 +352,6 @@ def run(args: argparse.Namespace) -> int:
             smoke.wait_until(composer_ready, timeout=LOAD_TIMEOUT, label="web ui loaded")
         except Exception:  # noqa: BLE001 - one reload absorbs a cold start
             print("retrying the page load once")
-            dt.call("Page.reload", {"ignoreCache": True})
             smoke.wait_until(composer_ready, timeout=LOAD_TIMEOUT, label="web ui loaded")
         check("web ui renders the chat composer", True)
         capture_screenshot(dt, args.screenshots, "01-empty")
@@ -2748,6 +2747,42 @@ def run(args: argparse.Namespace) -> int:
             audit_entry,
         )
 
+        sessions = json.loads(
+            urllib.request.urlopen(
+                urllib.request.Request(
+                    f"http://127.0.0.1:{serve_port}/v1/sessions",
+                    headers={"Authorization": f"Bearer {TOKEN}"},
+                )
+            ).read()
+        )
+        check("session is journaled", len(sessions.get("sessions", sessions)) >= 1, sessions)
+
+        # Deleting the only session closes the chat and removes the journal.
+        evaluate(smoke, dt, "window.confirm = () => true")
+        evaluate(smoke, dt, "document.querySelector('.session-delete')?.click()")
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "document.querySelectorAll('.session').length === 0"),
+            timeout=STEP_TIMEOUT,
+            label="deleted session row",
+        )
+        check(
+            "deleting a session removes its row",
+            "session deleted" in evaluate(smoke, dt, "document.querySelector('#status')?.innerText || ''"),
+        )
+        check(
+            "deleting the open session closes the chat",
+            evaluate(smoke, dt, "!!document.querySelector('.empty-hero')") is True,
+        )
+        remaining = json.loads(
+            urllib.request.urlopen(
+                urllib.request.Request(
+                    f"http://127.0.0.1:{serve_port}/v1/sessions",
+                    headers={"Authorization": f"Bearer {TOKEN}"},
+                )
+            ).read()
+        )["sessions"]
+        check("the deleted session is gone from the server", len(remaining) == 0, remaining)
+
         # The Models tab follows `ui.language`, so the same bundle rendered
         # against a Russian home must show Russian labels. The shell stays
         # English; only the Models section is translated.
@@ -2827,15 +2862,6 @@ def run(args: argparse.Namespace) -> int:
             (russian or '')[:200],
         )
 
-        sessions = json.loads(
-            urllib.request.urlopen(
-                urllib.request.Request(
-                    f"http://127.0.0.1:{serve_port}/v1/sessions",
-                    headers={"Authorization": f"Bearer {TOKEN}"},
-                )
-            ).read()
-        )
-        check("session is journaled", len(sessions.get("sessions", sessions)) >= 1, sessions)
 
         dt.close()
     except Exception as error:  # noqa: BLE001 - e2e reports the failure verbatim

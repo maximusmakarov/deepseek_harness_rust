@@ -481,7 +481,8 @@
 }
 
 /* Rename action: visible on row hover/focus, never shifts the title. */
-.session-row .session-rename {
+.session-row .session-rename,
+.session-row .session-delete {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -498,16 +499,20 @@
 }
 
 .session-row:hover .session-rename,
-.session-row:focus-within .session-rename {
+.session-row:hover .session-delete,
+.session-row:focus-within .session-rename,
+.session-row:focus-within .session-delete {
   opacity: 1;
 }
 
-.session-row .session-rename:hover {
+.session-row .session-rename:hover,
+.session-row .session-delete:hover {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
 
-.session-row .session-rename .icon {
+.session-row .session-rename .icon,
+.session-row .session-delete .icon {
   width: 13px;
   height: 13px;
 }

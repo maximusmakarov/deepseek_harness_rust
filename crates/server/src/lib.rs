@@ -231,6 +231,12 @@ impl AppState {
         Ok(provider)
     }
 
+    /// Drops a session runtime after its directory is deleted, so a later
+    /// turn cannot reuse approval/cancel state tied to the old id.
+    pub(crate) async fn forget_runtime(&self, id: &str) {
+        self.runtimes.lock().await.remove(id);
+    }
+
     pub(crate) async fn settings_lock(&self) -> tokio::sync::OwnedMutexGuard<()> {
         Arc::clone(&self.settings).lock_owned().await
     }
@@ -290,6 +296,14 @@ impl AppState {
             summaries: summaries.clone(),
         });
         Ok(summaries)
+    }
+
+    /// Drops one entry from the warm session list after a delete.
+    async fn forget_session_summary(&self, id: &str) {
+        let mut cache = self.sessions.lock().await;
+        if let Some(cache) = cache.as_mut() {
+            cache.summaries.retain(|summary| summary.id.as_str() != id);
+        }
     }
 
     /// Updates one cached entry after a create/turn/title, if the list is warm.
@@ -872,7 +886,12 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/desktop/update", get(desktop_update))
         .route("/v1/workspace/file", get(workspace_file))
         .route("/v1/sessions", get(list_sessions).post(create_session))
-        .route("/v1/sessions/{id}", get(get_session).patch(rename_session))
+        .route(
+            "/v1/sessions/{id}",
+            get(get_session)
+                .patch(rename_session)
+                .delete(delete_session),
+        )
         .route(
             "/v1/sessions/{id}/turns",
             post(start_turn).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
@@ -3688,6 +3707,24 @@ async fn rename_session(
     let session = state.store.set_title(&id, title).map_err(not_found)?;
     publish_session(&state, &id).await;
     Ok(Json(json!({ "session": session.header })))
+}
+
+async fn delete_session(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, StatusCode> {
+    authorize(&state, &headers, None)?;
+    let runtime = state.runtime(&id).await;
+    if runtime.busy.load(Ordering::SeqCst) {
+        return Err(StatusCode::CONFLICT);
+    }
+    state.store.delete(&id).map_err(not_found)?;
+    state.forget_runtime(&id).await;
+    state.forget_session_summary(&id).await;
+    // Tell attached shells to drop the row without a full refresh.
+    let _ = state.feed.send(json!({ "removed": id }));
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list_sessions(
