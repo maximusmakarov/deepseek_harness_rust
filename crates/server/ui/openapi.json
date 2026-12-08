@@ -98,6 +98,15 @@
         "summary": "Get a session with messages",
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
         "responses": {"200": {"description": "Session view"}, "404": {"description": "Not found"}}
+      },
+      "patch": {
+        "summary": "Rename a session",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"type": "object", "required": ["title"], "properties": {"title": {"type": "string", "minLength": 1, "maxLength": 200}}}}}
+        },
+        "responses": {"200": {"description": "Renamed session"}, "400": {"description": "Invalid title"}}
       }
     },
     "/v1/sessions/{id}/permission": {

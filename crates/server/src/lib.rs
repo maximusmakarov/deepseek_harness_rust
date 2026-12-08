@@ -856,7 +856,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/desktop/update", get(desktop_update))
         .route("/v1/workspace/file", get(workspace_file))
         .route("/v1/sessions", get(list_sessions).post(create_session))
-        .route("/v1/sessions/{id}", get(get_session))
+        .route("/v1/sessions/{id}", get(get_session).patch(rename_session))
         .route(
             "/v1/sessions/{id}/turns",
             post(start_turn).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
@@ -3648,6 +3648,29 @@ async fn create_session(
     let _ = state.runtime(session.header.id.as_str()).await;
     publish_session(&state, session.header.id.as_str()).await;
     Ok(Json(json!({"session": session.header})))
+}
+
+#[derive(Debug, Deserialize)]
+struct RenameSessionRequest {
+    title: String,
+}
+
+/// Renames a session; the title lives in the journal header and the sidebar
+/// feed receives the updated summary.
+async fn rename_session(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<RenameSessionRequest>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&state, &headers, None)?;
+    let title = body.title.trim();
+    if title.is_empty() || title.chars().count() > 200 || title.chars().any(char::is_control) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let session = state.store.set_title(&id, title).map_err(not_found)?;
+    publish_session(&state, &id).await;
+    Ok(Json(json!({ "session": session.header })))
 }
 
 async fn list_sessions(

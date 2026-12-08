@@ -1001,6 +1001,33 @@ def run(args: argparse.Namespace) -> int:
         messages = evaluate(smoke, dt, "document.querySelector('#messages')?.textContent || ''")
         check("tool card is rendered for bash", "bash" in messages, messages)
 
+        # Rename a session from the sidebar (prompt is stubbed for the test).
+        evaluate(smoke, dt, "window.prompt = () => 'Renamed by e2e'")
+        evaluate(smoke, dt, "document.querySelector('.session-rename')?.click()")
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "[...document.querySelectorAll('.session-title')].some(el => el.textContent.trim() === 'Renamed by e2e')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="renamed session",
+        )
+        renamed = json.loads(
+            urllib.request.urlopen(
+                urllib.request.Request(
+                    f"http://127.0.0.1:{serve_port}/v1/sessions",
+                    headers={"Authorization": f"Bearer {TOKEN}"},
+                )
+            ).read()
+        )["sessions"]
+        check(
+            "a renamed session is persisted",
+            any(session.get("title") == "Renamed by e2e" for session in renamed),
+            renamed,
+        )
+        evaluate(smoke, dt, "window.prompt = () => null")
+
         # Sidebar search filters the loaded sessions client-side.
         evaluate(
             smoke,

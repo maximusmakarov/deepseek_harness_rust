@@ -679,6 +679,31 @@ async fn put_json<T: DeserializeOwned>(
         .map_err(|error| error.to_string())
 }
 
+async fn patch_json<T: DeserializeOwned>(
+    path: &str,
+    token: &str,
+    body: &Value,
+) -> Result<T, String> {
+    let response = with_auth(Request::patch(path), token)
+        .header("Content-Type", "application/json")
+        .json(body)
+        .map_err(|error| error.to_string())?
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    if !response.ok() {
+        return Err(format!(
+            "HTTP {}: {}",
+            response.status(),
+            response.status_text()
+        ));
+    }
+    response
+        .json::<T>()
+        .await
+        .map_err(|error| error.to_string())
+}
+
 /// One slot registered by a plugin's client half.
 ///
 /// A registration is rendered by its own iframe placed in the shell region the
@@ -3875,6 +3900,44 @@ fn App() -> impl IntoView {
         });
     };
 
+    let rename_session = move |id: String, current: String| {
+        let Some(title) = web_sys::window()
+            .and_then(|window| {
+                window
+                    .prompt_with_message_and_default("Rename session", &current)
+                    .ok()
+                    .flatten()
+            })
+        else {
+            return;
+        };
+        let title = title.trim().to_owned();
+        if title.is_empty() {
+            return;
+        }
+        let token_value = token.get_untracked();
+        let status = status;
+        spawn_local(async move {
+            match patch_json::<Value>(
+                &format!("/v1/sessions/{id}"),
+                &token_value,
+                &serde_json::json!({ "title": title }),
+            )
+            .await
+            {
+                Ok(_) => {
+                    sessions.update(|list| {
+                        if let Some(session) = list.iter_mut().find(|session| session.id == id) {
+                            session.title = Some(title.clone());
+                        }
+                    });
+                    status.set(format!("renamed: {title}"));
+                }
+                Err(error) => status.set(format!("rename error: {error}")),
+            }
+        });
+    };
+
     let send = move || {
         let Some(session) = current.get_untracked() else {
             status.set("no session".into());
@@ -4727,7 +4790,9 @@ fn App() -> impl IntoView {
                         }
                         groups
                     }
-                    key=|(_, session)| session.id.clone()
+                    // The title is part of the key: renaming a session must
+                    // re-render the row (For reuses children by key).
+                    key=|(_, session)| (session.id.clone(), session.title.clone())
                     children=move |(header, session)| {
                         let id = session.id.clone();
                         let occurrence = session.id.clone();
@@ -4737,6 +4802,8 @@ fn App() -> impl IntoView {
                             .filter(|title| !title.trim().is_empty())
                             .unwrap_or_else(|| session.id[..session.id.len().min(8)].to_owned());
                         let meta = format!("{} · {} turns", session.model, session.turns);
+                        let rename_id = id.clone();
+                        let rename_title = title.clone();
                         let active = current.get().as_deref() == Some(session.id.as_str());
                         let context = serde_json::json!({ "session": session.id }).to_string();
                         view! {
@@ -4750,6 +4817,11 @@ fn App() -> impl IntoView {
                                     <span class="session-title">{title}</span>
                                     <span class="session-meta">{meta}</span>
                                 </button>
+                                <button
+                                    class="session-rename"
+                                    title="Rename session"
+                                    on:click=move |_| rename_session(rename_id.clone(), rename_title.clone())
+                                ><Icon name="edit" /></button>
                                 {move || {
                                     let owner = if wide_layout.get() {
                                         "{\"wide\":true}"

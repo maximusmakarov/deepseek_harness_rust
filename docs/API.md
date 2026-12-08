@@ -43,6 +43,7 @@ dshr serve --bind 127.0.0.1 --port 55678
 | GET | `/v1/sessions` | — | `{sessions: SessionSummary[]}` |
 | POST | `/v1/sessions` | `{title?}` | `{session: SessionHeader}` |
 | GET | `/v1/sessions/{id}` | — | `{session, messages}` |
+| PATCH | `/v1/sessions/{id}` | `{title}` (1–200 chars, без control) | `{session}` — заголовок пишется в journal header и уходит в SSE-фид сессий |
 | POST | `/v1/sessions/{id}/turns` | `{prompt, preset?, access?, attachments?}` | `{accepted: true}` (при `session.auto_title` заголовок генерируется в фоне); `preset` — `plan`/`coding`/`question`/`orchestration`; `access` — `read_only`/`workspace_write`/`danger_full`/`auto_review` (решения по approvals принимает LLM-ревьюер, каждое — строка в `<home>/review-audit.jsonl`) |
 | GET | `/v1/sessions/{id}/events` | SSE | поток `ServerEvent` |
 | GET | `/v1/sessions/{id}/queue` | — | `{turns: [{prompt, preset?, access?, attachments?}]}` — сохранённая очередь follow-up'ов |
