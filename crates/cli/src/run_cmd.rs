@@ -186,6 +186,7 @@ pub async fn execute(loader: &ConfigLoader, args: &RunArgs) -> Result<u8> {
         mode,
         workspace: std::path::PathBuf::from(&cwd),
         approver,
+        preset: None,
     };
 
     let tools = tools.filtered(&config.tools.allowed, &config.tools.denied);

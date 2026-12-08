@@ -253,6 +253,7 @@ async fn run_due(
                 },
                 workspace,
                 approver: Arc::new(AutoApprover),
+                preset: None,
             },
             AgentConfig {
                 system_prompt,

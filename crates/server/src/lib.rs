@@ -25,7 +25,7 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use dshr_agent::{
     Agent, AgentConfig, AgentObserver, ApprovalPolicy, ApprovalRequest, Approver, PermissionMode,
-    ToolCallInfo,
+    ToolCallInfo, TurnPreset,
 };
 use dshr_cordis::client::{FrameMode, FrameSpec, PageRuntime};
 use dshr_core::DshrError;
@@ -3221,6 +3221,9 @@ async fn get_session(
 #[derive(Debug, Deserialize)]
 struct TurnRequest {
     prompt: String,
+    /// Slash-selected role preset; absent keeps the legacy behavior.
+    #[serde(default)]
+    preset: Option<String>,
 }
 
 async fn start_turn(
@@ -3233,6 +3236,10 @@ async fn start_turn(
     if body.prompt.trim().is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let preset = match body.preset.as_deref() {
+        None => None,
+        Some(key) => Some(TurnPreset::from_key(key).ok_or(StatusCode::BAD_REQUEST)?),
+    };
     let session = state.store.open(&id).map_err(not_found)?;
     let runtime = state.runtime(&id).await;
     if runtime
@@ -3273,12 +3280,19 @@ async fn start_turn(
         counter: Arc::clone(&runtime.approval_counter),
     });
     let policy = ApprovalPolicy {
-        mode: state.config.mode,
+        mode: preset.map_or(state.config.mode, |role| {
+            role.permission_mode(state.config.mode)
+        }),
         workspace: state.config.workspace.clone(),
         approver,
+        preset,
     };
+    let system_prompt = preset.map_or_else(
+        || state.config.system_prompt.clone(),
+        |role| format!("{}\n\n{}", state.config.system_prompt, role.system_prompt()),
+    );
     let agent_config = AgentConfig {
-        system_prompt: state.config.system_prompt.clone(),
+        system_prompt,
         max_steps: state.config.max_steps,
         max_tokens: state.config.max_tokens,
         output_limit: state.config.output_limit,

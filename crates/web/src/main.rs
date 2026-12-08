@@ -2209,6 +2209,92 @@ fn ChatTurnTail(turn: usize, seq: usize, message_id: String) -> impl IntoView {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PresetOption {
+    key: &'static str,
+    label: &'static str,
+    role: &'static str,
+    description: &'static str,
+}
+
+const PRESET_OPTIONS: [PresetOption; 4] = [
+    PresetOption {
+        key: "plan",
+        label: "Plan",
+        role: "Planner",
+        description: "Read-only analysis; no edits, patches or shell commands.",
+    },
+    PresetOption {
+        key: "coding",
+        label: "Coding",
+        role: "Engineer",
+        description: "Edit the workspace and run commands with approvals.",
+    },
+    PresetOption {
+        key: "question",
+        label: "Question",
+        role: "Researcher",
+        description: "Answer questions from read-only inspection.",
+    },
+    PresetOption {
+        key: "orchestration",
+        label: "Orchestration",
+        role: "Orchestrator",
+        description: "Decompose work and delegate; no direct edits or shell.",
+    },
+];
+
+fn preset_options(query: &str) -> Vec<PresetOption> {
+    let query = query.trim().to_lowercase();
+    PRESET_OPTIONS
+        .into_iter()
+        .filter(|option| {
+            query.is_empty()
+                || option.key.starts_with(&query)
+                || option.label.to_lowercase().starts_with(&query)
+        })
+        .collect()
+}
+
+fn preset_label(key: &str) -> &'static str {
+    PRESET_OPTIONS
+        .iter()
+        .find(|option| option.key == key)
+        .map_or("Coding", |option| option.label)
+}
+
+fn preset_role(key: &str) -> &'static str {
+    PRESET_OPTIONS
+        .iter()
+        .find(|option| option.key == key)
+        .map_or("Engineer", |option| option.role)
+}
+
+fn preset_icon(key: &str) -> &'static str {
+    match key {
+        "plan" => "shield",
+        "coding" => "code",
+        "question" => "help",
+        _ => "network",
+    }
+}
+
+fn initial_preset() -> String {
+    web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item("dshr-preset").ok().flatten())
+        .filter(|value| PRESET_OPTIONS.iter().any(|option| option.key == value))
+        .unwrap_or_else(|| "coding".to_owned())
+}
+
+fn store_preset(value: &str) {
+    if let Some(storage) =
+        web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+    {
+        let _ = storage.set_item("dshr-preset", value);
+    }
+}
+
 #[component]
 fn PackageCard(
     package: PackageHit,
@@ -2255,6 +2341,27 @@ fn App() -> impl IntoView {
     let active_model = RwSignal::new(ActiveModel::default());
     let current = RwSignal::new(None::<String>);
     let prompt = RwSignal::new(String::new());
+    let preset = RwSignal::new(initial_preset());
+    let preset_menu_open = RwSignal::new(false);
+    let preset_index = RwSignal::new(0usize);
+    let slash_query = Memo::new(move |_| {
+        let value = prompt.get();
+        let rest = value.strip_prefix('/')?;
+        if rest.contains(char::is_whitespace) {
+            None
+        } else {
+            Some(rest.to_lowercase())
+        }
+    });
+    let visible_presets = Memo::new(move |_| {
+        let query = if preset_menu_open.get() {
+            String::new()
+        } else {
+            slash_query.get().unwrap_or_default()
+        };
+        preset_options(&query)
+    });
+    let show_preset_menu = move || preset_menu_open.get() || slash_query.get().is_some();
     let busy = RwSignal::new(false);
     let streaming = RwSignal::new(false);
     let at_bottom = RwSignal::new(true);
@@ -2741,6 +2848,7 @@ fn App() -> impl IntoView {
             return;
         }
         let token_value = token.get_untracked();
+        let preset_value = preset.get_untracked();
         prompt.set(String::new());
         nodes.update(|items| {
             let turn = items.iter().filter(|node| node.kind == "user").count() + 1;
@@ -2765,7 +2873,7 @@ fn App() -> impl IntoView {
             let result = post_json::<Value>(
                 &format!("/v1/sessions/{session}/turns"),
                 &token_value,
-                &serde_json::json!({"prompt": value}),
+                &serde_json::json!({"prompt": value, "preset": preset_value}),
             )
             .await;
             if let Err(error) = result {
@@ -3542,12 +3650,113 @@ fn App() -> impl IntoView {
                     event.prevent_default();
                     send();
                 }>
+                    {move || show_preset_menu().then(|| view! {
+                        <div class="preset-menu" role="listbox" aria-label="Mode">
+                            <div class="preset-menu-head">
+                                <span>"Mode"</span>
+                                <span class="preset-menu-hint">"type / to switch"</span>
+                            </div>
+                            <For
+                                each=move || visible_presets.get()
+                                key=|option| option.key
+                                children=move |option| {
+                                    let option_key = option.key;
+                                    let active = move || preset.get() == option_key;
+                                    let selected = move || {
+                                        visible_presets
+                                            .get()
+                                            .get(preset_index.get())
+                                            .is_some_and(|entry| entry.key == option_key)
+                                    };
+                                    view! {
+                                        <button
+                                            type="button"
+                                            class="preset-option"
+                                            class:active=active
+                                            class:selected=selected
+                                            role="option"
+                                            aria-selected=move || active().to_string()
+                                            on:click=move |_| {
+                                                preset.set(option_key.to_owned());
+                                                store_preset(option_key);
+                                                preset_menu_open.set(false);
+                                                prompt.set(String::new());
+                                                preset_index.set(0);
+                                            }
+                                        >
+                                            <span class="preset-option-icon"><Icon name=preset_icon(option_key) /></span>
+                                            <span class="preset-option-copy">
+                                                <span class="preset-option-title">
+                                                    <strong>{option.label}</strong>
+                                                    <span class="preset-role">{option.role}</span>
+                                                </span>
+                                                <span class="preset-desc">{option.description}</span>
+                                            </span>
+                                            {move || active().then(|| view! { <Icon name="check" /> })}
+                                        </button>
+                                    }
+                                }
+                            />
+                            {move || visible_presets.get().is_empty().then(|| view! {
+                                <p class="preset-empty">"No matching mode"</p>
+                            })}
+                        </div>
+                    })}
                     <textarea
                         rows="3"
-                        placeholder="Ask dshr…"
+                        placeholder="Ask dshr… (type / for modes)"
                         prop:value=move || prompt.get()
-                        on:input=move |event| prompt.set(event_target_value(&event))
+                        on:input=move |event| {
+                            let value = event_target_value(&event);
+                            prompt.set(value.clone());
+                            preset_index.set(0);
+                            if !value.starts_with('/') {
+                                preset_menu_open.set(false);
+                            }
+                        }
                         on:keydown=move |event: web_sys::KeyboardEvent| {
+                            if show_preset_menu() {
+                                let options = visible_presets.get_untracked();
+                                match event.key().as_str() {
+                                    "ArrowDown" => {
+                                        event.prevent_default();
+                                        preset_index.update(|index| {
+                                            *index = (*index + 1) % options.len().max(1);
+                                        });
+                                        return;
+                                    }
+                                    "ArrowUp" => {
+                                        event.prevent_default();
+                                        preset_index.update(|index| {
+                                            *index = if *index == 0 {
+                                                options.len().saturating_sub(1)
+                                            } else {
+                                                *index - 1
+                                            };
+                                        });
+                                        return;
+                                    }
+                                    "Escape" => {
+                                        event.prevent_default();
+                                        preset_menu_open.set(false);
+                                        if slash_query.get_untracked().is_some() {
+                                            prompt.set(String::new());
+                                        }
+                                        return;
+                                    }
+                                    "Enter" if !options.is_empty() => {
+                                        event.prevent_default();
+                                        let option = options[preset_index.get_untracked().min(options.len() - 1)];
+                                        preset.set(option.key.to_owned());
+                                        store_preset(option.key);
+                                        preset_menu_open.set(false);
+                                        prompt.set(String::new());
+                                        preset_index.set(0);
+                                        return;
+                                    }
+                                    _ => {}
+                                }
+                            }
                             if event.key() == "Enter"
                                 && !event.shift_key()
                                 && !event.is_composing()
@@ -3614,6 +3823,20 @@ fn App() -> impl IntoView {
                                 }).collect_view()}
                             </select>
                         })}
+                        <button
+                            type="button"
+                            class="preset-chip"
+                            title="Turn mode"
+                            on:click=move |_| {
+                                preset_menu_open.update(|open| *open = !*open);
+                                preset_index.set(0);
+                            }
+                        >
+                            <Icon name="shield" />
+                            <span>{move || preset_label(&preset.get())}</span>
+                            <span class="preset-chip-role">{move || preset_role(&preset.get())}</span>
+                            <Icon name="chevron-down" />
+                        </button>
                         <button type="submit" prop:disabled=move || busy.get()>"Send"</button>
                         <button type="button" on:click=move |_| cancel()>"Cancel"</button>
                         {move || {

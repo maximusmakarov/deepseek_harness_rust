@@ -301,6 +301,70 @@ def run(args: argparse.Namespace) -> int:
             label="model picker options",
         )
         check("composer exposes the model picker", True)
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const area = document.querySelector('form textarea');
+                const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+                setter.call(area, '/');
+                area.dispatchEvent(new Event('input', {bubbles: true}));
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.preset-menu')"),
+            timeout=STEP_TIMEOUT,
+            label="slash mode menu",
+        )
+        check(
+            "slash menu lists the four modes",
+            evaluate(smoke, dt, "document.querySelectorAll('.preset-option').length") == 4,
+        )
+        check(
+            "slash menu names each role",
+            evaluate(smoke, dt, "document.querySelectorAll('.preset-role').length") == 4,
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const option = [...document.querySelectorAll('.preset-option')]
+                    .find(button => button.textContent.includes('Plan'));
+                option.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "document.querySelector('.preset-chip')?.textContent.includes('Plan')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="Plan mode chip",
+        )
+        check("selecting Plan updates the mode chip", True)
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                document.querySelector('.preset-chip').click();
+                const option = [...document.querySelectorAll('.preset-option')]
+                    .find(button => button.textContent.includes('Coding'));
+                option.click();
+                return true;
+            })()""",
+        )
+        check(
+            "mode chip returns to Coding",
+            evaluate(
+                smoke,
+                dt,
+                "document.querySelector('.preset-chip')?.textContent.includes('Coding')",
+            )
+            is True,
+        )
         check(
             "official DSH tokens are loaded",
             evaluate(

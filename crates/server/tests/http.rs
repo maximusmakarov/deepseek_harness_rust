@@ -1200,3 +1200,39 @@ async fn loopback_index_authenticates_the_shell_with_a_session_cookie() {
         .expect("without cookie");
     assert_eq!(without.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn turn_presets_are_validated_and_forwarded() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::from("{}"),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().expect("id").to_owned();
+
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/v1/sessions/{id}/turns"),
+        Some("test-token"),
+        Body::from(json!({"prompt": "hi", "preset": "unknown"}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, accepted) = call(
+        &app,
+        "POST",
+        &format!("/v1/sessions/{id}/turns"),
+        Some("test-token"),
+        Body::from(json!({"prompt": "plan this", "preset": "plan"}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+    assert_eq!(accepted["accepted"], true);
+}

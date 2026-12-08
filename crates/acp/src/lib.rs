@@ -545,6 +545,7 @@ impl AcpServer {
                 session_id: session_id.to_owned(),
                 rpc,
             }),
+            preset: None,
         };
         let config = AgentConfig {
             system_prompt: self.config.system_prompt.clone(),

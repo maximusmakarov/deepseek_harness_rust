@@ -3124,3 +3124,22 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Baselines: settings, settings-builtin-plugins, plugins.
 - Проверки: web 40, web-e2e 41/41, plugin-smoke **99/99** (+3 tabs),
   clippy/fmt; `dist` пересобран.
+
+## Раунд 182 — режимы Plan/Coding/Question/Orchestration (08.12.2026)
+
+- Composer получил slash-подсказку: `/` открывает меню из четырёх режимов с
+  ролью (Planner/Engineer/Researcher/Orchestrator), описанием прав и
+  клавиатурной навигацией; выбор также доступен через chip в composer.
+- `POST /v1/sessions/{id}/turns` принимает optional `preset`; сервер валидирует
+  ключ, добавляет role prompt и применяет allowlist:
+  - Plan: read/glob/grep/todo/present/ask_user, read-only;
+  - Coding: полный tool surface, mode сервера;
+  - Question: read/glob/grep/ask_user, read-only;
+  - Orchestration: read/glob/grep/todo/present/ask_user + subagent/workflow/team/schedule,
+    read-only.
+  Out-of-role tools отклоняются до approval-policy (`Denied`), а не просто
+  требуют подтверждения.
+- Выбор сохраняется в `localStorage:dshr-preset`; `TurnRequest.preset`
+  отсутствует у старых клиентов и не меняет их поведение.
+- Проверки: agent 2 preset-теста, server http 30 (+preset validation),
+  web-e2e **45/45** (+slash/roles/chip), clippy/fmt; `dist` пересобран.

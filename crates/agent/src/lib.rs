@@ -54,6 +54,123 @@ pub enum PermissionMode {
     DangerFull,
 }
 
+/// The role a turn runs as. Each role owns a distinct tool allowlist; the
+/// slash menu maps these to Plan / Coding / Question / Orchestration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnPreset {
+    Plan,
+    Coding,
+    Question,
+    Orchestration,
+}
+
+impl TurnPreset {
+    #[must_use]
+    pub fn from_key(value: &str) -> Option<Self> {
+        match value {
+            "plan" => Some(Self::Plan),
+            "coding" => Some(Self::Coding),
+            "question" => Some(Self::Question),
+            "orchestration" => Some(Self::Orchestration),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Plan => "plan",
+            Self::Coding => "coding",
+            Self::Question => "question",
+            Self::Orchestration => "orchestration",
+        }
+    }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Plan => "Plan",
+            Self::Coding => "Coding",
+            Self::Question => "Question",
+            Self::Orchestration => "Orchestration",
+        }
+    }
+
+    #[must_use]
+    pub fn role(self) -> &'static str {
+        match self {
+            Self::Plan => "Planner",
+            Self::Coding => "Engineer",
+            Self::Question => "Researcher",
+            Self::Orchestration => "Orchestrator",
+        }
+    }
+
+    #[must_use]
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Plan => "Read-only analysis; no edits, patches or shell commands.",
+            Self::Coding => "Edit the workspace and run commands with approvals.",
+            Self::Question => "Answer questions from read-only inspection.",
+            Self::Orchestration => "Decompose work and delegate; no direct edits or shell.",
+        }
+    }
+
+    /// Tools this role may use at all. Coding keeps the full tool surface; the
+    /// other roles deny out-of-role tools before the approval policy runs.
+    #[must_use]
+    pub fn allows(self, tool: &str) -> bool {
+        match self {
+            Self::Coding => true,
+            Self::Plan => matches!(
+                tool,
+                "read" | "glob" | "grep" | "todo" | "present" | "ask_user"
+            ),
+            Self::Question => matches!(tool, "read" | "glob" | "grep" | "ask_user"),
+            Self::Orchestration => matches!(
+                tool,
+                "read"
+                    | "glob"
+                    | "grep"
+                    | "todo"
+                    | "present"
+                    | "ask_user"
+                    | "subagent"
+                    | "workflow"
+                    | "team"
+                    | "schedule"
+            ),
+        }
+    }
+
+    /// Plan/Question/Orchestration are read-only; Coding keeps the server mode.
+    #[must_use]
+    pub fn permission_mode(self, server: PermissionMode) -> PermissionMode {
+        match self {
+            Self::Coding => server,
+            Self::Plan | Self::Question | Self::Orchestration => PermissionMode::ReadOnly,
+        }
+    }
+
+    #[must_use]
+    pub fn system_prompt(self) -> &'static str {
+        match self {
+            Self::Plan => {
+                "You are in Plan mode. Investigate with read-only tools, then return a concrete, ordered plan. Do not modify files, patches or run shell commands."
+            }
+            Self::Coding => {
+                "You are in Coding mode. Implement the requested change in the workspace, using tools and approvals as needed."
+            }
+            Self::Question => {
+                "You are in Question mode. Answer the question from read-only inspection. Do not modify files or run shell commands."
+            }
+            Self::Orchestration => {
+                "You are in Orchestration mode. Decompose the task, assign roles and delegate to subagents where available. Do not edit files or run shell commands yourself."
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ApprovalRequest {
     pub tool: String,
@@ -90,6 +207,9 @@ pub struct ApprovalPolicy {
     pub mode: PermissionMode,
     pub workspace: PathBuf,
     pub approver: Arc<dyn Approver>,
+    /// Present when the turn came from a mode preset; out-of-role tools are
+    /// denied before the mode/approval decision.
+    pub preset: Option<TurnPreset>,
 }
 
 impl ApprovalPolicy {
@@ -119,6 +239,15 @@ impl ApprovalPolicy {
     }
 
     fn decide(&self, tool: &str, input: &Value) -> Decision {
+        if let Some(preset) = self.preset
+            && !preset.allows(tool)
+        {
+            return Decision::Deny(format!(
+                "{} mode does not allow {} tools",
+                preset.label(),
+                tool
+            ));
+        }
         match tool {
             "read" => {
                 let Some(path) = input["path"].as_str() else {
@@ -801,6 +930,7 @@ mod tests {
             mode,
             workspace: dir.path().to_path_buf(),
             approver,
+            preset: None,
         }
     }
 
@@ -1275,5 +1405,53 @@ mod tests {
             .await
             .expect_err("budget");
         assert!(matches!(error, AgentError::BudgetExceeded));
+    }
+
+    #[test]
+    fn preset_roles_have_distinct_tool_allowlists() {
+        assert!(TurnPreset::Plan.allows("read"));
+        assert!(!TurnPreset::Plan.allows("bash"));
+        assert!(!TurnPreset::Plan.allows("write"));
+        assert!(TurnPreset::Question.allows("grep"));
+        assert!(!TurnPreset::Question.allows("todo"));
+        assert!(TurnPreset::Orchestration.allows("subagent"));
+        assert!(!TurnPreset::Orchestration.allows("edit"));
+        assert!(TurnPreset::Coding.allows("bash"));
+        assert_eq!(
+            TurnPreset::Plan.permission_mode(PermissionMode::DangerFull),
+            PermissionMode::ReadOnly
+        );
+        assert_eq!(
+            TurnPreset::Coding.permission_mode(PermissionMode::DangerFull),
+            PermissionMode::DangerFull
+        );
+    }
+    #[tokio::test]
+    async fn plan_preset_denies_writes_even_with_an_auto_approver() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let policy = ApprovalPolicy {
+            mode: PermissionMode::WorkspaceWrite,
+            workspace: dir.path().to_path_buf(),
+            approver: Arc::new(AutoApprover),
+            preset: Some(TurnPreset::Plan),
+        };
+        assert!(
+            policy
+                .check("read", &serde_json::json!({"path": "README.md"}))
+                .await
+                .is_ok()
+        );
+        assert!(matches!(
+            policy
+                .check("write", &serde_json::json!({"path": "x", "content": "y"}))
+                .await,
+            Err(AgentError::Denied(_))
+        ));
+        assert!(matches!(
+            policy
+                .check("bash", &serde_json::json!({"command": "ls"}))
+                .await,
+            Err(AgentError::Denied(_))
+        ));
     }
 }

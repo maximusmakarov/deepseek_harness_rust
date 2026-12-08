@@ -25,3 +25,6 @@ Built-in tabs, карточки, поиск и переключатели.
 `dsh-`. В CI они не сравниваются с dshr пиксельно; после каждого этапа
 фиксируется новый dshr-baseline и проверяются геометрия/токены в
 `scripts/web-e2e.py`.
+
+`dshr-slash-modes-1440-dark.png` — slash-меню режимов Plan/Coding/Question/
+Orchestration с ролями, правами и активным chip в composer.
