@@ -11,7 +11,7 @@ use ui::events::*;
 use ui::health::*;
 use ui::modes::*;
 use ui::plugins::PackageCard;
-use ui::sidebar::session_list;
+use ui::sidebar::{session_list, sidebar_head};
 use ui::state::UiState;
 use ui::net::*;
 use ui::slots::*;
@@ -1750,6 +1750,21 @@ fn App() -> impl IntoView {
         rows
     };
 
+    let open_settings = move || {
+        settings_open.set(true);
+        settings_tab.set("connection".into());
+        load_search();
+        load_account();
+        load_ui_config();
+        load_desktop_update();
+    };
+    let toggle_theme = move || {
+        let next = if theme.get_untracked() == "dark" { "light" } else { "dark" };
+        theme.set(next.to_owned());
+        apply_theme(next.to_owned());
+        broadcast_host_state();
+    };
+
     view! {
         {move || custom_frame.then(|| view! {
             <div class="titlebar" data-tauri-drag-region="true">
@@ -1785,52 +1800,13 @@ fn App() -> impl IntoView {
             }
         >
             <aside class="app-sidebar">
-                <header class="sidebar-head">
-                    <SlotRegion region="shell.leading" />
-                    <button
-                        class="sidebar-toggle"
-                        title="Toggle sidebar"
-                        on:click=move |_| toggle_sidebar()
-                    ><Icon name="chevron-left" /></button>
-                    <strong class="brand">"dshr"</strong>
-                    <span class="spacer"></span>
-                    <button on:click=move |_| {
-                        settings_open.set(true);
-                        settings_tab.set("connection".into());
-                        load_search();
-                        load_account();
-                        load_ui_config();
-                        load_desktop_update();
-                    }><Icon name="settings" /><span>"Settings"</span></button>
-                    <button on:click=move |_| {
-                        let next = if theme.get_untracked() == "dark" { "light" } else { "dark" };
-                        theme.set(next.to_owned());
-                        apply_theme(next.to_owned());
-                        broadcast_host_state();
-                    }><Icon name="moon" /><span>"Theme"</span></button>
-                </header>
-                <button
-                    class="sidebar-new"
-                    on:click=move |_| new_session()
-                ><Icon name="plus" /><span>"New session"</span></button>
-                <label class="sidebar-search">
-                    <Icon name="search" />
-                    <input
-                        type="search"
-                        placeholder="Search sessions"
-                        aria-label="Search sessions"
-                        prop:value=move || session_query.get()
-                        on:input=move |event| session_query.set(event_target_value(&event))
-                    />
-                    {move || (!session_query.get().is_empty()).then(|| view! {
-                        <button
-                            type="button"
-                            class="sidebar-search-clear"
-                            title="Clear search"
-                            on:click=move |_| session_query.set(String::new())
-                        ><Icon name="x" /></button>
-                    })}
-                </label>
+                {sidebar_head(
+                    session_query,
+                    toggle_sidebar,
+                    open_settings,
+                    toggle_theme,
+                    new_session,
+                )}
                 <div id="sessions" class="sidebar-sessions">
                 <SlotRegion region="sidebar.top" />
                 {move || {

@@ -4009,3 +4009,19 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   `cargo check` без предупреждений, корневой fmt зелёный.
 - Остаток: шапка/поиск/действия сайдбара, чат-скролл, composer, settings- и
   plugin-диалоги.
+
+## Раунд 234 — P3: шапка сайдбара вынесена из `App`
+
+- Продолжение разбиения `App`: `main.rs` 3747 → **3723** строки, `ui/sidebar.rs`
+  147 строк. `main.rs` по-прежнему держит только `App` и `session_matches`.
+- Вынесены `<header class="sidebar-head">` (слот `shell.leading`, toggle,
+  бренд, Settings, Theme), кнопка `sidebar-new` и блок поиска сессий с
+  кнопкой-крестиком. Инлайн-обработчики стали `open_settings`/`toggle_theme`
+  (`Copy`-замыкания в `App`), поиск — параметр `query`.
+- Сигнатура: `sidebar_head(query, toggle, open_settings, toggle_theme,
+  new_session) -> impl IntoView`; все действия — `Copy + Send + Sync`,
+  поэтому `view!`-детям не нужны `Callback`.
+- Проверки: web **59**, web-e2e **100/100** против пересобранного `dist`,
+  `cargo check` без предупреждений, корневой fmt зелёный.
+- Остаток: экшены/статус/resize сайдбара, чат-скролл, composer, диалоги
+  настроек и плагинов.

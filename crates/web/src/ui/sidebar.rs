@@ -95,3 +95,53 @@ pub(crate) fn session_list(
                 />
     }
 }
+
+/// Sidebar header, "New session" button and the session search box.
+///
+/// The actions arrive as `Copy` closures (they only capture signals), so the
+/// caller keeps using them after this call.
+#[allow(clippy::needless_pass_by_value)]
+pub(crate) fn sidebar_head(
+    query: RwSignal<String>,
+    toggle: impl Fn() + Copy + Send + Sync + 'static,
+    open_settings: impl Fn() + Copy + Send + Sync + 'static,
+    toggle_theme: impl Fn() + Copy + Send + Sync + 'static,
+    new_session: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    view! {
+                <header class="sidebar-head">
+                    <SlotRegion region="shell.leading" />
+                    <button
+                        class="sidebar-toggle"
+                        title="Toggle sidebar"
+                        on:click=move |_| toggle()
+                    ><Icon name="chevron-left" /></button>
+                    <strong class="brand">"dshr"</strong>
+                    <span class="spacer"></span>
+                    <button on:click=move |_| open_settings()><Icon name="settings" /><span>"Settings"</span></button>
+                    <button on:click=move |_| toggle_theme()><Icon name="moon" /><span>"Theme"</span></button>
+                </header>
+                <button
+                    class="sidebar-new"
+                    on:click=move |_| new_session()
+                ><Icon name="plus" /><span>"New session"</span></button>
+                <label class="sidebar-search">
+                    <Icon name="search" />
+                    <input
+                        type="search"
+                        placeholder="Search sessions"
+                        aria-label="Search sessions"
+                        prop:value=move || query.get()
+                        on:input=move |event| query.set(event_target_value(&event))
+                    />
+                    {move || (!query.get().is_empty()).then(|| view! {
+                        <button
+                            type="button"
+                            class="sidebar-search-clear"
+                            title="Clear search"
+                            on:click=move |_| query.set(String::new())
+                        ><Icon name="x" /></button>
+                    })}
+                </label>
+    }
+}
