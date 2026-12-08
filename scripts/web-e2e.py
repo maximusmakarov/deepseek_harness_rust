@@ -966,6 +966,24 @@ def run(args: argparse.Namespace) -> int:
             )
             is True,
         )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                Object.defineProperty(navigator, 'clipboard', {
+                    configurable: true,
+                    value: {writeText: () => Promise.resolve()},
+                });
+                return true;
+            })()""",
+        )
+        evaluate(smoke, dt, "document.querySelector('.message-copy')?.click()")
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "document.querySelector('#status')?.innerText === 'copied'"),
+            timeout=STEP_TIMEOUT,
+            label="copied message",
+        )
+        check("a chat row copies its text", True)
 
         # Chat/turn model: the shell tags each message with its turn ordinal and
         # keeps the composer/message slot regions mounted for chain entries.

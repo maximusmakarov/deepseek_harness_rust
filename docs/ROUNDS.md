@@ -3552,3 +3552,13 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - Проверки: server http **43** (+markdown, content-type/disposition), e2e
   **91/91** (+экспорт и ссылка), web 58, fmt/clippy; OpenAPI/API обновлены,
   `dist`/binary пересобраны.
+
+## Раунд 211 — копирование сообщения
+
+- На каждой строке чата (user/assistant) появилась кнопка Copy по hover/focus:
+  текст узла копируется через `navigator.clipboard.writeText`, результат
+  (`copied` / `copy failed`) уходит в строку статуса сайдбара.
+- `UiState` получил `status`, чтобы строка чата не тащила лишний проп;
+  web-sys features `Clipboard`/`Navigator`.
+- Проверки: e2e **92/92** (+1: подменённый clipboard и статус), web 58,
+  fmt/clippy; `dist`/binary пересобраны.

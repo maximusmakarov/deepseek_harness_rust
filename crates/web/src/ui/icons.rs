@@ -36,6 +36,7 @@ pub fn Icon(name: &'static str) -> impl IntoView {
         "edit" => "M2.5 13.5h2l7-7-2-2-7 7v2ZM10.5 2.5l1.5-1.5 2 2-1.5 1.5",
         "trash" => "M3 4h10M6 4V3h4v1M4.5 4l.5 9h6l.5-9M6.5 6.5v4M9.5 6.5v4",
         "download" => "M8 2v8M4.5 6.5 8 10l3.5-3.5M3 12.5h10",
+        "copy" => "M5.5 5.5h7v8h-7zM3.5 3.5h7v1M3.5 3.5v8h1",
         _ => "M8 2v12M2 8h12",
     };
     view! {

@@ -397,3 +397,40 @@ dialog.question-dialog button:hover {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
+
+/* Copy action on a chat row: hover/focus only, no layout shift. */
+.chat-node.message {
+  position: relative;
+}
+
+.message-copy {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-specific-input-major);
+  color: var(--dsw-alias-label-tertiary);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.chat-node.message:hover .message-copy,
+.chat-node.message:focus-within .message-copy {
+  opacity: 1;
+}
+
+.message-copy:hover {
+  color: var(--dsw-alias-label-primary);
+}
+
+.message-copy .icon {
+  width: 13px;
+  height: 13px;
+}

@@ -486,6 +486,28 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
+/// Copies one chat node's text and reports the outcome in the status line.
+fn copy_node_text(nodes: RwSignal<Vec<ChatNode>>, index: usize, status: RwSignal<String>) {
+    let text = nodes
+        .get_untracked()
+        .get(index)
+        .map(|node| node.text.clone())
+        .unwrap_or_default();
+    if text.is_empty() {
+        return;
+    }
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let promise = window.navigator().clipboard().write_text(&text);
+    spawn_local(async move {
+        match wasm_bindgen_futures::JsFuture::from(promise).await {
+            Ok(_) => status.set("copied".into()),
+            Err(_) => status.set("copy failed".into()),
+        }
+    });
+}
+
 fn close_events() {
     SOURCE.with(|slot| {
         if let Some((source, _)) = slot.borrow_mut().take() {
@@ -802,6 +824,8 @@ struct UiState {
     nested: RwSignal<BTreeMap<String, (String, String)>>,
     /// Chat-view nodes (the conversation the shell projects for chat slots).
     nodes: RwSignal<Vec<ChatNode>>,
+    /// Sidebar status line; the message copy action reports success there.
+    status: RwSignal<String>,
 }
 
 /// Child slot keys declared by some registration: those mount through their
@@ -2539,6 +2563,11 @@ fn ChatNodeRow(index: usize) -> impl IntoView {
                 }
                     .into_any()
             }}
+            <button
+                class="message-copy"
+                title="Copy message text"
+                on:click=move |_| copy_node_text(ui.nodes, index, ui.status)
+            ><Icon name="copy" /></button>
         </div>
     }
 }
@@ -3661,6 +3690,7 @@ fn App() -> impl IntoView {
         renderer_errors,
         nested,
         nodes,
+        status,
     });
     Effect::new(move |_| {
         let _ = nodes.get();
