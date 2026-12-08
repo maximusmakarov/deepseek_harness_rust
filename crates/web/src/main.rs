@@ -5231,6 +5231,20 @@ fn App() -> impl IntoView {
                                 send();
                             }
                         }
+                        on:paste=move |event: web_sys::ClipboardEvent| {
+                            if let Some(data) = event.clipboard_data()
+                                && let Some(files) = data.files()
+                                && files.length() > 0
+                            {
+                                event.prevent_default();
+                                read_attachment_files(
+                                    files,
+                                    attachments,
+                                    attachment_next_id,
+                                    attachment_note,
+                                );
+                            }
+                        }
                     ></textarea>
                     <div class="row">
                         {move || providers.get().iter().any(|provider| !provider.models.is_empty()).then(|| view! {

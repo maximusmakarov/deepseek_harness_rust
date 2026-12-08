@@ -257,7 +257,9 @@ rw_connect…»). Граница на 119: `dsh-mnemon@0.5.46` ставится 
 без `Origin` (нативные клиенты); чужой сайт получает **403
 `cross-origin plugin request`**. Плюс действует loopback-only политика
 (`--allow-lan-plugin-routes` — opt-in). Локальный процесс на той же машине это
-не различает — осознанная граница, записанная в TECH-DEBT.
+не различает — осознанная граница, зафиксированная в
+[ADR-047](adr/047-plugin-route-auth.md) (per-frame token не выбран: fetch
+плагинов идёт без обёртки).
 
 ## Node-runtime pack
 

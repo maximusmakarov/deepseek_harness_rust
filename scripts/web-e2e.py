@@ -522,6 +522,33 @@ def run(args: argparse.Namespace) -> int:
             smoke,
             dt,
             """(() => {
+                const textarea = document.querySelector('textarea');
+                const png = atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z1ioAAAAASUVORK5CYII=");
+                const bytes = Uint8Array.from(png, c => c.charCodeAt(0));
+                const file = new File([bytes], "pasted.png", {type: "image/png"});
+                const transfer = new DataTransfer();
+                transfer.items.add(file);
+                textarea.focus();
+                const event = new ClipboardEvent("paste", {
+                    clipboardData: transfer,
+                    bubbles: true,
+                    cancelable: true,
+                });
+                textarea.dispatchEvent(event);
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.attachment-thumb img')"),
+            timeout=STEP_TIMEOUT,
+            label="pasted image attachment",
+        )
+        check("a pasted image becomes an attachment", True)
+        evaluate(smoke, dt, "document.querySelector('.attachment-thumb button')?.click()")
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
                 const area = document.querySelector('form textarea');
                 const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
                 setter.call(area, '/');
