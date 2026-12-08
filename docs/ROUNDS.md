@@ -3058,3 +3058,15 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Phase 6 закрыт. Остаточные пункты: механический split `main.rs` → `ui/*`
   (техдолг, не влияет на поведение), usage-статистика/context meter исключены
   из-за отсутствия данных в API, эталонные скриншоты DSH — ручной чек-лист.
+
+## Раунд 177 — UI parity A: модульный split (08.12.2026)
+
+- Создан `crates/web/src/ui/`: `icons.rs` и `markdown.rs` перенесены как есть;
+  `ui/chat.rs` получил projection (`ChatNode`, `ToolCallView`,
+  `build_chat_nodes`, `tool_diff_preview`, `diff_line_class`), `ui/layout.rs` —
+  `scroll_messages_to_bottom`/`session_day`.
+- `main.rs` уменьшился примерно на 300 строк и импортирует данные/хелперы из
+  `ui/*`; view-компоненты (`ChatNodeRow`, settings, composer) пока остаются в
+  `main.rs` — это записано в TECH-DEBT и не меняет поведение.
+- Проверки: web 40, web-e2e **41/41**, fmt/clippy/wasm-check; `dist`
+  пересобран.

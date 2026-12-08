@@ -272,7 +272,7 @@ React-переписывания и C-full.
 | Этап | Содержание | Статус |
 |---|---|---|
 | 0 | Референс, скриншоты, карта экранов | 🟡 матрица ✅; эталонные скриншоты DSH — вручную |
-| 1 | Токены, типографика, light/dark, иконки | ✅ официальные `--dsw-*`, AppFrame-база, icons; split — в Phase 2 |
+| 1 | Токены, типографика, light/dark, иконки | ✅ официальные `--dsw-*`, AppFrame-база, `ui/*`; view split — техдолг |
 | 2 | Shell: layout, sidebar, header | ✅ grid/sidebar/header/collapse/mobile drawer/width drag/date grouping |
 | 3 | Чат: transcript, markdown, streaming | ✅ markdown, tool diff, reasoning, hero, turn jump; usage — вне API |
 | 4 | Tool cards, approvals, composer | ✅ composer card, Enter, model picker, approval/question; context meter — вне API |

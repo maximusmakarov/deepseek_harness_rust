@@ -1,14 +1,15 @@
 use std::cell::RefCell;
 
-mod icons;
-mod markdown;
 mod models;
 mod onboarding;
+mod ui;
 
-use icons::Icon;
-use markdown::Markdown;
 use models::ModelsSettings;
 use onboarding::Onboarding;
+use ui::chat::{ChatNode, ToolCallView, build_chat_nodes, diff_line_class, tool_diff_preview};
+use ui::icons::Icon;
+use ui::layout::{scroll_messages_to_bottom, session_day};
+use ui::markdown::Markdown;
 
 use gloo_net::http::Request;
 use leptos::prelude::*;
@@ -756,40 +757,6 @@ fn read_anchor(data: &wasm_bindgen::JsValue) -> Option<SlotAnchor> {
 ///
 /// The server sends the tool input with `tool_start`, so the shell can show
 /// `-old`/`+new` lines without re-reading the session journal.
-fn tool_diff_preview(name: &str, input: &serde_json::Value) -> String {
-    fn lines(prefix: char, text: &str, limit: usize) -> String {
-        let mut out = String::new();
-        for line in text.lines().take(limit) {
-            out.push(prefix);
-            out.push_str(line);
-            out.push('\n');
-        }
-        out
-    }
-    match name {
-        "edit" => {
-            let old = input["old_string"].as_str().unwrap_or_default();
-            let new = input["new_string"].as_str().unwrap_or_default();
-            if old.is_empty() && new.is_empty() {
-                return String::new();
-            }
-            format!("\n{} {}", lines('-', old, 20), lines('+', new, 20))
-        }
-        "write" => input["content"]
-            .as_str()
-            .map(|content| format!("\n{}", lines('+', content, 20)))
-            .unwrap_or_default(),
-        "apply_patch" => input["patch"]
-            .as_str()
-            .map(|patch| {
-                let body: Vec<&str> = patch.lines().take(40).collect();
-                format!("\n{}", body.join("\n"))
-            })
-            .unwrap_or_default(),
-        _ => String::new(),
-    }
-}
-
 /// String array field of a bridge message (e.g. an entry's declared children).
 fn read_strings(value: &wasm_bindgen::JsValue, key: &str) -> Vec<String> {
     let Ok(list) = js_sys::Reflect::get(value, &key.into()) else {
@@ -1487,207 +1454,6 @@ fn refresh_plugin_views(
     });
 }
 
-/// One tool call inside an assistant node (reference `ToolCallBlock` subset).
-#[derive(Clone, Debug, PartialEq)]
-struct ToolCallView {
-    id: String,
-    name: String,
-    input: Value,
-    summary: String,
-    ok: Option<bool>,
-    result: String,
-}
-
-/// One chat-view node: the shell's projection of a session message into the
-/// reference turn/node model. `kind` is the keyed `conversation.chat.node`
-/// renderer key (`user` / `assistant-step`), so a plugin that registers that key
-/// replaces the built-in row.
-#[derive(Clone, Debug, PartialEq)]
-struct ChatNode {
-    key: String,
-    kind: String,
-    turn: usize,
-    status: String,
-    text: String,
-    reasoning: String,
-    images: Vec<String>,
-    calls: Vec<ToolCallView>,
-    seq: usize,
-    message_id: String,
-}
-
-impl ChatNode {
-    fn placeholder(seq: usize) -> Self {
-        Self {
-            key: format!("0:{seq}"),
-            kind: "assistant-step".into(),
-            turn: 0,
-            status: "settled".into(),
-            text: String::new(),
-            reasoning: String::new(),
-            images: Vec::new(),
-            calls: Vec::new(),
-            seq,
-            message_id: format!("m{seq}"),
-        }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.text.trim().is_empty()
-            && self.reasoning.trim().is_empty()
-            && self.images.is_empty()
-            && self.calls.is_empty()
-    }
-}
-
-fn block_type(block: &Value) -> &str {
-    block
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-}
-
-fn image_url(block: &Value) -> Option<String> {
-    let media = block
-        .get("media_type")
-        .and_then(Value::as_str)
-        .unwrap_or("image/png");
-    let data = block.get("data").and_then(Value::as_str)?;
-    Some(format!("data:{media};base64,{data}"))
-}
-
-fn text_block(block: &Value) -> &str {
-    block
-        .get("text")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-}
-
-/// Project the session transcript into the reference turn/node model.
-///
-/// A user message opens a turn; assistant messages become `assistant-step`
-/// nodes with text/reasoning/tool-call blocks; a `tool_result` block attaches to
-/// the call it answers. This is the data the `conversation.chat.*` slots render.
-fn build_chat_nodes(messages: &[Message]) -> Vec<ChatNode> {
-    let mut nodes: Vec<ChatNode> = Vec::new();
-    let mut turn = 0usize;
-    for (seq, message) in messages.iter().enumerate() {
-        match message.role.as_str() {
-            "assistant" => {
-                let mut node = ChatNode::placeholder(seq);
-                node.kind = "assistant-step".into();
-                node.turn = turn;
-                for block in &message.content {
-                    match block_type(block) {
-                        "text" => {
-                            if !node.text.is_empty() {
-                                node.text.push_str("\n\n");
-                            }
-                            node.text.push_str(text_block(block));
-                        }
-                        "thinking" => node.reasoning.push_str(text_block(block)),
-                        "tool_use" => {
-                            let name = block
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .unwrap_or("tool")
-                                .to_owned();
-                            let input = block.get("input").cloned().unwrap_or(Value::Null);
-                            let summary = tool_diff_preview(&name, &input);
-                            node.calls.push(ToolCallView {
-                                id: block
-                                    .get("id")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or_default()
-                                    .to_owned(),
-                                name,
-                                input,
-                                summary,
-                                ok: None,
-                                result: String::new(),
-                            });
-                        }
-                        "image" => {
-                            if let Some(url) = image_url(block) {
-                                node.images.push(url);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                node.key = format!("{turn}:{seq}");
-                if !node.is_empty() {
-                    nodes.push(node);
-                }
-            }
-            "user" => {
-                let mut text = String::new();
-                let mut images = Vec::new();
-                let mut results = Vec::new();
-                for block in &message.content {
-                    match block_type(block) {
-                        "text" => {
-                            if !text.is_empty() {
-                                text.push_str("\n\n");
-                            }
-                            text.push_str(text_block(block));
-                        }
-                        "image" => {
-                            if let Some(url) = image_url(block) {
-                                images.push(url);
-                            }
-                        }
-                        "tool_result" => results.push(block.clone()),
-                        _ => {}
-                    }
-                }
-                for block in results {
-                    let id = block
-                        .get("tool_use_id")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    let ok = !block
-                        .get("is_error")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let content = block
-                        .get("content")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned();
-                    if let Some(call) = nodes
-                        .iter_mut()
-                        .rev()
-                        .flat_map(|node| node.calls.iter_mut())
-                        .find(|call| call.id == id)
-                    {
-                        call.ok = Some(ok);
-                        call.result = content;
-                    }
-                }
-                if text.trim().is_empty() && images.is_empty() {
-                    continue;
-                }
-                turn += 1;
-                nodes.push(ChatNode {
-                    key: format!("{turn}:{seq}"),
-                    kind: "user".into(),
-                    turn,
-                    status: "settled".into(),
-                    text,
-                    reasoning: String::new(),
-                    images,
-                    calls: Vec::new(),
-                    seq,
-                    message_id: format!("m{seq}"),
-                });
-            }
-            _ => {}
-        }
-    }
-    nodes
-}
-
 /// Turn ordinal of the chat the streaming answer belongs to.
 fn current_turn(nodes: &[ChatNode]) -> usize {
     nodes.last().map(|node| node.turn).unwrap_or(0)
@@ -1988,18 +1754,6 @@ fn chat_node_owner(node: &ChatNode) -> String {
         "loadImage": {"$callback": "loadImage"},
     })
     .to_string()
-}
-
-fn diff_line_class(line: &str) -> &'static str {
-    if line.starts_with('+') {
-        "diff-added"
-    } else if line.starts_with('-') {
-        "diff-deleted"
-    } else if line.starts_with("@@") {
-        "diff-hunk"
-    } else {
-        "diff-context"
-    }
 }
 
 /// One tool call card (reference `ToolCall` row subset): the `tool.call.toolview`
@@ -2435,24 +2189,6 @@ fn ChatTurnTail(turn: usize, seq: usize, message_id: String) -> impl IntoView {
             />
         </div>
     }
-}
-
-/// Keep the transcript pinned to the newest row unless the reader scrolled up.
-fn scroll_messages_to_bottom() {
-    let Some(element) = web_sys::window()
-        .and_then(|window| window.document())
-        .and_then(|document| document.get_element_by_id("messages"))
-    else {
-        return;
-    };
-    let distance = element.scroll_height() - element.scroll_top() - element.client_height();
-    if distance < 120 {
-        element.set_scroll_top(element.scroll_height());
-    }
-}
-
-fn session_day(created_at: &str) -> String {
-    created_at.get(..10).unwrap_or("Older").to_owned()
 }
 
 #[component]
