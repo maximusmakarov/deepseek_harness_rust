@@ -1872,6 +1872,15 @@ fn connect_events(
                     reason: value["reason"].as_str().unwrap_or_default().to_owned(),
                 }));
             }
+            "review" => {
+                let tool = value["tool"].as_str().unwrap_or("tool");
+                let allow = value["allow"].as_bool().unwrap_or(false);
+                let reason = value["reason"].as_str().unwrap_or_default();
+                status.set(format!(
+                    "auto review · {tool} · {} · {reason}",
+                    if allow { "allowed" } else { "denied" }
+                ));
+            }
             "done" => {
                 streaming.set(false);
                 busy.set(false);
@@ -2758,6 +2767,9 @@ fn access_available(server: &str, key: &str) -> bool {
         "read_only" => true,
         "workspace_write" => server != "read_only",
         "danger_full" => server != "read_only",
+        // Auto review needs the same workspace server; a read-only server has
+        // nothing for a reviewer to decide.
+        "auto_review" => server != "read_only",
         _ => false,
     }
 }
@@ -4661,7 +4673,7 @@ fn App() -> impl IntoView {
                                         title=if !available {
                                             "Not available with this server permission mode"
                                         } else if option.experimental {
-                                            "Experimental; not enabled in this build"
+                                            "Experimental: a reviewer decides approvals automatically"
                                         } else {
                                             option.description
                                         }
@@ -5948,5 +5960,23 @@ mod plugin_update_tests {
             error: "network".to_owned(),
         };
         assert_eq!(update_state("1.4.2", Some(&failed)), UpdateState::Failed);
+    }
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::*;
+
+    #[test]
+    fn auto_review_needs_a_workspace_server() {
+        assert!(access_available("workspace_write", "auto_review"));
+        assert!(access_available("danger_full", "auto_review"));
+        assert!(!access_available("read_only", "auto_review"));
+        assert!(
+            ACCESS_OPTIONS
+                .iter()
+                .find(|option| option.key == "auto_review")
+                .is_some_and(|option| option.experimental)
+        );
     }
 }

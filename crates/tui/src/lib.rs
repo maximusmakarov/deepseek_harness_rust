@@ -326,6 +326,8 @@ fn spawn_agent(
                 approver,
                 preset: None,
                 access: None,
+                reviewer: None,
+                review_audit: None,
             };
             let title_provider = if options.auto_title {
                 Some(std::sync::Arc::clone(&options.provider))

@@ -52,6 +52,9 @@ pub enum PermissionMode {
     ReadOnly,
     WorkspaceWrite,
     DangerFull,
+    /// Workspace-write permissions with a reviewer deciding would-be approvals.
+    /// The sandbox behaves like WorkspaceWrite; only the approval path differs.
+    AutoReview,
 }
 
 impl PermissionMode {
@@ -61,6 +64,7 @@ impl PermissionMode {
             Self::ReadOnly => "read_only",
             Self::WorkspaceWrite => "workspace_write",
             Self::DangerFull => "danger_full",
+            Self::AutoReview => "auto_review",
         }
     }
 
@@ -70,6 +74,7 @@ impl PermissionMode {
             "read_only" => Some(Self::ReadOnly),
             "workspace_write" => Some(Self::WorkspaceWrite),
             "danger_full" => Some(Self::DangerFull),
+            "auto_review" => Some(Self::AutoReview),
             _ => None,
         }
     }
@@ -205,6 +210,53 @@ pub trait Approver: Send + Sync {
     async fn approve(&self, request: ApprovalRequest) -> bool;
 }
 
+/// The verdict of an automatic reviewer for one would-be-approval tool call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewDecision {
+    pub allow: bool,
+    pub reason: String,
+}
+
+impl ReviewDecision {
+    #[must_use]
+    pub fn allow(reason: impl Into<String>) -> Self {
+        Self {
+            allow: true,
+            reason: reason.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn deny(reason: impl Into<String>) -> Self {
+        Self {
+            allow: false,
+            reason: reason.into(),
+        }
+    }
+}
+
+/// Replaces the human for one access level: called only where the policy would
+/// otherwise ask. A reviewer that fails must deny, never silently allow.
+#[async_trait]
+pub trait Reviewer: Send + Sync {
+    async fn review(&self, request: &ApprovalRequest) -> ReviewDecision;
+}
+
+/// One durable auto-review decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewRecord {
+    pub tool: String,
+    pub summary: String,
+    pub allow: bool,
+    pub reason: String,
+}
+
+/// Durable sink for review decisions (the server appends one JSON line per
+/// decision and broadcasts the same record over SSE).
+pub trait ReviewAudit: Send + Sync {
+    fn record(&self, record: &ReviewRecord);
+}
+
 pub struct AutoApprover;
 
 #[async_trait]
@@ -234,6 +286,11 @@ pub struct ApprovalPolicy {
     /// Explicit access-level choice. ReadOnly is a hard deny for mutating tools,
     /// unlike the legacy ReadOnly mode which only escalates to approval.
     pub access: Option<PermissionMode>,
+    /// `auto_review` replaces the human approver with this reviewer; absent for
+    /// every other access level.
+    pub reviewer: Option<Arc<dyn Reviewer>>,
+    /// Durable record of every reviewer decision.
+    pub review_audit: Option<Arc<dyn ReviewAudit>>,
 }
 
 impl ApprovalPolicy {
@@ -248,6 +305,25 @@ impl ApprovalPolicy {
                     input: input.clone(),
                     reason,
                 };
+                if let Some(reviewer) = &self.reviewer {
+                    let decision = reviewer.review(&request).await;
+                    if let Some(audit) = &self.review_audit {
+                        audit.record(&ReviewRecord {
+                            tool: request.tool.clone(),
+                            summary: request.summary.clone(),
+                            allow: decision.allow,
+                            reason: decision.reason.clone(),
+                        });
+                    }
+                    return if decision.allow {
+                        Ok(())
+                    } else {
+                        Err(AgentError::Denied(format!(
+                            "auto review denied {}: {}",
+                            request.tool, decision.reason
+                        )))
+                    };
+                }
                 if self.approver.approve(request).await {
                     Ok(())
                 } else {
@@ -969,6 +1045,8 @@ mod tests {
             approver,
             preset: None,
             access: None,
+            reviewer: None,
+            review_audit: None,
         }
     }
 
@@ -1473,6 +1551,8 @@ mod tests {
             approver: Arc::new(AutoApprover),
             preset: Some(TurnPreset::Plan),
             access: None,
+            reviewer: None,
+            review_audit: None,
         };
         assert!(
             policy
@@ -1502,6 +1582,8 @@ mod tests {
             approver: Arc::new(AutoApprover),
             preset: None,
             access: Some(PermissionMode::ReadOnly),
+            reviewer: None,
+            review_audit: None,
         };
         assert!(
             policy
@@ -1521,5 +1603,114 @@ mod tests {
                 .await,
             Err(AgentError::Denied(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod auto_review_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    struct FixedReviewer {
+        allow: bool,
+    }
+
+    #[async_trait]
+    impl Reviewer for FixedReviewer {
+        async fn review(&self, _request: &ApprovalRequest) -> ReviewDecision {
+            if self.allow {
+                ReviewDecision::allow("inside the workspace")
+            } else {
+                ReviewDecision::deny("destructive command")
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct MemoryAudit {
+        records: Mutex<Vec<ReviewRecord>>,
+    }
+
+    impl ReviewAudit for MemoryAudit {
+        fn record(&self, record: &ReviewRecord) {
+            self.records.lock().expect("lock").push(record.clone());
+        }
+    }
+
+    fn policy(
+        dir: &tempfile::TempDir,
+        reviewer: Arc<dyn Reviewer>,
+        audit: Arc<MemoryAudit>,
+    ) -> ApprovalPolicy {
+        ApprovalPolicy {
+            mode: PermissionMode::WorkspaceWrite,
+            workspace: dir.path().to_path_buf(),
+            // A reviewer must fully replace the human; a deny approver proves
+            // the approval path was never taken.
+            approver: Arc::new(DenyApprover),
+            preset: None,
+            access: Some(PermissionMode::AutoReview),
+            reviewer: Some(reviewer),
+            review_audit: Some(audit),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_allowing_reviewer_replaces_the_human_approver() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let audit = Arc::new(MemoryAudit::default());
+        let policy = policy(
+            &dir,
+            Arc::new(FixedReviewer { allow: true }),
+            Arc::clone(&audit),
+        );
+        assert!(
+            policy
+                .check("bash", &serde_json::json!({"command": "echo hi"}))
+                .await
+                .is_ok()
+        );
+        let records = audit.records.lock().expect("lock");
+        assert_eq!(records.len(), 1);
+        assert!(records[0].allow);
+        assert_eq!(records[0].tool, "bash");
+    }
+
+    #[tokio::test]
+    async fn a_denying_reviewer_denies_and_records_the_reason() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let audit = Arc::new(MemoryAudit::default());
+        let policy = policy(
+            &dir,
+            Arc::new(FixedReviewer { allow: false }),
+            Arc::clone(&audit),
+        );
+        let error = policy
+            .check("bash", &serde_json::json!({"command": "rm -rf /"}))
+            .await
+            .expect_err("denied");
+        assert!(error.to_string().contains("destructive command"), "{error}");
+        let records = audit.records.lock().expect("lock");
+        assert_eq!(records.len(), 1);
+        assert!(!records[0].allow);
+        assert_eq!(records[0].reason, "destructive command");
+    }
+
+    #[tokio::test]
+    async fn a_read_tool_never_reaches_the_reviewer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let audit = Arc::new(MemoryAudit::default());
+        let policy = policy(
+            &dir,
+            Arc::new(FixedReviewer { allow: false }),
+            Arc::clone(&audit),
+        );
+        assert!(
+            policy
+                .check("read", &serde_json::json!({"path": "x"}))
+                .await
+                .is_ok()
+        );
+        assert!(audit.records.lock().expect("lock").is_empty());
     }
 }

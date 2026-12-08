@@ -93,6 +93,25 @@ CASSETTE = {
             {"type": "text_delta", "text": "Planned the queue."},
             {"type": "done", "stop_reason": "end_turn"},
         ],
+        [
+            {"type": "start", "model": "deepseek-flash"},
+            {"type": "tool_use_start", "index": 0, "id": "call_5", "name": "bash"},
+            {"type": "tool_input_delta", "index": 0, "json": json.dumps({
+                "command": "echo auto-reviewed"})},
+            {"type": "done", "stop_reason": "tool_use"},
+        ],
+        [
+            {"type": "start", "model": "deepseek-flash"},
+            {"type": "text_delta", "text": json.dumps({
+                "decision": "allow",
+                "reason": "echo stays inside the workspace"})},
+            {"type": "done", "stop_reason": "end_turn"},
+        ],
+        [
+            {"type": "start", "model": "deepseek-flash"},
+            {"type": "text_delta", "text": "Auto review passed."},
+            {"type": "done", "stop_reason": "end_turn"},
+        ],
     ],
 }
 
@@ -630,11 +649,15 @@ def run(args: argparse.Namespace) -> int:
             label="access menu reopened",
         )
         check(
-            "auto review is marked experimental and disabled",
+            "auto review is available and marked experimental",
             evaluate(
                 smoke,
                 dt,
-                "[...document.querySelectorAll('.access-option')].find(b => b.textContent.includes('Auto review')).disabled",
+                """(() => {
+                    const option = [...document.querySelectorAll('.access-option')]
+                        .find(b => b.textContent.includes('Auto review'));
+                    return !!option && !option.disabled && option.textContent.includes('EXP');
+                })()""",
             )
             is True,
         )
@@ -2366,6 +2389,65 @@ def run(args: argparse.Namespace) -> int:
             "the plan dock lists the todo tool state",
             "queue the follow-up" in todo_panel and "drain after done" in todo_panel,
             todo_panel,
+        )
+
+        # Auto review: the same bash call would open an approval dialog under
+        # workspace-write; with the reviewer it runs without asking, and the
+        # decision lands in the durable audit file.
+        evaluate(
+            smoke,
+            dt,
+            "document.querySelector('.access-chip')?.click()",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.access-menu')"),
+            timeout=STEP_TIMEOUT,
+            label="access menu",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const option = [...document.querySelectorAll('.access-option')]
+                    .find(b => b.textContent.includes('Auto review'));
+                if (!option || option.disabled) return false;
+                option.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "document.querySelector('.access-chip')?.textContent.includes('Auto review')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="auto review chip",
+        )
+        send_prompt("auto review check")
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "document.querySelector('#messages')?.textContent.includes('Auto review passed.')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="auto review answer",
+        )
+        check(
+            "auto review runs the tool without asking the user",
+            evaluate(smoke, dt, "!document.querySelector('dialog[aria-modal]')") is True,
+        )
+        audit_path = home / "review-audit.jsonl"
+        smoke.wait_until(lambda: audit_path.exists(), timeout=STEP_TIMEOUT, label="review audit")
+        audit_lines = audit_path.read_text().strip().splitlines()
+        audit_entry = json.loads(audit_lines[-1]) if audit_lines else {}
+        check(
+            "the reviewer decision is audited",
+            audit_entry.get("tool") == "bash"
+            and audit_entry.get("allow") is True
+            and "workspace" in (audit_entry.get("reason") or ""),
+            audit_entry,
         )
 
         # The Models tab follows `ui.language`, so the same bundle rendered

@@ -26,14 +26,16 @@ use axum::{Json, Router};
 use base64::Engine as _;
 use dshr_agent::{
     Agent, AgentConfig, AgentObserver, ApprovalPolicy, ApprovalRequest, Approver, NullObserver,
-    PermissionMode, SubagentRunner, SubagentTool, ToolCallInfo, TurnPreset,
+    PermissionMode, ReviewAudit, ReviewDecision, ReviewRecord, Reviewer, SubagentRunner,
+    SubagentTool, ToolCallInfo, TurnPreset,
 };
 use dshr_cordis::client::{FrameMode, FrameSpec, PageRuntime};
 use dshr_core::DshrError;
-use dshr_llm::{ContentBlock, LlmProvider, Usage};
+use dshr_llm::{ContentBlock, LlmProvider, Message, Request as LlmRequest, StreamChunk, Usage};
 use dshr_sandbox::{NetworkMode, Sandbox, SandboxMode, SandboxPolicy};
 use dshr_session_jsonl::SessionStore;
 use dshr_tools::{BashTool, ToolOutcome, ToolRegistry, UserPrompt};
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast, oneshot};
@@ -420,6 +422,13 @@ pub enum ServerEvent {
         summary: String,
         reason: String,
     },
+    /// One `auto_review` decision: the reviewer replaced the human approver.
+    Review {
+        tool: String,
+        summary: String,
+        allow: bool,
+        reason: String,
+    },
     Question {
         id: String,
         question: String,
@@ -540,11 +549,142 @@ impl Approver for HttpApprover {
     }
 }
 
+/// System prompt of the `auto_review` reviewer: one short call per would-be
+/// approval, strict JSON back, deny on anything ambiguous.
+const REVIEW_SYSTEM: &str = "You are the auto-review gate of a coding agent. \
+Decide whether exactly one tool call may run without a human approval. \
+Allow reads and ordinary edits inside the workspace. Deny destructive or \
+irreversible shell commands (rm -rf, git reset --hard, force push), credential \
+or secret access, network exfiltration and writes outside the workspace. \
+Reply with only a JSON object: {\"decision\":\"allow\"|\"deny\",\"reason\":\"short reason\"}";
+
+struct LlmReviewer {
+    provider: Arc<dyn LlmProvider>,
+}
+
+impl LlmReviewer {
+    fn new(provider: Arc<dyn LlmProvider>) -> Self {
+        Self { provider }
+    }
+}
+
+#[async_trait]
+impl Reviewer for LlmReviewer {
+    async fn review(&self, request: &ApprovalRequest) -> ReviewDecision {
+        let input = request.input.to_string();
+        let input = if input.chars().count() > 4000 {
+            let head: String = input.chars().take(4000).collect();
+            format!("{head}…")
+        } else {
+            input
+        };
+        let prompt = format!(
+            "Tool: {}\nWhy it needs approval: {}\nSummary: {}\nInput JSON: {}",
+            request.tool, request.reason, request.summary, input
+        );
+        let llm_request = LlmRequest {
+            model: self.provider.model().to_owned(),
+            system: Some(REVIEW_SYSTEM.to_owned()),
+            messages: vec![Message::user(prompt)],
+            max_tokens: 256,
+            ..LlmRequest::default()
+        };
+        let Ok(mut stream) = self
+            .provider
+            .stream(llm_request, CancellationToken::new())
+            .await
+        else {
+            return ReviewDecision::deny("reviewer unavailable");
+        };
+        let mut text = String::new();
+        while let Some(chunk) = stream.next().await {
+            match chunk {
+                Ok(StreamChunk::TextDelta { text: delta }) => text.push_str(&delta),
+                Ok(StreamChunk::Done { .. }) => break,
+                Ok(_) => {}
+                Err(error) => return ReviewDecision::deny(format!("reviewer failed: {error}")),
+            }
+        }
+        parse_review(&text)
+    }
+}
+
+/// Parses the reviewer reply; anything that is not an explicit allow denies.
+fn parse_review(text: &str) -> ReviewDecision {
+    let Some(start) = text.find('{') else {
+        return ReviewDecision::deny("reviewer returned no JSON verdict");
+    };
+    let Some(end) = text.rfind('}') else {
+        return ReviewDecision::deny("reviewer returned no JSON verdict");
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text[start..=end]) else {
+        return ReviewDecision::deny("reviewer returned malformed JSON");
+    };
+    let decision = value["decision"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let reason = value["reason"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    match decision.as_str() {
+        "allow" | "allowed" | "approve" | "approved" => {
+            ReviewDecision::allow(if reason.is_empty() {
+                "reviewer allowed".to_owned()
+            } else {
+                reason
+            })
+        }
+        "deny" | "denied" | "reject" | "rejected" => ReviewDecision::deny(if reason.is_empty() {
+            "reviewer denied".to_owned()
+        } else {
+            reason
+        }),
+        _ => ReviewDecision::deny(format!("reviewer returned an unknown verdict '{decision}'")),
+    }
+}
+
+/// Durable audit: one JSON line per decision under `<home>/review-audit.jsonl`
+/// plus the same record on the live session feed.
+struct FileReviewAudit {
+    path: PathBuf,
+    session: String,
+    tx: broadcast::Sender<ServerEvent>,
+}
+
+impl ReviewAudit for FileReviewAudit {
+    fn record(&self, record: &ReviewRecord) {
+        let entry = json!({
+            "at": dshr_session::now_rfc3339(),
+            "session": self.session,
+            "tool": record.tool,
+            "summary": record.summary,
+            "allow": record.allow,
+            "reason": record.reason,
+        });
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+        {
+            use std::io::Write as _;
+            let _ = writeln!(file, "{entry}");
+        }
+        let _ = self.tx.send(ServerEvent::Review {
+            tool: record.tool.clone(),
+            summary: record.summary.clone(),
+            allow: record.allow,
+            reason: record.reason.clone(),
+        });
+    }
+}
+
 struct RateLimit {
     limit: u32,
     buckets: std::sync::Mutex<HashMap<u64, Bucket>>,
 }
-
 struct Bucket {
     window: Instant,
     count: u32,
@@ -3743,22 +3883,43 @@ async fn start_turn(
         approvals: Arc::clone(&runtime.approvals),
         counter: Arc::clone(&runtime.approval_counter),
     });
+    let auto_review = access == Some(PermissionMode::AutoReview);
+    // The sandbox and the legacy mode compare as workspace-write; only the
+    // access marker keeps `auto_review` so the reviewer replaces the approver.
+    let effective_access = access.map(|level| {
+        if level == PermissionMode::AutoReview {
+            PermissionMode::WorkspaceWrite
+        } else {
+            level
+        }
+    });
     let mode = match preset {
         Some(TurnPreset::Plan | TurnPreset::Question | TurnPreset::Orchestration) => {
             PermissionMode::ReadOnly
         }
-        _ => access.unwrap_or_else(|| {
+        _ => effective_access.unwrap_or_else(|| {
             preset.map_or(state.config.mode, |role| {
                 role.permission_mode(state.config.mode)
             })
         }),
     };
+    let reviewer: Option<Arc<dyn Reviewer>> =
+        auto_review.then(|| Arc::new(LlmReviewer::new(Arc::clone(&provider))) as Arc<dyn Reviewer>);
+    let review_audit: Option<Arc<dyn ReviewAudit>> = auto_review.then(|| {
+        Arc::new(FileReviewAudit {
+            path: state.config.home.join("review-audit.jsonl"),
+            session: id.clone(),
+            tx: runtime.tx.clone(),
+        }) as Arc<dyn ReviewAudit>
+    });
     let policy = ApprovalPolicy {
         mode,
         workspace: state.config.workspace.clone(),
         approver,
         preset,
         access,
+        reviewer,
+        review_audit,
     };
     let system_prompt = preset.map_or_else(
         || state.config.system_prompt.clone(),

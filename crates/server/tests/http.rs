@@ -1287,16 +1287,6 @@ async fn turn_presets_are_validated_and_forwarded() {
     .await;
     assert_eq!(status, StatusCode::OK, "{accepted}");
     assert_eq!(accepted["accepted"], true);
-
-    let (status, _) = call(
-        &app,
-        "POST",
-        &format!("/v1/sessions/{id}/turns"),
-        Some("test-token"),
-        Body::from(json!({"prompt": "hi", "access": "auto_review"}).to_string()),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -1467,7 +1457,9 @@ async fn session_permission_round_trips_and_validates() {
     assert_eq!(reloaded["preset"], "plan");
     assert_eq!(reloaded["access"], "read_only");
 
-    let (status, _) = call(
+    // auto_review is a stored level too: the session remembers that a reviewer
+    // owns its approvals.
+    let (status, stored) = call(
         &app,
         "PUT",
         &format!("/v1/sessions/{id}/permission"),
@@ -1475,7 +1467,16 @@ async fn session_permission_round_trips_and_validates() {
         Body::from(json!({"access": "auto_review"}).to_string()),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    let (_, loaded) = call(
+        &app,
+        "GET",
+        &format!("/v1/sessions/{id}/permission"),
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(loaded["access"], "auto_review", "{loaded}");
 }
 
 #[tokio::test]

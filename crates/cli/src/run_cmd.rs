@@ -188,6 +188,8 @@ pub async fn execute(loader: &ConfigLoader, args: &RunArgs) -> Result<u8> {
         approver,
         preset: None,
         access: None,
+        reviewer: None,
+        review_audit: None,
     };
 
     let tools = tools.filtered(&config.tools.allowed, &config.tools.denied);

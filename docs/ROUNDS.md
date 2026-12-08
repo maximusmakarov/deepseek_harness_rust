@@ -3323,3 +3323,25 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Проверки: server http **34** (+version из манифеста, update 404/400), web
   **48** (+4 `update_state`), e2e **72/72** (+2: seeded `demo` с v1.4.2 и
   кнопка проверки), fmt/clippy; OpenAPI/API обновлены, `dist`/binary.
+
+## Раунд 196 — auto review (08.12.2026)
+
+- `PermissionMode::AutoReview` (`auto_review`) стал настоящим уровнем доступа:
+  sandbox ведёт себя как workspace-write, но would-be approval уходит не
+  человеку, а ревьюеру.
+- В `dshr-agent` добавлены `Reviewer`/`ReviewDecision` и `ReviewAudit`;
+  `ApprovalPolicy` при наличии reviewer'а не вызывает `Approver`, а пишет
+  запись аудита на каждое решение. Ошибка ревьюера/непарсибельный ответ —
+  **deny**, не «молча allow».
+- Сервер: `LlmReviewer` одним коротким вызовом провайдера просит строгий JSON
+  `{decision, reason}` (промпт: разрешать чтение/обычные правки, запрещать
+  деструктив, секреты, сетевую утечку и запись вне workspace); `FileReviewAudit`
+  пишет `<home>/review-audit.jsonl` и отдаёт `review` в SSE. Read-only сервер
+  по-прежнему отвечает 403.
+- Web: уровень **Auto review** доступен на workspace-сервере (бейдж EXP),
+  SSE-событие `review` показывается в статусе; битых approval-диалогов нет.
+- Проверки: agent **32** (+3: allow/deny/read не доходит до ревьюера), server
+  http 34 (+stored auto_review), новый `tests/auto_review.rs` **2** (audit
+  `allow:true` + read-only 403), web **49** (+1 доступность), e2e **74/74**
+  (+2: tool без approval-диалога, запись аудита; EXP-проверка обновлена),
+  fmt/clippy; OpenAPI/API, `dist` и binary обновлены.

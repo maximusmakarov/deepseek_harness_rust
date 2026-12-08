@@ -255,6 +255,8 @@ async fn run_due(
                 approver: Arc::new(AutoApprover),
                 preset: None,
                 access: None,
+                reviewer: None,
+                review_audit: None,
             },
             AgentConfig {
                 system_prompt,
