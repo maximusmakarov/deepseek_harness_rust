@@ -1811,6 +1811,59 @@ fn runtime_install_list_and_remove_round_trip() {
         .stdout(predicate::str::contains("no runtime packs installed"));
 }
 
+/// Builds a tiny `.zip` runtime pack laid out like the Windows Node archive.
+fn runtime_zip_pack(dir: &std::path::Path, version: &str) -> (std::path::PathBuf, String) {
+    use std::io::Write;
+
+    let archive = dir.join(format!("node-v{version}-win-x64.zip"));
+    let file = std::fs::File::create(&archive).expect("create archive");
+    let mut writer = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+    writer
+        .start_file(format!("node-v{version}-win-x64/node.exe"), options)
+        .expect("start exe");
+    writer
+        .write_all(format!("MZ {version}").as_bytes())
+        .expect("write exe");
+    writer.finish().expect("finish zip");
+
+    let bytes = std::fs::read(&archive).expect("read archive");
+    let digest = ring_sha256(&bytes);
+    (archive, digest)
+}
+
+#[test]
+fn runtime_install_accepts_a_zip_pack() {
+    let home = tempfile::tempdir().expect("home");
+    let work = tempfile::tempdir().expect("work");
+    let (archive, sha) = runtime_zip_pack(work.path(), "24.21.0");
+
+    dshr()
+        .args([
+            "--home",
+            home.path().to_str().expect("utf8"),
+            "runtime",
+            "install",
+            "node@24.21.0",
+            "--from",
+            archive.to_str().expect("utf8"),
+            "--sha256",
+            &sha,
+            "--bin",
+            "node.exe",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("installed node@24.21.0"));
+
+    let program = home.path().join("runtimes/node/24.21.0/node.exe");
+    assert!(program.is_file(), "the zip pack's executable is unpacked");
+    assert_eq!(
+        std::fs::read(&program).expect("read program"),
+        b"MZ 24.21.0"
+    );
+}
+
 #[test]
 fn runtime_install_rejects_a_wrong_sha256() {
     let home = tempfile::tempdir().expect("home");

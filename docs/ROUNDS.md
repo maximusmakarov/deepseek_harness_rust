@@ -3682,3 +3682,35 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - Доки: [ADR-049](adr/049-slot-store-persistence.md), TECH-DEBT (строка → Done),
   PLUGINS, LIMITATIONS, DEVELOPMENT, ROADMAP, client-half-parity,
   test-cases (CLI-57).
+
+## Раунд 221 — runtime pack: `.zip` и Windows-пины Node
+
+- Долг `P3 Runtime pack поддерживает только .tar.gz и Unix-симлинки` закрыт:
+  `dshr runtime install` принимает и `.zip`, а пин `node@24.21.0` дополнен
+  Windows-дистрибутивами.
+- **Контейнер по байтам:** `ArchiveKind::detect` (gzip `1f 8b` → `.tar.gz`,
+  `PK` → `.zip`), поэтому не имеет значения, как назван файл — локальный архив
+  или скачанный по URL. Загрузчик берёт расширение из `NodePackSpec.archive`.
+- **Zip-распаковка повторяет правила tar:** `enclosed_name` отсекает абсолютные
+  пути и `..`; симлинк (unix-mode в zip) проверяется `link_target_is_safe` и
+  отклоняется, если выходит за пак; специальные файлы отклоняются
+  (`zip_special_entry`), распакованный объём ≤ 2 ГиБ, дубликаты имён
+  перезаписываются, права берутся из `unix_mode` (0o755 при любом `x`).
+- **Windows-пины:** `node_pack_spec("windows", "x86_64"|"aarch64")` отдаёт
+  `win-x64.zip`/`win-arm64.zip` с sha256 из `SHASUMS256.txt` Node 24.21.0 и
+  `bin = node.exe` (в Windows-архиве нет `bin/`); fallback на системный Node
+  остаётся, когда пак не поставить.
+- **Баг, найденный по пути:** `download_pack` всегда собирал
+  `InstallRequest::new` с `bin` по умолчанию (`bin/node`) и игнорировал
+  `NodePackSpec.bin` — на Windows-зипе установка падала бы на «archive has no
+  executable at bin/node». Теперь `request.bin = spec.bin`, покрыто
+  `download_pack_installs_a_zip_pack_with_its_own_bin`.
+- Проверки: cordis runtime **26** (+6: zip-пак с раскладкой Windows,
+  traversal-отказ, симлинк за пределы пака, классификация special-mode,
+  определение контейнера, `download_pack` с собственным `bin`), cli
+  `runtime_install_accepts_a_zip_pack`
+  (установка `--from *.zip --bin node.exe` и проверка `node.exe` на диске,
+  cli-harness 3/3 по фильтру `runtime`), fmt/clippy. Живьём запуск Node на
+  Windows не проверялся — нужен Windows-хост (остаётся в LIMITATIONS).
+- Доки: TECH-DEBT (строка → Done), PLUGINS (ограничения и `--from`),
+  CONFORMANCE (команда), PARITY (строка про Node-runtime).

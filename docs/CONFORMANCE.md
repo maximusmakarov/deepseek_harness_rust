@@ -45,7 +45,7 @@ Node: pack `node@22.11.0` (кроме случая, отмеченного ни�
 
 ```sh
 # один раз: runtime pack (или DSHR_NODE с системным node)
-dshr runtime install node@22.11.0 --from <tar.gz> --sha256 <hex>
+dshr runtime install node@22.11.0 --from <tar.gz|zip> --sha256 <hex>
 # матрица
 python3 scripts/conformance.py --dshr ./target/debug/dshr \
     --node-pack ~/.dshr/runtimes --out /tmp/conformance

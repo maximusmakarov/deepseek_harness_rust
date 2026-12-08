@@ -74,6 +74,7 @@ sandboxrs-windows = { path = "../../vendor/sandboxrs-windows" }
 tar.workspace = true
 flate2.workspace = true
 ring.workspace = true
+zip.workspace = true
 
 assert_cmd.workspace = true
 predicates.workspace = true

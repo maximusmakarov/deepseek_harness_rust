@@ -25,7 +25,7 @@ pub enum RuntimeAction {
     Install {
         /// Pack spec: <engine>@<version>, for example node@22.11.0
         spec: String,
-        /// Local .tar.gz archive or https:// URL
+        /// Local .tar.gz/.zip archive or https:// URL
         #[arg(long)]
         from: String,
         /// Pinned sha256 of the archive (64 hex characters)

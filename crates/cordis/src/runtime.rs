@@ -11,8 +11,9 @@
 //! Installing is fail-closed: the archive's sha256 must match the pinned value,
 //! an optional Ed25519 signature must verify over the archive bytes, and
 //! extraction refuses absolute paths, `..`, symlinks that leave the pack and
-//! special files. Only `.tar.gz` archives are supported, which covers the Node
-//! distributions used for Cordis sidecars on macOS and Linux.
+//! special files. Both containers Node ships are accepted — `.tar.gz` for macOS
+//! and Linux, `.zip` for Windows — and the kind is detected from the archive
+//! bytes, not from the file name.
 
 use std::cmp::Ordering;
 use std::fs::{self, File, OpenOptions};
@@ -28,50 +29,114 @@ use serde::{Deserialize, Serialize};
 /// `zstdDecompressSync` the session-superagent plugin needs.
 pub const NODE_PIN_VERSION: &str = "24.21.0";
 
-/// One downloadable Node distribution: URL, pinned sha256 and executable.
+/// Container a pack archive uses. Node ships `.tar.gz` on macOS/Linux and
+/// `.zip` on Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveKind {
+    TarGz,
+    Zip,
+}
+
+impl ArchiveKind {
+    /// Extension the pinned download uses for this container.
+    #[must_use]
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::TarGz => "tar.gz",
+            Self::Zip => "zip",
+        }
+    }
+
+    /// Detects the container from the archive's leading bytes.
+    fn detect(archive: &Path) -> Result<Self> {
+        let mut header = [0u8; 4];
+        let mut file = File::open(archive)?;
+        let read = file.read(&mut header)?;
+        let magic = &header[..read];
+        if magic.starts_with(&[0x1f, 0x8b]) {
+            return Ok(Self::TarGz);
+        }
+        if magic.starts_with(b"PK") {
+            return Ok(Self::Zip);
+        }
+        Err(DshrError::invalid_input(
+            "runtime pack: archive is neither .tar.gz nor .zip".to_owned(),
+        ))
+    }
+}
+
+/// One downloadable Node distribution: URL, pinned sha256, container and
+/// executable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodePackSpec {
     pub version: String,
     pub url: String,
     pub sha256: String,
     pub bin: String,
+    pub archive: ArchiveKind,
 }
 
-/// Pinned Node distribution for a platform, or `None` when unsupported (Windows
-/// ships zip archives, so it keeps using a system `node`).
+/// Pinned Node distribution for a platform, or `None` when unsupported.
+///
+/// Windows distributions are `.zip` and put `node.exe` at the pack root; the
+/// Unix tarballs carry `bin/node`. The hashes are the `SHASUMS256.txt` entries
+/// of [`NODE_PIN_VERSION`].
 #[must_use]
 pub fn node_pack_spec(os: &str, arch: &str) -> Option<NodePackSpec> {
-    let (platform, sha256) = match (os, arch) {
+    let (platform, sha256, archive) = match (os, arch) {
         ("macos", "aarch64") => (
             "darwin-arm64",
             "bed7eea5325e1108f32ce5228ddd6a5f0f08a499ee42aa7442aea583702f6057",
+            ArchiveKind::TarGz,
         ),
         ("macos", "x86_64") => (
             "darwin-x64",
             "1462cb3b3046b815cf8ea436d3da450ec1a9f11dac7e5a46b0ada5305d7e8097",
+            ArchiveKind::TarGz,
         ),
         ("linux", "aarch64") => (
             "linux-arm64",
             "724282c3b43aec998aa9527380465b45d229e021b58035f5f4f63095eabfe5d5",
+            ArchiveKind::TarGz,
         ),
         ("linux", "x86_64") => (
             "linux-x64",
             "6e1db87ef58b8819e5d5402eff1536491b18edd8eb7bee5ef7897876e88dc5ff",
+            ArchiveKind::TarGz,
+        ),
+        ("windows", "x86_64") => (
+            "win-x64",
+            "158f7685b44de51f6c0df1d153526cbcd3e1bc739a8dfc607721cef75de9e541",
+            ArchiveKind::Zip,
+        ),
+        ("windows", "aarch64") => (
+            "win-arm64",
+            "8779b1bde1d39f8d420e3b57aa657b39891af434d3de44a919044cec06785921",
+            ArchiveKind::Zip,
         ),
         _ => return None,
+    };
+    let bin = match archive {
+        ArchiveKind::TarGz => DEFAULT_BIN,
+        ArchiveKind::Zip => WINDOWS_BIN,
     };
     Some(NodePackSpec {
         version: NODE_PIN_VERSION.to_owned(),
         url: format!(
-            "https://nodejs.org/dist/v{NODE_PIN_VERSION}/node-v{NODE_PIN_VERSION}-{platform}.tar.gz"
+            "https://nodejs.org/dist/v{NODE_PIN_VERSION}/node-v{NODE_PIN_VERSION}-{platform}.{}",
+            archive.extension()
         ),
         sha256: sha256.to_owned(),
-        bin: DEFAULT_BIN.to_owned(),
+        bin: bin.to_owned(),
+        archive,
     })
 }
 
 /// Default executable inside a pack, relative to the pack root.
 pub const DEFAULT_BIN: &str = "bin/node";
+
+/// Executable name inside a Windows `.zip` pack (no `bin/` directory there).
+pub const WINDOWS_BIN: &str = "node.exe";
 
 /// Engine name used by the Cordis sidecar when no `DSHR_NODE` override is set.
 pub const NODE_ENGINE: &str = "node";
@@ -130,7 +195,7 @@ impl Installed {
 pub struct InstallRequest {
     pub engine: String,
     pub version: String,
-    /// Local `.tar.gz` archive.
+    /// Local pack archive: `.tar.gz` or `.zip`, detected from its bytes.
     pub archive: PathBuf,
     /// Pinned sha256 (64 hex characters).
     pub sha256: String,
@@ -290,7 +355,8 @@ pub fn install(home: &Path, request: InstallRequest) -> Result<Installed> {
     let staging = engine.join(format!(".tmp-{}-{}", std::process::id(), nanos()));
     fs::create_dir(&staging)?;
     let mut guard = Cleanup::new(staging.clone());
-    extract(&request.archive, &staging, request.strip)?;
+    let kind = ArchiveKind::detect(&request.archive)?;
+    extract(&request.archive, &staging, request.strip, kind)?;
     let program = staging.join(&bin);
     if !program.is_file() {
         return Err(DshrError::invalid_input(format!(
@@ -448,9 +514,10 @@ fn download_pack(home: &Path, spec: &NodePackSpec) -> Result<Installed> {
     let dir = home.join("runtimes");
     fs::create_dir_all(&dir)?;
     let archive = dir.join(format!(
-        ".node-download-{}-{}.tar.gz",
+        ".node-download-{}-{}.{}",
         std::process::id(),
-        nanos()
+        nanos(),
+        spec.archive.extension()
     ));
     let download = std::process::Command::new("curl")
         .args(["-fsSL", "--max-time", "600", "-o"])
@@ -459,12 +526,15 @@ fn download_pack(home: &Path, spec: &NodePackSpec) -> Result<Installed> {
         .output();
     let outcome = match download {
         Ok(output) if output.status.success() => {
-            let request = InstallRequest::new(
+            let mut request = InstallRequest::new(
                 NODE_ENGINE,
                 spec.version.clone(),
                 &archive,
                 spec.sha256.clone(),
             );
+            // Windows packs carry `node.exe` at the root, so the default
+            // `bin/node` would never match.
+            request.bin = spec.bin.clone();
             install(home, request)
         }
         Ok(output) => Err(DshrError::invalid_input(format!(
@@ -714,7 +784,14 @@ fn link_target_is_safe(relative: &Path, link: &Path) -> bool {
     true
 }
 
-fn extract(archive: &Path, dest: &Path, strip: usize) -> Result<()> {
+fn extract(archive: &Path, dest: &Path, strip: usize, kind: ArchiveKind) -> Result<()> {
+    match kind {
+        ArchiveKind::TarGz => extract_tar_gz(archive, dest, strip),
+        ArchiveKind::Zip => extract_zip(archive, dest, strip),
+    }
+}
+
+fn extract_tar_gz(archive: &Path, dest: &Path, strip: usize) -> Result<()> {
     let file = File::open(archive)?;
     let decoder = flate2::read::GzDecoder::new(BufReader::new(file));
     let mut tar = tar::Archive::new(decoder);
@@ -806,6 +883,107 @@ fn extract(archive: &Path, dest: &Path, strip: usize) -> Result<()> {
     Ok(())
 }
 
+/// Unpacks a `.zip` pack under the same rules as the tarball extractor: no
+/// absolute paths, no `..`, no links leaving the pack, no special files, and a
+/// cap on the unpacked size.
+/// Whether a zip entry's Unix mode marks a special file (FIFO, socket, device).
+/// The `zip` writer can only produce regular files, directories and — through
+/// `add_symlink` — links, so this classification is unit-tested instead of being
+/// exercised through a crafted archive.
+fn zip_special_entry(mode: u32) -> bool {
+    let file_type = mode & 0o170000;
+    file_type != 0 && file_type != 0o040000 && file_type != 0o100000 && file_type != 0o120000
+}
+
+fn extract_zip(archive: &Path, dest: &Path, strip: usize) -> Result<()> {
+    let file = File::open(archive)?;
+    let mut zip = zip::ZipArchive::new(BufReader::new(file)).map_err(|error| {
+        DshrError::invalid_input(format!("runtime pack: cannot read archive: {error}"))
+    })?;
+    let mut unpacked = 0u64;
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index).map_err(|error| {
+            DshrError::invalid_input(format!("runtime pack: bad archive entry: {error}"))
+        })?;
+        // `enclosed_name` rejects absolute paths and `..` segments, the same
+        // escapes the tarball extractor refuses.
+        let path = entry.enclosed_name().ok_or_else(|| {
+            DshrError::invalid_input(format!(
+                "runtime pack: entry '{}' leaves the pack",
+                entry
+                    .name()
+                    .map(|name| name.to_string())
+                    .unwrap_or_default()
+            ))
+        })?;
+        let Some(relative) = strip_root(&path, strip)? else {
+            continue;
+        };
+        let mode = entry.unix_mode().unwrap_or(0o644);
+        if entry.is_dir() {
+            ensure_directory(dest, &relative)?;
+            continue;
+        }
+        // A zip stores a symlink as a regular entry whose content is the target;
+        // the Unix mode carries the link bit.
+        if mode & 0o170000 == 0o120000 {
+            let mut link = String::new();
+            entry.read_to_string(&mut link).map_err(|error| {
+                DshrError::invalid_input(format!("runtime pack: bad symlink: {error}"))
+            })?;
+            let link = PathBuf::from(link);
+            if !link_target_is_safe(&relative, &link) {
+                return Err(DshrError::invalid_input(format!(
+                    "runtime pack: symlink '{}' -> '{}' leaves the pack",
+                    relative.display(),
+                    link.display()
+                )));
+            }
+            create_symlink(dest, &relative, &link)?;
+            continue;
+        }
+        if zip_special_entry(mode) {
+            return Err(DshrError::invalid_input(format!(
+                "runtime pack: unsupported entry type for '{}'",
+                relative.display()
+            )));
+        }
+        unpacked = unpacked.saturating_add(entry.size());
+        if unpacked > MAX_UNPACKED_BYTES {
+            return Err(DshrError::invalid_input(format!(
+                "runtime pack: unpacked size exceeds {MAX_UNPACKED_BYTES} bytes"
+            )));
+        }
+        let target = ensure_directory(dest, relative.parent().unwrap_or_else(|| Path::new("")))?
+            .join(relative.file_name().ok_or_else(|| {
+                DshrError::invalid_input(format!(
+                    "runtime pack: entry '{}' has no file name",
+                    relative.display()
+                ))
+            })?);
+        // Duplicate names are legal in a zip; overwrite rather than fail.
+        let mut handle = match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+        {
+            Ok(handle) => handle,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                fs::remove_file(&target)?;
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&target)?
+            }
+            Err(error) => return Err(error.into()),
+        };
+        io::copy(&mut entry, &mut handle)?;
+        drop(handle);
+        set_mode(&target, mode)?;
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 fn create_symlink(root: &Path, relative: &Path, link: &Path) -> Result<()> {
     let target = ensure_directory(root, relative.parent().unwrap_or_else(|| Path::new("")))?.join(
@@ -844,6 +1022,7 @@ fn set_mode(_path: &Path, _mode: u32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use std::io;
+    use std::io::Write as _;
     use std::path::Path;
 
     use tempfile::TempDir;
@@ -906,6 +1085,40 @@ mod tests {
 
         let encoder = builder.into_inner().expect("finish tar");
         encoder.finish().expect("finish gzip");
+        path
+    }
+
+    /// Windows-shaped `.zip` pack: `node.exe` at the pack root, as the official
+    /// `node-v<version>-win-*.zip` archives are laid out.
+    fn zip_pack(dir: &Path, root: &str) -> PathBuf {
+        let path = dir.join(format!("{root}.zip"));
+        let file = File::create(&path).expect("create");
+        let mut writer = zip::ZipWriter::new(file);
+        let exe = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+        writer
+            .start_file(format!("{root}/node.exe"), exe)
+            .expect("start node.exe");
+        writer.write_all(b"MZ fake node").expect("write node.exe");
+        let lib = zip::write::SimpleFileOptions::default().unix_permissions(0o644);
+        writer
+            .start_file(format!("{root}/node_modules/npm/index.js"), lib)
+            .expect("start lib");
+        writer
+            .write_all(b"module.exports = {};\n")
+            .expect("write lib");
+        writer.finish().expect("finish zip");
+        path
+    }
+
+    /// A zip whose single entry is `name` with `mode`, used by the escape tests.
+    fn zip_with_entry(dir: &Path, name: &str, mode: u32, body: &[u8]) -> PathBuf {
+        let path = dir.join("evil.zip");
+        let file = File::create(&path).expect("create");
+        let mut writer = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default().unix_permissions(mode);
+        writer.start_file(name, options).expect("start entry");
+        writer.write_all(body).expect("write entry");
+        writer.finish().expect("finish zip");
         path
     }
 
@@ -980,9 +1193,18 @@ mod tests {
             assert_eq!(spec.sha256.len(), 64);
             assert!(spec.url.ends_with(".tar.gz"));
             assert_eq!(spec.bin, DEFAULT_BIN);
+            assert_eq!(spec.archive, ArchiveKind::TarGz);
         }
-        assert!(node_pack_spec("windows", "x86_64").is_none());
+        // Windows ships zip archives with `node.exe` at the pack root.
+        for (os, arch) in [("windows", "x86_64"), ("windows", "aarch64")] {
+            let spec = node_pack_spec(os, arch).expect("supported");
+            assert!(spec.url.ends_with(".zip"), "url: {}", spec.url);
+            assert_eq!(spec.bin, WINDOWS_BIN);
+            assert_eq!(spec.archive, ArchiveKind::Zip);
+            assert_eq!(spec.sha256.len(), 64);
+        }
         assert!(node_pack_spec("freebsd", "x86_64").is_none());
+        assert!(node_pack_spec("windows", "riscv64").is_none());
     }
 
     #[test]
@@ -996,6 +1218,7 @@ mod tests {
             url: local_url(&archive),
             sha256: sha,
             bin: DEFAULT_BIN.to_owned(),
+            archive: ArchiveKind::TarGz,
         };
         let installed = download_pack(home.path(), &spec).expect("installed");
         assert!(installed.program().is_file());
@@ -1022,6 +1245,28 @@ mod tests {
     }
 
     #[test]
+    fn download_pack_installs_a_zip_pack_with_its_own_bin() {
+        let home = TempDir::new().expect("home");
+        let work = TempDir::new().expect("work");
+        let archive = zip_pack(work.path(), "node-v24.21.0-win-x64");
+        let spec = NodePackSpec {
+            version: "24.21.0".to_owned(),
+            url: local_url(&archive),
+            sha256: sha256_of(&archive),
+            bin: WINDOWS_BIN.to_owned(),
+            archive: ArchiveKind::Zip,
+        };
+        let installed = download_pack(home.path(), &spec).expect("installed");
+
+        assert_eq!(installed.receipt.bin, WINDOWS_BIN);
+        assert!(installed.current);
+        assert_eq!(
+            fs::read(installed.program()).expect("read program"),
+            b"MZ fake node"
+        );
+    }
+
+    #[test]
     fn download_pack_rejects_a_tampered_archive() {
         let home = TempDir::new().expect("home");
         let work = TempDir::new().expect("work");
@@ -1031,6 +1276,7 @@ mod tests {
             url: local_url(&archive),
             sha256: "0".repeat(64),
             bin: DEFAULT_BIN.to_owned(),
+            archive: ArchiveKind::TarGz,
         };
         assert!(download_pack(home.path(), &spec).is_err());
         assert!(
@@ -1245,6 +1491,90 @@ mod tests {
         assert_eq!(
             node_program(home.path()),
             installed.program().display().to_string()
+        );
+    }
+
+    #[test]
+    fn install_unpacks_a_zip_pack_with_the_windows_layout() {
+        let home = TempDir::new().expect("home");
+        let work = TempDir::new().expect("work");
+        let archive = zip_pack(work.path(), "node-v24.21.0-win-x64");
+        let mut request = request(&home, &archive, "24.21.0");
+        request.bin = WINDOWS_BIN.to_owned();
+        let installed = install(home.path(), request).expect("install");
+
+        assert_eq!(installed.receipt.bin, WINDOWS_BIN);
+        assert!(installed.current);
+        assert_eq!(
+            fs::read(installed.program()).expect("read program"),
+            b"MZ fake node"
+        );
+        assert!(installed.dir.join("node_modules/npm/index.js").is_file());
+    }
+
+    #[test]
+    fn zip_traversal_is_refused() {
+        let home = TempDir::new().expect("home");
+        let work = TempDir::new().expect("work");
+        let archive = zip_with_entry(work.path(), "../evil.txt", 0o100644, b"escape");
+        let error =
+            install(home.path(), request(&home, &archive, "24.21.0")).expect_err("must fail");
+        assert!(
+            error.to_string().contains("leaves the pack"),
+            "unexpected error: {error}"
+        );
+        assert!(!version_dir(home.path(), "node", "24.21.0").exists());
+    }
+
+    #[test]
+    fn zip_symlink_escaping_the_pack_is_refused() {
+        let home = TempDir::new().expect("home");
+        let work = TempDir::new().expect("work");
+        let archive = work.path().join("evil.zip");
+        let file = File::create(&archive).expect("create");
+        let mut writer = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        writer
+            .add_symlink("node/bin/evil", "../../etc/passwd", options)
+            .expect("add symlink");
+        writer.finish().expect("finish zip");
+
+        let error =
+            install(home.path(), request(&home, &archive, "24.21.0")).expect_err("must fail");
+        assert!(
+            error.to_string().contains("leaves the pack"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn zip_special_entry_modes_are_classified() {
+        // FIFO, character device, block device and socket are special files.
+        for mode in [0o010644, 0o020644, 0o060644, 0o140644] {
+            assert!(zip_special_entry(mode), "mode {mode:o}");
+        }
+        // Regular files, directories, symlinks and type-less entries are not.
+        for mode in [0o100644, 0o040755, 0o120777, 0o644] {
+            assert!(!zip_special_entry(mode), "mode {mode:o}");
+        }
+    }
+
+    #[test]
+    fn archive_kind_is_detected_from_the_bytes() {
+        let work = TempDir::new().expect("work");
+        let zipped = zip_pack(work.path(), "pack");
+        assert_eq!(ArchiveKind::detect(&zipped).expect("zip"), ArchiveKind::Zip);
+        let tarball = pack_archive(work.path(), "node-v22.11.0");
+        assert_eq!(
+            ArchiveKind::detect(&tarball).expect("tar"),
+            ArchiveKind::TarGz
+        );
+        let odd = work.path().join("odd.bin");
+        fs::write(&odd, b"not an archive").expect("write");
+        let error = ArchiveKind::detect(&odd).expect_err("unknown container");
+        assert!(
+            error.to_string().contains("neither .tar.gz nor .zip"),
+            "unexpected error: {error}"
         );
     }
 }
