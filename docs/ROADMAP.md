@@ -263,6 +263,24 @@ Reference-клон обновлён до `deepseek-harness@da0d984` (`0.2.3-alph
 
 ---
 
+### UI: визуальный паритет с DeepSeek Harness — вариант A (Leptos)
+
+План: [UI-PARITY-PLAN](UI-PARITY-PLAN.md). Оставить Leptos-шелл и API `dshr`,
+перенести официальные design tokens, layout и экраны чата/settings; без
+React-переписывания и C-full.
+
+| Этап | Содержание | Статус |
+|---|---|---|
+| 0 | Референс, скриншоты, карта экранов | ⏳ план |
+| 1 | Токены, типографика, light/dark | ⏳ |
+| 2 | Shell: layout, sidebar, header | ⏳ |
+| 3 | Чат: transcript, markdown, streaming | ⏳ |
+| 4 | Tool cards, approvals, composer | ⏳ |
+| 5 | Settings shell и секции | ⏳ |
+| 6 | Полировка, визуальный регресс, `dist` | ⏳ |
+
+---
+
 ### Models: порт `ui-settings-models` — ✅ завершён в `models-port-wip`
 
 Раунд 161 закрыл live apply и R12/R14/R15/R28–R30; раунд 162 — онбординг
