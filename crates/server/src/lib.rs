@@ -30,8 +30,9 @@ use dshr_agent::{
 use dshr_cordis::client::{FrameMode, FrameSpec, PageRuntime};
 use dshr_core::DshrError;
 use dshr_llm::{LlmProvider, Usage};
+use dshr_sandbox::{NetworkMode, Sandbox, SandboxMode, SandboxPolicy};
 use dshr_session_jsonl::SessionStore;
-use dshr_tools::{ToolOutcome, ToolRegistry, UserPrompt};
+use dshr_tools::{BashTool, ToolOutcome, ToolRegistry, UserPrompt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast, oneshot};
@@ -3230,6 +3231,23 @@ struct TurnRequest {
     access: Option<String>,
 }
 
+/// A full-access turn needs a bash tool whose sandbox is actually DangerFull;
+/// the server-wide registry was built for the startup mode. Other tools keep
+/// working through the policy's mode.
+fn tools_for_access(state: &AppState, access: Option<PermissionMode>) -> Arc<ToolRegistry> {
+    if access != Some(PermissionMode::DangerFull) {
+        return Arc::clone(&state.tools);
+    }
+    let tools = state.tools.filtered(&[], &["bash".to_owned()]);
+    let sandbox = Arc::new(Sandbox::platform(SandboxPolicy {
+        mode: SandboxMode::DangerFull,
+        workspace: state.config.workspace.clone(),
+        network: NetworkMode::Deny,
+    }));
+    tools.register(BashTool::new(Some(sandbox)));
+    Arc::new(tools)
+}
+
 /// Child-agent runner for Orchestration mode. It runs a fresh session with
 /// Coding permissions and the base tool set (no nested `subagent`), so the
 /// orchestrator can delegate implementation without editing directly.
@@ -3283,8 +3301,7 @@ async fn start_turn(
         None => None,
         Some(key) => {
             let level = PermissionMode::from_key(key).ok_or(StatusCode::BAD_REQUEST)?;
-            if level == PermissionMode::DangerFull
-                && state.config.mode != PermissionMode::DangerFull
+            if level == PermissionMode::DangerFull && state.config.mode == PermissionMode::ReadOnly
             {
                 return Err(StatusCode::FORBIDDEN);
             }
@@ -3364,7 +3381,8 @@ async fn start_turn(
         compaction: Some(dshr_compaction::CompactionConfig::default()),
         budget: None,
     };
-    let mut tools = Arc::clone(&state.tools);
+    let base_tools = tools_for_access(&state, access);
+    let mut tools = Arc::clone(&base_tools);
     if preset == Some(TurnPreset::Orchestration) {
         let child_policy = ApprovalPolicy {
             mode: access.unwrap_or(state.config.mode),
@@ -3382,12 +3400,12 @@ async fn start_turn(
         };
         let runner = Arc::new(ServerSubagentRunner {
             provider: Arc::clone(&provider),
-            tools: Arc::clone(&state.tools),
+            tools: Arc::clone(&base_tools),
             store: Arc::clone(&state.store),
             policy: child_policy,
             config: child_config,
         });
-        let parent_tools = state.tools.filtered(&[], &["subagent".to_string()]);
+        let parent_tools = base_tools.filtered(&[], &["subagent".to_string()]);
         parent_tools.register(SubagentTool::new(runner));
         tools = Arc::new(parent_tools);
     }

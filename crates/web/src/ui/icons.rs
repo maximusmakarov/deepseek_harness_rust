@@ -28,6 +28,7 @@ pub fn Icon(name: &'static str) -> impl IntoView {
         "help" => "M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM6.5 6.5a1.5 1.5 0 1 1 2.2 1.3c-.5.3-.7.6-.7 1.2M8 11.5v.2",
         "network" => "M8 2v3M8 11v3M2 8h3M11 8h3M4 4l2 2M12 4l-2 2M4 12l2-2M12 12l-2-2",
         "check" => "m3 8 3 3 7-7",
+        "alert" => "M8 2 14 13H2L8 2ZM8 6v3M8 11.5v.2",
         _ => "M8 2v12M2 8h12",
     };
     view! {

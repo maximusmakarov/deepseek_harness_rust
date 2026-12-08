@@ -2344,7 +2344,7 @@ fn access_available(server: &str, key: &str) -> bool {
     match key {
         "read_only" => true,
         "workspace_write" => server != "read_only",
-        "danger_full" => server == "danger_full",
+        "danger_full" => server != "read_only",
         _ => false,
     }
 }
@@ -2415,6 +2415,8 @@ fn App() -> impl IntoView {
     let access = RwSignal::new(initial_access());
     let server_access = RwSignal::new(String::from("workspace_write"));
     let access_menu_open = RwSignal::new(false);
+    let full_access_confirm = RwSignal::new(false);
+    let full_access_ack = RwSignal::new(false);
     let preset_menu_open = RwSignal::new(false);
     let preset_index = RwSignal::new(0usize);
     let slash_query = Memo::new(move |_| {
@@ -3836,6 +3838,12 @@ fn App() -> impl IntoView {
                                             if !available {
                                                 return;
                                             }
+                                            if option_key == "danger_full" {
+                                                full_access_ack.set(false);
+                                                full_access_confirm.set(true);
+                                                access_menu_open.set(false);
+                                                return;
+                                            }
                                             access.set(option_key.to_owned());
                                             store_access(option_key);
                                             access_menu_open.set(false);
@@ -4062,6 +4070,36 @@ fn App() -> impl IntoView {
         <Onboarding token=token lang=lang />
         <SlotRegion region="shell.overlay" />
         <RegistryFrames registry_frames=registry_frames clients=clients />
+        {move || full_access_confirm.get().then(|| view! {
+            <div class="modal-mask" on:click=move |_| full_access_confirm.set(false)></div>
+            <dialog open class="confirm-dialog" aria-modal="true">
+                <h3><Icon name="alert" /><span>"Enable full access?"</span></h3>
+                <p>
+                    "Full access shortens the approval loop and lets the agent perform more actions directly, including sensitive operations, file changes and external commands. Use it only when you trust the current task."
+                </p>
+                <label class="confirm-check">
+                    <input
+                        type="checkbox"
+                        prop:checked=move || full_access_ack.get()
+                        on:change=move |event| full_access_ack.set(event_target_checked(&event))
+                    />
+                    <span>"I understand the risks and want to continue"</span>
+                </label>
+                <div class="confirm-actions">
+                    <button on:click=move |_| full_access_confirm.set(false)>"Cancel"</button>
+                    <button
+                        class="primary"
+                        disabled=move || !full_access_ack.get()
+                        on:click=move |_| {
+                            access.set("danger_full".to_owned());
+                            store_access("danger_full");
+                            full_access_confirm.set(false);
+                            full_access_ack.set(false);
+                        }
+                    >"Enable full access"</button>
+                </div>
+            </dialog>
+        })}
         {move || settings_open.get().then(|| view! {
             <div class="modal-mask" on:click=move |_| settings_open.set(false)></div>
             <dialog open class="settings-dialog" aria-modal="true">

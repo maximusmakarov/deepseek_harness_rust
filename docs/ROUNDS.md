@@ -3182,3 +3182,18 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   скриншот `docs/screenshots/ui/dshr-desktop-1280-dark.png`.
 - Desktop tests: 47 + 3; bundle ad-hoc signed, `.zip` для передачи рядом в
   `dist/` (артефакт не коммитится).
+
+## Раунд 186 — Full access через risk gate (08.12.2026)
+
+- Full access больше не требует перезапуска с `--danger`: пункт доступен на
+  workspace-сервере, но открывает DSH-style предупреждение. Confirm disabled,
+  пока не отмечен checkbox «I understand the risks…».
+- Сервер принимает `access: danger_full` на workspace-bind после подтверждения;
+  read-only сервер по-прежнему отвечает `403`. Для такого turn'а `bash`
+  пересобирается с `SandboxMode::DangerFull` (network остаётся Deny), поэтому
+  full access не подменяется policy-only.
+- Default desktop/CLI остаются workspace-write, пока пользователь явно не
+  подтвердит full access в composer.
+- Проверки: web 40, e2e **53/53** (+gate unchecked/ack/chip), server http 31,
+  manual API 200 для `danger_full` на workspace, manual curl 403 для read-only
+  ветки; clippy/fmt.

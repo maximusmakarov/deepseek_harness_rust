@@ -410,13 +410,87 @@ def run(args: argparse.Namespace) -> int:
             evaluate(smoke, dt, "document.querySelectorAll('.access-option').length") == 4,
         )
         check(
-            "full access stays disabled on a workspace server",
+            "full access is offered on a workspace server",
             evaluate(
                 smoke,
                 dt,
                 "[...document.querySelectorAll('.access-option')].find(b => b.textContent.includes('Full access')).disabled",
             )
+            is False,
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const option = [...document.querySelectorAll('.access-option')]
+                    .find(button => button.textContent.includes('Full access'));
+                option.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.confirm-dialog')"),
+            timeout=STEP_TIMEOUT,
+            label="full access risk gate",
+        )
+        check(
+            "full access gate starts unchecked and disabled",
+            evaluate(
+                smoke,
+                dt,
+                """(() => {
+                    const dialog = document.querySelector('.confirm-dialog');
+                    const check = dialog.querySelector('input[type=checkbox]');
+                    const confirm = dialog.querySelector('button.primary');
+                    return !check.checked && confirm.disabled;
+                })()""",
+            )
             is True,
+        )
+        evaluate(
+            smoke,
+            dt,
+            "document.querySelector('.confirm-check input').click()",
+        )
+        check(
+            "acknowledging the risk enables full access",
+            evaluate(
+                smoke,
+                dt,
+                "!document.querySelector('.confirm-dialog button.primary').disabled",
+            )
+            is True,
+        )
+        evaluate(
+            smoke,
+            dt,
+            "document.querySelector('.confirm-dialog button.primary').click()",
+        )
+        check(
+            "full access chip is applied after confirmation",
+            evaluate(
+                smoke,
+                dt,
+                "document.querySelector('.access-chip')?.textContent.includes('Full access')",
+            )
+            is True,
+        )
+        evaluate(smoke, dt, "document.querySelector('.access-chip').click()")
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const option = [...document.querySelectorAll('.access-option')]
+                    .find(button => button.textContent.includes('Workspace write'));
+                option.click();
+                return true;
+            })()""",
+        )
+        evaluate(smoke, dt, "document.querySelector('.access-chip').click()")
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.access-menu')"),
+            timeout=STEP_TIMEOUT,
+            label="access menu reopened",
         )
         check(
             "auto review is marked experimental and disabled",

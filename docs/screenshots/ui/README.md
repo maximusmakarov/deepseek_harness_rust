@@ -34,3 +34,6 @@ write, Full access (disabled without --danger), Auto review EXP.
 
 `dshr-desktop-1280-dark.png` — Tauri desktop на macOS: тот же shell, mode/
 access chips и DSH-настройки; окно 1280×860.
+
+`dshr-full-access-confirm-1440-dark.png` — risk gate перед включением Full
+access: предупреждение, обязательный checkbox и disabled confirm.
