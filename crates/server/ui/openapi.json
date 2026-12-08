@@ -151,6 +151,13 @@
         "responses": {"200": {"description": "started flag"}}
       }
     },
+    "/v1/sessions/{id}/export": {
+      "get": {
+        "summary": "Download a Markdown transcript",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "token", "in": "query", "required": false, "schema": {"type": "string"}}],
+        "responses": {"200": {"description": "text/markdown attachment"}}
+      }
+    },
     "/v1/sessions/{id}/queue": {
       "get": {
         "summary": "Read the persisted follow-up queue",

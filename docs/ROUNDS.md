@@ -3540,3 +3540,15 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - Проверки: server http **42** (+delete/повторный 404/кэш/рестарт), e2e
   **89/89** (+3: строка, закрытый чат, список сервера), web 58, fmt/clippy;
   OpenAPI/API обновлены, `dist`/binary пересобраны.
+
+## Раунд 210 — экспорт транскрипта в Markdown
+
+- `GET /v1/sessions/{id}/export` (auth через header или `?token=`) отдаёт
+  `text/markdown` с `Content-Disposition`: заголовок, id/created/model/turns,
+  реплики User/Assistant, reasoning в `<details>`, tool-вызовы в `json`-блоках,
+  результаты — в fenced-блоках с обрезкой 4000 символов, изображения — ссылкой.
+- В сайдбаре ссылка **Export** для открытой сессии (`download`), работает без
+  JS-сборки blob'а.
+- Проверки: server http **43** (+markdown, content-type/disposition), e2e
+  **91/91** (+экспорт и ссылка), web 58, fmt/clippy; OpenAPI/API обновлены,
+  `dist`/binary пересобраны.

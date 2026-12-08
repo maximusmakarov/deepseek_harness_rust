@@ -31,7 +31,9 @@ use dshr_agent::{
 };
 use dshr_cordis::client::{FrameMode, FrameSpec, PageRuntime};
 use dshr_core::DshrError;
-use dshr_llm::{ContentBlock, LlmProvider, Message, Request as LlmRequest, StreamChunk, Usage};
+use dshr_llm::{
+    ContentBlock, LlmProvider, Message, Request as LlmRequest, Role, StreamChunk, Usage,
+};
 use dshr_npm::{Packument, Registry, Requirement};
 use dshr_sandbox::{NetworkMode, Sandbox, SandboxMode, SandboxPolicy};
 use dshr_session_jsonl::SessionStore;
@@ -892,6 +894,7 @@ pub fn router(state: AppState) -> Router {
                 .patch(rename_session)
                 .delete(delete_session),
         )
+        .route("/v1/sessions/{id}/export", get(export_session))
         .route(
             "/v1/sessions/{id}/turns",
             post(start_turn).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
@@ -3707,6 +3710,97 @@ async fn rename_session(
     let session = state.store.set_title(&id, title).map_err(not_found)?;
     publish_session(&state, &id).await;
     Ok(Json(json!({ "session": session.header })))
+}
+
+fn clip_for_export(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_owned();
+    }
+    let mut clipped: String = text.chars().take(limit).collect();
+    clipped.push_str("\n… (truncated)");
+    clipped
+}
+
+/// Markdown transcript: readable text, reasoning in a disclosure, tool calls
+/// and results as fenced blocks. Images are referenced, not inlined.
+fn session_markdown(session: &dshr_session::Session) -> String {
+    let title = session
+        .header
+        .title
+        .as_deref()
+        .filter(|title| !title.trim().is_empty())
+        .unwrap_or("Session");
+    let mut out = format!(
+        "# {title}\n\n- **Session:** `{}`\n- **Created:** {}\n- **Model:** `{}` / `{}`\n- **Turns:** {}\n\n---\n\n",
+        session.header.id,
+        session.header.created_at,
+        session.header.provider,
+        session.header.model,
+        session.turn_count(),
+    );
+    for message in session.derive_messages() {
+        let who = match message.role {
+            Role::System => "System",
+            Role::User => "User",
+            Role::Assistant => "Assistant",
+            Role::Tool => "Tool",
+        };
+        out.push_str(&format!("## {who}\n\n"));
+        for block in message.content {
+            match block {
+                ContentBlock::Text { text } => out.push_str(&format!("{text}\n\n")),
+                ContentBlock::Thinking { text } => out.push_str(&format!(
+                    "<details><summary>Reasoning</summary>\n\n{text}\n\n</details>\n\n"
+                )),
+                ContentBlock::ToolUse { name, input, .. } => {
+                    let input =
+                        serde_json::to_string_pretty(&input).unwrap_or_else(|_| input.to_string());
+                    out.push_str(&format!("**Tool `{name}`**\n\n```json\n{input}\n```\n\n"));
+                }
+                ContentBlock::ToolResult {
+                    content, is_error, ..
+                } => {
+                    let label = if is_error {
+                        "Tool result (error)"
+                    } else {
+                        "Tool result"
+                    };
+                    out.push_str(&format!(
+                        "**{label}**\n\n```\n{}\n```\n\n",
+                        clip_for_export(&content, 4000)
+                    ));
+                }
+                ContentBlock::Image { media_type, .. } => {
+                    out.push_str(&format!("_[image: {media_type}]_\n\n"));
+                }
+                ContentBlock::Audio { media_type, .. } => {
+                    out.push_str(&format!("_[audio: {media_type}]_\n\n"));
+                }
+            }
+        }
+    }
+    out
+}
+
+async fn export_session(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Response, StatusCode> {
+    authorize(&state, &headers, query.get("token").map(String::as_str))?;
+    let session = state.store.open(&id).map_err(not_found)?;
+    let markdown = session_markdown(&session);
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/markdown; charset=utf-8")
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{id}.md\""),
+        )
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(markdown))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 async fn delete_session(

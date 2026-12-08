@@ -59,7 +59,8 @@
 
 .sidebar-head button,
 .sidebar-new,
-.sidebar-actions button {
+.sidebar-actions button,
+.sidebar-actions a {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -73,7 +74,8 @@
 }
 
 .sidebar-head button:hover,
-.sidebar-actions button:hover {
+.sidebar-actions button:hover,
+.sidebar-actions a:hover {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }

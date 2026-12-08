@@ -4920,6 +4920,20 @@ fn App() -> impl IntoView {
                 <SlotRegion region="sidebar.footer" />
                 <div class="sidebar-actions">
                     <button on:click=move |_| plugins_open.set(true)><Icon name="plugins" /><span>"Plugins"</span></button>
+                    {move || current.get().map(|id| {
+                        let href = format!(
+                            "/v1/sessions/{id}/export?token={}",
+                            token.get()
+                        );
+                        view! {
+                            <a
+                                class="sidebar-export"
+                                href=href
+                                download=format!("{id}.md")
+                                title="Export this session as Markdown"
+                            ><Icon name="download" /><span>"Export"</span></a>
+                        }
+                    })}
                 </div>
                 <div class="sidebar-status">
                     <span id="status">{move || status.get()}</span>

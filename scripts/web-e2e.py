@@ -2756,6 +2756,19 @@ def run(args: argparse.Namespace) -> int:
             ).read()
         )
         check("session is journaled", len(sessions.get("sessions", sessions)) >= 1, sessions)
+        session_id = sessions["sessions"][0]["id"]
+        exported = urllib.request.urlopen(
+            f"http://127.0.0.1:{serve_port}/v1/sessions/{session_id}/export?token={TOKEN}"
+        ).read().decode()
+        check(
+            "the session exports as markdown",
+            "# " in exported and "## User" in exported and "## Assistant" in exported,
+            exported[:160],
+        )
+        check(
+            "the sidebar offers the export link",
+            evaluate(smoke, dt, "!!document.querySelector('.sidebar-export')") is True,
+        )
 
         # Deleting the only session closes the chat and removes the journal.
         evaluate(smoke, dt, "window.confirm = () => true")

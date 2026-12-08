@@ -181,6 +181,64 @@ async fn new_sessions_inherit_the_configured_default_preset() {
 }
 
 #[tokio::test]
+async fn session_exports_markdown() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::from("{}"),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().expect("id").to_owned();
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/v1/sessions/{id}/turns"),
+        Some("test-token"),
+        Body::from(json!({"prompt": "hi", "preset": "coding"}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // Query auth, so a plain browser download works without a bearer header.
+    let request = Request::builder()
+        .method("GET")
+        .uri(format!("/v1/sessions/{id}/export?token=test-token"))
+        .body(Body::empty())
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok()),
+        Some("text/markdown; charset=utf-8")
+    );
+    assert!(
+        response
+            .headers()
+            .get("content-disposition")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.contains(&format!("{id}.md"))),
+        "attachment filename"
+    );
+    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("body");
+    let markdown = String::from_utf8(body.to_vec()).expect("utf8");
+    assert!(markdown.starts_with("# Session"), "{markdown}");
+    assert!(markdown.contains("## User"), "{markdown}");
+    assert!(markdown.contains("hi"), "{markdown}");
+    assert!(markdown.contains("## Assistant"), "{markdown}");
+    assert!(markdown.contains("pong"), "{markdown}");
+}
+
+#[tokio::test]
 async fn session_delete_removes_the_journal() {
     let dir = tempfile::tempdir().expect("tempdir");
     let app = router(state(dir.path()));
