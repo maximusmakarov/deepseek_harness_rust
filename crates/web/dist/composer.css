@@ -512,6 +512,7 @@
 }
 
 .queue-dock-move,
+.queue-dock-edit,
 .queue-dock-remove {
   flex: none;
   display: inline-flex;
@@ -527,6 +528,7 @@
 }
 
 .queue-dock-move:hover,
+.queue-dock-edit:hover,
 .queue-dock-remove:hover {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
@@ -537,6 +539,7 @@
 }
 
 .queue-dock-move .icon,
+.queue-dock-edit .icon,
 .queue-dock-remove .icon {
   width: 12px;
   height: 12px;

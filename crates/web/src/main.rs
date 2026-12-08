@@ -5250,6 +5250,32 @@ fn App() -> impl IntoView {
                                             ><Icon name="chevron-down" /></button>
                                             <button
                                                 type="button"
+                                                class="queue-dock-edit"
+                                                title="Edit queued message"
+                                                on:click=move |_| {
+                                                    let mut taken = None;
+                                                    queue.update(|list| {
+                                                        if let Some(position) = list
+                                                            .iter()
+                                                            .position(|entry| entry.id == id)
+                                                        {
+                                                            taken = Some(list.remove(position));
+                                                        }
+                                                    });
+                                                    if let Some(entry) = taken {
+                                                        if let Some(session) = current.get_untracked() {
+                                                            save_draft(&session, &entry.text);
+                                                        }
+                                                        prompt.set(entry.text);
+                                                        preset.set(entry.preset);
+                                                        access.set(entry.access);
+                                                        attachments.set(entry.attachments);
+                                                        attachment_note.set(String::new());
+                                                    }
+                                                }
+                                            ><Icon name="edit" /></button>
+                                            <button
+                                                type="button"
                                                 class="queue-dock-remove"
                                                 title="Remove queued message"
                                                 on:click=move |_| {

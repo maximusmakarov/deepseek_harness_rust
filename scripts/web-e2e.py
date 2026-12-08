@@ -2745,6 +2745,33 @@ def run(args: argparse.Namespace) -> int:
             reordered.index("beta queued") < reordered.index("alpha queued"),
             reordered[:200],
         )
+        evaluate(
+            smoke,
+            dt,
+            "document.querySelectorAll('.queue-dock-item')[0]?.querySelector('.queue-dock-edit')?.click()",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "document.querySelector('textarea')?.value === 'beta queued' && document.querySelectorAll('.queue-dock-item').length === 1",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="edited queued message",
+        )
+        check("a queued message can be pulled back into the composer", True)
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const ta = document.querySelector('textarea');
+                const setter = Object.getOwnPropertyDescriptor(
+                    window.HTMLTextAreaElement.prototype, 'value').set;
+                setter.call(ta, '');
+                ta.dispatchEvent(new Event('input', {bubbles: true}));
+                return true;
+            })()""",
+        )
         evaluate(smoke, dt, "document.querySelector('.queue-dock-clear')?.click()")
         smoke.wait_until(
             lambda: evaluate(smoke, dt, "!document.querySelector('[data-testid=queue-dock]')"),
