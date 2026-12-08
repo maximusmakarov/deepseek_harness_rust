@@ -78,7 +78,7 @@
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
         "requestBody": {
           "required": true,
-          "content": {"application/json": {"schema": {"type": "object", "required": ["prompt"], "properties": {"prompt": {"type": "string"}, "preset": {"type": "string", "enum": ["plan", "coding", "question", "orchestration"], "description": "Role preset; plan/question/orchestration are read-only, coding keeps the server permission mode"}, "access": {"type": "string", "enum": ["read_only", "workspace_write", "danger_full"], "description": "Access level for this turn; danger_full requires the server to run with --danger, auto_review is not enabled"}}}}}
+          "content": {"application/json": {"schema": {"type": "object", "required": ["prompt"], "properties": {"prompt": {"type": "string"}, "preset": {"type": "string", "enum": ["plan", "coding", "question", "orchestration"], "description": "Role preset; plan/question/orchestration are read-only, coding keeps the server permission mode"}, "access": {"type": "string", "enum": ["read_only", "workspace_write", "danger_full"], "description": "Access level for this turn; danger_full is offered with a risk confirmation gate unless the server runs read-only; auto_review is not enabled"}, "attachments": {"type": "array", "maxItems": 5, "items": {"type": "object", "required": ["media_type", "data"], "properties": {"media_type": {"type": "string", "enum": ["image/png", "image/jpeg", "image/webp", "image/gif"]}, "data": {"type": "string", "description": "base64 image, <= 8 MiB"}}}}}}}}
         },
         "responses": {"200": {"description": "Turn accepted"}, "429": {"description": "Rate limited"}}
       }
