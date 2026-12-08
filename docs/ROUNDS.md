@@ -3876,3 +3876,29 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   дрейф в 31 хунке остаётся прежним и не в этом модуле).
 - Остаток долга записан в TECH-DEBT: composer, settings-секции, plugin-панели,
   слот-фреймы, `UiState`.
+
+## Раунд 228 — P3: слот-фреймы вынесены из `main.rs`
+
+- Второй срез долга `P3 UI: view-компоненты shell в main.rs`: новый
+  `crates/web/src/ui/slots.rs` (1156 строк), `main.rs` 6486 → **5346** строк.
+- Переехали: `ClientSlot`, `SlotAnchor`, `ChainInstance`, `UiState`;
+  token- и id-хелперы (`encode`, `token_hash`, `sanitize_id`, `frame_dom_id`,
+  `registry_token`, `slot_token`, `frame_for_token`); чтение кадрового
+  протокола (`field_of`, `number_of`, `read_anchor`, `read_strings`,
+  `read_slots`); ответы моста (`post_message`, `post_to_token`,
+  `post_action_result`, `post_config_snapshot`, `post_store_result`,
+  `store_*`); host-state (`host_wide`, `push_theme_all`, `push_host_state_all`);
+  `apply_frame_height`; компоненты `SlotFrame`, `NestedSeat`, `ChainHost`,
+  `SlotRegion`, `RegistryFrames`, `PanelRegion`; `apply_clients`,
+  `refresh_plugin_views`, `registry_order`, `child_slot_keys`,
+  `chain_candidates`.
+- Правило то же: только перемещение. Имена слотов, классы, `data-*`-атрибуты и
+  frame-токены не менялись; `main.rs` подключает модуль через `use ui::slots::*`,
+  `chat_node.rs` импортирует `UiState`/`SlotRegion`/`slot_token` из нового модуля.
+  Пришлось открыть `pub(crate)` поля `ClientSlot`/`SlotAnchor`/`ChainInstance`/
+  `UiState` (раньше они были видны всему крейту как приватные поля корневого
+  модуля) — это единственная правка видимости.
+- Проверки: web **59**, web-e2e **100/100** против пересобранного `dist`,
+  `cargo check --tests` без предупреждений; корневой `fmt` зелёный.
+- Остаток долга: composer, settings-секции, plugin-панели, `App`-цикл;
+  `UiState` пока в `slots.rs` (кандидат на отдельный `ui/state.rs`).
