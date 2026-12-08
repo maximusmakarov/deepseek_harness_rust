@@ -23,13 +23,14 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use base64::Engine as _;
 use dshr_agent::{
     Agent, AgentConfig, AgentObserver, ApprovalPolicy, ApprovalRequest, Approver, NullObserver,
     PermissionMode, SubagentRunner, SubagentTool, ToolCallInfo, TurnPreset,
 };
 use dshr_cordis::client::{FrameMode, FrameSpec, PageRuntime};
 use dshr_core::DshrError;
-use dshr_llm::{LlmProvider, Usage};
+use dshr_llm::{ContentBlock, LlmProvider, Usage};
 use dshr_sandbox::{NetworkMode, Sandbox, SandboxMode, SandboxPolicy};
 use dshr_session_jsonl::SessionStore;
 use dshr_tools::{BashTool, ToolOutcome, ToolRegistry, UserPrompt};
@@ -3231,6 +3232,12 @@ async fn get_session(
 }
 
 #[derive(Debug, Deserialize)]
+struct AttachmentRequest {
+    media_type: String,
+    data: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct TurnRequest {
     prompt: String,
     /// Slash-selected role preset; absent keeps the legacy behavior.
@@ -3239,6 +3246,9 @@ struct TurnRequest {
     /// Access level selected in the composer; cannot exceed the server mode.
     #[serde(default)]
     access: Option<String>,
+    /// Inline images; text-only turns leave this empty.
+    #[serde(default)]
+    attachments: Vec<AttachmentRequest>,
 }
 
 /// A full-access turn needs a bash tool whose sandbox is actually DangerFull;
@@ -3366,8 +3376,23 @@ async fn start_turn(
     Json(body): Json<TurnRequest>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&state, &headers, None)?;
-    if body.prompt.trim().is_empty() {
+    if body.prompt.trim().is_empty() && body.attachments.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
+    }
+    if body.attachments.len() > 5 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    for attachment in &body.attachments {
+        if !matches!(
+            attachment.media_type.as_str(),
+            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+        ) || attachment.data.len() > 8 * 1024 * 1024
+            || base64::engine::general_purpose::STANDARD
+                .decode(&attachment.data)
+                .is_err()
+        {
+            return Err(StatusCode::BAD_REQUEST);
+        }
     }
     let preset_given = body.preset.is_some();
     let access_given = body.access.is_some();
@@ -3408,7 +3433,11 @@ async fn start_turn(
         let store = Arc::clone(&state.store);
         let title_state = state.clone();
         let title_session = id.clone();
-        let title_prompt = body.prompt.clone();
+        let title_prompt = if body.prompt.trim().is_empty() {
+            "Image attachment".to_owned()
+        } else {
+            body.prompt.clone()
+        };
         tokio::spawn(async move {
             if let Ok(Some(title)) =
                 dshr_agent::generate_title(title_provider.as_ref(), &title_prompt).await
@@ -3491,6 +3520,15 @@ async fn start_turn(
         policy,
         agent_config,
     );
+    let mut content = vec![ContentBlock::text(body.prompt.clone())];
+    content.extend(
+        body.attachments
+            .into_iter()
+            .map(|attachment| ContentBlock::Image {
+                media_type: attachment.media_type,
+                data: attachment.data,
+            }),
+    );
     let live_model = provider.model().to_owned();
 
     let session_id = id.clone();
@@ -3519,7 +3557,9 @@ async fn start_turn(
             questions: Arc::clone(&runtime.questions),
             counter: Arc::clone(&runtime.question_counter),
         };
-        let result = agent.run_turn(&body.prompt, cancel, &observer).await;
+        let result = agent
+            .run_turn_with_content(content, cancel, &observer)
+            .await;
         match result {
             Ok(report) => {
                 let _ = tx.send(ServerEvent::Done {

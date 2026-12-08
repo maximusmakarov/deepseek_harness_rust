@@ -2245,6 +2245,70 @@ fn ChatTurnTail(turn: usize, seq: usize, message_id: String) -> impl IntoView {
     }
 }
 
+#[derive(Clone, PartialEq)]
+struct UiAttachment {
+    id: u32,
+    name: String,
+    media_type: String,
+    data: String,
+    preview: String,
+}
+
+fn read_image_files(
+    files: web_sys::FileList,
+    attachments: RwSignal<Vec<UiAttachment>>,
+    next_id: RwSignal<u32>,
+) {
+    for index in 0..files.length() {
+        let Some(file) = files.get(index) else {
+            continue;
+        };
+        if !file.type_().starts_with("image/") || file.size() > 8.0 * 1024.0 * 1024.0 {
+            continue;
+        }
+        if attachments.get_untracked().len() >= 5 {
+            break;
+        }
+        let Ok(reader) = web_sys::FileReader::new() else {
+            continue;
+        };
+        let reader_for_load = reader.clone();
+        let name = file.name();
+        let onload = Closure::once_into_js(move |_event: web_sys::Event| {
+            let Ok(result) = reader_for_load.result() else {
+                return;
+            };
+            let Some(url) = result.as_string() else {
+                return;
+            };
+            let Some((prefix, data)) = url.split_once(',') else {
+                return;
+            };
+            let media_type = prefix
+                .trim_start_matches("data:")
+                .split(';')
+                .next()
+                .unwrap_or("image/png")
+                .to_owned();
+            let data = data.to_owned();
+            let preview = url;
+            let id = next_id.get_untracked();
+            next_id.set(id + 1);
+            attachments.update(|list| {
+                list.push(UiAttachment {
+                    id,
+                    name,
+                    media_type,
+                    data,
+                    preview,
+                });
+            });
+        });
+        reader.set_onload(Some(onload.unchecked_ref()));
+        let _ = reader.read_as_data_url(&file);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PresetOption {
     key: &'static str,
@@ -2444,6 +2508,8 @@ fn App() -> impl IntoView {
     let active_model = RwSignal::new(ActiveModel::default());
     let current = RwSignal::new(None::<String>);
     let prompt = RwSignal::new(String::new());
+    let attachments = RwSignal::new(Vec::<UiAttachment>::new());
+    let attachment_next_id = RwSignal::new(0u32);
     let preset = RwSignal::new(initial_preset());
     let access = RwSignal::new(initial_access());
     let server_access = RwSignal::new(String::from("workspace_write"));
@@ -3018,7 +3084,16 @@ fn App() -> impl IntoView {
         let token_value = token.get_untracked();
         let preset_value = preset.get_untracked();
         let access_value = access.get_untracked();
+        let attachment_values: Vec<serde_json::Value> = attachments
+            .get_untracked()
+            .into_iter()
+            .map(|attachment| serde_json::json!({
+                "media_type": attachment.media_type,
+                "data": attachment.data,
+            }))
+            .collect();
         prompt.set(String::new());
+        attachments.set(Vec::new());
         nodes.update(|items| {
             let turn = items.iter().filter(|node| node.kind == "user").count() + 1;
             let seq = items.len();
@@ -3046,6 +3121,7 @@ fn App() -> impl IntoView {
                     "prompt": value,
                     "preset": preset_value,
                     "access": access_value,
+                    "attachments": attachment_values,
                 }),
             )
             .await;
@@ -3819,10 +3895,21 @@ fn App() -> impl IntoView {
                         }
                     />
                 </div>
-                <form on:submit=move |event| {
-                    event.prevent_default();
-                    send();
-                }>
+                <form
+                    on:submit=move |event| {
+                        event.prevent_default();
+                        send();
+                    }
+                    on:dragover=move |event: web_sys::DragEvent| {
+                        event.prevent_default();
+                    }
+                    on:drop=move |event: web_sys::DragEvent| {
+                        event.prevent_default();
+                        if let Some(files) = event.data_transfer().and_then(|data| data.files()) {
+                            read_image_files(files, attachments, attachment_next_id);
+                        }
+                    }
+                >
                     {move || show_preset_menu().then(|| view! {
                         <div class="preset-menu" role="listbox" aria-label="Mode">
                             <div class="preset-menu-head">
@@ -3944,6 +4031,28 @@ fn App() -> impl IntoView {
                             <p class="access-note">
                                 "Plan, Question and Orchestration run read-only; this level applies to Coding and delegated workers."
                             </p>
+                        </div>
+                    })}
+                    {move || (!attachments.get().is_empty()).then(|| view! {
+                        <div class="attachment-strip">
+                            <For
+                                each=move || attachments.get()
+                                key=|attachment| attachment.id
+                                children=move |attachment| {
+                                    let id = attachment.id;
+                                    let name = attachment.name.clone();
+                                    view! {
+                                        <div class="attachment-thumb" title=name.clone()>
+                                            <img src=attachment.preview alt=name.clone() />
+                                            <button
+                                                type="button"
+                                                title="Remove attachment"
+                                                on:click=move |_| attachments.update(|list| list.retain(|item| item.id != id))
+                                            ><Icon name="x" /></button>
+                                        </div>
+                                    }
+                                }
+                            />
                         </div>
                     })}
                     <textarea
@@ -4071,6 +4180,25 @@ fn App() -> impl IntoView {
                                 }).collect_view()}
                             </select>
                         })}
+                        <label class="attach-button" title="Attach image">
+                            <Icon name="paperclip" />
+                            <input
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                on:change=move |event: web_sys::Event| {
+                                    if let Some(input) = event
+                                        .target()
+                                        .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
+                                    {
+                                        if let Some(files) = input.files() {
+                                            read_image_files(files, attachments, attachment_next_id);
+                                        }
+                                        input.set_value("");
+                                    }
+                                }
+                            />
+                        </label>
                         <button
                             type="button"
                             class="preset-chip"

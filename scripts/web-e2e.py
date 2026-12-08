@@ -305,6 +305,32 @@ def run(args: argparse.Namespace) -> int:
             smoke,
             dt,
             """(() => {
+                const input = document.querySelector(".attach-button input[type=file]");
+                const png = atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z1ioAAAAASUVORK5CYII=");
+                const bytes = Uint8Array.from(png, c => c.charCodeAt(0));
+                const file = new File([bytes], "pixel.png", {type: "image/png"});
+                const transfer = new DataTransfer();
+                transfer.items.add(file);
+                input.files = transfer.files;
+                input.dispatchEvent(new Event("change", {bubbles: true}));
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.attachment-thumb img')"),
+            timeout=STEP_TIMEOUT,
+            label="image attachment preview",
+        )
+        check("composer previews an image attachment", True)
+        evaluate(smoke, dt, "document.querySelector('.attachment-thumb button').click()")
+        check(
+            "attachment can be removed before sending",
+            evaluate(smoke, dt, "!document.querySelector('.attachment-thumb')") is True,
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
                 const area = document.querySelector('form textarea');
                 const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
                 setter.call(area, '/');

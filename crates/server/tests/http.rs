@@ -1411,3 +1411,64 @@ async fn session_permission_round_trips_and_validates() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn image_attachments_reach_the_session_and_are_validated() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/v1/sessions",
+        Some("test-token"),
+        Body::from("{}"),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().expect("id").to_owned();
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z1ioAAAAASUVORK5CYII=";
+
+    let (status, accepted) = call(
+        &app,
+        "POST",
+        &format!("/v1/sessions/{id}/turns"),
+        Some("test-token"),
+        Body::from(
+            json!({
+                "prompt": "what is this?",
+                "attachments": [{"media_type": "image/png", "data": png}],
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (_, session) = call(
+        &app,
+        "GET",
+        &format!("/v1/sessions/{id}"),
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert!(
+        session["messages"].to_string().contains("\"image\""),
+        "{session}"
+    );
+
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/v1/sessions/{id}/turns"),
+        Some("test-token"),
+        Body::from(
+            json!({
+                "prompt": "bad",
+                "attachments": [{"media_type": "text/plain", "data": "aGk="}],
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

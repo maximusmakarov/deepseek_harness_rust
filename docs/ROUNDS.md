@@ -3209,3 +3209,17 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   фиксирует текущие значения.
 - Проверки: server http **32/32** (+permission round-trip), web 40, e2e 53/53,
   clippy/fmt; OpenAPI/API docs обновлены.
+
+## Раунд 188 — image attachments и permission persistence (08.12.2026)
+
+- `POST /v1/sessions/{id}/turns` принимает до 5 inline-изображений
+  PNG/JPEG/WebP/GIF (до 8 МиБ каждое); agent получает их как
+  `ContentBlock::Image`, текст может быть пустым.
+- Composer: paperclip + hidden file input, drag&drop, preview-полоса,
+  удаление; отправка очищает вложения. Server валидирует media type/base64 и
+  отклоняет неизвестные/огромные файлы.
+- `GET/PUT /v1/sessions/{id}/permission` сохраняет preset/access в runtime
+  сессии; turn без явных полей наследует их. UI загружает значения при
+  открытии сессии и сохраняет при каждом выборе/подтверждении Full access.
+- Проверки: server http **33/33** (+image +permission), web 40, e2e **55/55**
+  (+attachment preview/remove), clippy/fmt; OpenAPI/API обновлены.
