@@ -11,11 +11,12 @@ use ui::events::*;
 use ui::health::*;
 use ui::modes::*;
 use ui::plugins::PackageCard;
+use ui::sidebar::session_list;
 use ui::state::UiState;
 use ui::net::*;
 use ui::slots::*;
 use ui::icons::Icon;
-use ui::layout::{scroll_messages_to_bottom, session_day};
+use ui::layout::scroll_messages_to_bottom;
 
 use leptos::prelude::*;
 use serde_json::Value;
@@ -1837,75 +1838,15 @@ fn App() -> impl IntoView {
                         <p class="sidebar-empty">"No matching sessions"</p>
                     })
                 }}
-                <For
-                    each=move || {
-                        let mut groups = Vec::new();
-                        let mut previous = String::new();
-                        for session in visible_sessions.get() {
-                            let day = session_day(&session.created_at);
-                            let header = (day != previous).then(|| day.clone());
-                            previous = day;
-                            groups.push((header, session));
-                        }
-                        groups
-                    }
-                    // The title is part of the key: renaming a session must
-                    // re-render the row (For reuses children by key).
-                    key=|(_, session)| (session.id.clone(), session.title.clone())
-                    children=move |(header, session)| {
-                        let id = session.id.clone();
-                        let occurrence = session.id.clone();
-                        let title = session
-                            .title
-                            .clone()
-                            .filter(|title| !title.trim().is_empty())
-                            .unwrap_or_else(|| session.id[..session.id.len().min(8)].to_owned());
-                        let meta = format!("{} · {} turns", session.model, session.turns);
-                        let rename_id = id.clone();
-                        let rename_title = title.clone();
-                        let delete_id = id.clone();
-                        let active = current.get().as_deref() == Some(session.id.as_str());
-                        let context = serde_json::json!({ "session": session.id }).to_string();
-                        view! {
-                            {header.map(|day| view! { <div class="session-group">{day}</div> })}
-                            <div class="session-row">
-                                <button
-                                    class="session"
-                                    class:active=active
-                                    on:click=move |_| open_session(id.clone())
-                                >
-                                    <span class="session-title">{title}</span>
-                                    <span class="session-meta">{meta}</span>
-                                </button>
-                                <button
-                                    class="session-rename"
-                                    title="Rename session"
-                                    on:click=move |_| rename_session(rename_id.clone(), rename_title.clone())
-                                ><Icon name="edit" /></button>
-                                <button
-                                    class="session-delete"
-                                    title="Delete session"
-                                    on:click=move |_| delete_session(delete_id.clone())
-                                ><Icon name="trash" /></button>
-                                {move || {
-                                    let owner = if wide_layout.get() {
-                                        "{\"wide\":true}"
-                                    } else {
-                                        "{\"wide\":false}"
-                                    };
-                                    view! {
-                                        <SlotRegion
-                                            region="sidebar.session.action"
-                                            occurrence=occurrence.clone()
-                                            context=context.clone()
-                                            owner_props=owner.to_string()
-                                        />
-                                    }
-                                }}
-                            </div>
-                        }
-                    }
-                />
+                {session_list(
+                    visible_sessions,
+                    sessions,
+                    current,
+                    wide_layout,
+                    open_session,
+                    rename_session,
+                    delete_session,
+                )}
                 </div>
                 <SlotRegion region="sidebar.footer" />
                 <div class="sidebar-actions">

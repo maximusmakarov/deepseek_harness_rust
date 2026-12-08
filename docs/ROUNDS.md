@@ -3990,3 +3990,22 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   cordis 45, manager 10, server 11, skills 8, smoke 99/99, fmt/clippy.
 - Остаток C5.6: legacy-импорт `settings.yaml`, генерация страниц форм,
   миграции схем.
+
+## Раунд 233 — P3: список сессий вынесен из `App` в `ui/sidebar.rs`
+
+- Начало разбиения `view!`-дерева `App`: `main.rs` 3806 → **3747** строк,
+  новый `crates/web/src/ui/sidebar.rs` (97 строк).
+- Вынесен блок `<For>` со списком сессий: группировка по дням, строка сессии,
+  кнопки rename/delete, слот `sidebar.session.action` с `owner_props`
+  `{wide:true|false}`. Классы, ключи (`(id, title)`, чтобы rename
+  перерисовывал строку) и occurrence'ы не менялись.
+- Приём, который снял прошлую сложность: список — **обычная функция**
+  `session_list(visible, sessions, current, wide, open, rename, delete) ->
+  impl IntoView`, а не `#[component]`. Замыкания `open_session`/
+  `rename_session`/`delete_session` захватывают только сигналы, поэтому они
+  `Copy`; понадобились лишь бounds `Copy + Send + Sync + 'static` — конверсия в
+  `Callback` не нужна. Вызов в `view!` — выражение `{session_list(...)}`.
+- Проверки: web **59**, web-e2e **100/100** против пересобранного `dist`,
+  `cargo check` без предупреждений, корневой fmt зелёный.
+- Остаток: шапка/поиск/действия сайдбара, чат-скролл, composer, settings- и
+  plugin-диалоги.
