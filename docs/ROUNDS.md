@@ -2938,3 +2938,18 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Проверки: web 40, server http 28 (settings.css), web-e2e 35/35, fmt/clippy;
   `dist` пересобран. Остаток Phase 5: Appearance/General-секции и более
   точные DSH-карточки; Phase 4 composer/approval и Phase 3 stats/hero.
+
+## Раунд 167 — UI parity A: approval, hero, Appearance, Enter-to-send (08.12.2026)
+
+- Composer: Enter отправляет сообщение, Shift+Enter оставляет перенос строки;
+  IME-композиция не отправляет. Это поведение reference input bar при
+  сохранённом native textarea.
+- Approval/question: собственные `approval-dialog`/`question-dialog` с
+  DSH-подобной карточкой, backdrop, primary Allow и ghost Deny.
+- Chat: пустой transcript показывает hero «What can I help you with?»;
+  e2e проверяет его появление.
+- Settings: добавлена секция Appearance с переключением Dark/Light,
+  использующая тот же `apply_theme`, что и sidebar.
+- Проверки: web 40, web-e2e **36/36** (+hero), fmt/clippy/wasm-check;
+  `dist` пересобран. Остаток Phase 3: reasoning-вид, stats/turn navigator;
+  Phase 4: model picker/context meter; Phase 5: точные DSH-карточки секций.

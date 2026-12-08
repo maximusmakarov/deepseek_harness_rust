@@ -3619,6 +3619,12 @@ fn App() -> impl IntoView {
                         <SlotRegion region="conversation.header" />
                     </div>
                     <div id="messages">
+                    {move || current.get().is_none().then(|| view! {
+                        <div class="empty-hero">
+                            <h2>"What can I help you with?"</h2>
+                            <p>"Ask anything, or start a new session from the sidebar."</p>
+                        </div>
+                    })}
                     <SlotRegion
                         region="chat.flow"
                         occurrence="flow".to_string()
@@ -3647,6 +3653,15 @@ fn App() -> impl IntoView {
                         placeholder="Ask dshr…"
                         prop:value=move || prompt.get()
                         on:input=move |event| prompt.set(event_target_value(&event))
+                        on:keydown=move |event: web_sys::KeyboardEvent| {
+                            if event.key() == "Enter"
+                                && !event.shift_key()
+                                && !event.is_composing()
+                            {
+                                event.prevent_default();
+                                send();
+                            }
+                        }
                     ></textarea>
                     <div class="row">
                         <button type="submit" prop:disabled=move || busy.get()>"Send"</button>
@@ -3692,6 +3707,10 @@ fn App() -> impl IntoView {
                             on:click=move |_| { settings_tab.set("connection".into()); load_server(); }
                         >"Connection"</button>
                         <button
+                            class:active=move || settings_tab.get() == "appearance"
+                            on:click=move |_| settings_tab.set("appearance".into())
+                        >"Appearance"</button>
+                        <button
                             class:active=move || settings_tab.get() == "models"
                             on:click=move |_| settings_tab.set("models".into())
                         >"Models"</button>
@@ -3725,6 +3744,30 @@ fn App() -> impl IntoView {
                                 <p class="tool">"API key, провайдер и сервер задаются на одном экране Settings десктопа (Sign in with DeepSeek, desktop.env / desktop-server.json). Веб-UI показывает состояние подключения."</p>
                                 <div class="row">
                                     <button on:click=move |_| load_server()>"Refresh"</button>
+                                </div>
+                            </div>
+                        })}
+                        {move || (settings_tab.get() == "appearance").then(|| view! {
+                            <div class="settings-section">
+                                <h4>"Appearance"</h4>
+                                <p class="tool">"The shell follows the same light and dark palettes as DeepSeek Harness."</p>
+                                <div class="row">
+                                    <button
+                                        class:active=move || theme.get() == "dark"
+                                        on:click=move |_| {
+                                            theme.set("dark".into());
+                                            apply_theme("dark".into());
+                                            broadcast_host_state();
+                                        }
+                                    >"Dark"</button>
+                                    <button
+                                        class:active=move || theme.get() == "light"
+                                        on:click=move |_| {
+                                            theme.set("light".into());
+                                            apply_theme("light".into());
+                                            broadcast_host_state();
+                                        }
+                                    >"Light"</button>
                                 </div>
                             </div>
                         })}
@@ -3948,7 +3991,7 @@ fn App() -> impl IntoView {
             error=panel_error
         />
         {move || question.get().map(|info| view! {
-            <dialog open>
+            <dialog open class="question-dialog">
                 <h3>"Question"</h3>
                 <p>{info.question.clone()}</p>
                 <div class="row">
@@ -3976,13 +4019,13 @@ fn App() -> impl IntoView {
         {move || approval.get().map(|info| {
             let context = serde_json::json!({ "id": info.id }).to_string();
             view! {
-            <dialog open>
+            <dialog open class="approval-dialog">
                 <h3>"Approval required"</h3>
                 <p>{format!("{}: {}", info.tool, info.summary)}</p>
                 <p>{info.reason}</p>
                 <SlotRegion region="approval.detail" context=context />
                 <div class="row">
-                    <button on:click=move |_| resolve(true)>"Allow"</button>
+                    <button class="primary" on:click=move |_| resolve(true)>"Allow"</button>
                     <button on:click=move |_| resolve(false)>"Deny"</button>
                 </div>
             </dialog>

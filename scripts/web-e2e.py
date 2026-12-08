@@ -276,6 +276,10 @@ def run(args: argparse.Namespace) -> int:
             smoke.wait_until(composer_ready, timeout=LOAD_TIMEOUT, label="web ui loaded")
         check("web ui renders the chat composer", True)
         check(
+            "empty conversation shows the hero",
+            evaluate(smoke, dt, "!!document.querySelector('.empty-hero')") is True,
+        )
+        check(
             "official DSH tokens are loaded",
             evaluate(
                 smoke,

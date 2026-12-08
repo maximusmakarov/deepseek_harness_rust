@@ -270,3 +270,90 @@
   padding: 0;
   background: transparent;
 }
+
+/* Approval and question prompts share the settings surface and use the same
+   primary/ghost actions as the composer. */
+dialog.approval-dialog,
+dialog.question-dialog {
+  width: min(560px, 92vw);
+  padding: 18px 20px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 28%);
+}
+
+dialog.approval-dialog::backdrop,
+dialog.question-dialog::backdrop {
+  background: var(--dsw-alias-bg-mask-1);
+}
+
+dialog.approval-dialog h3,
+dialog.question-dialog h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+dialog.approval-dialog p,
+dialog.question-dialog p {
+  margin: 6px 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+dialog.approval-dialog .row,
+dialog.question-dialog .row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+dialog.approval-dialog button,
+dialog.question-dialog button {
+  padding: 7px 14px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+}
+
+dialog.approval-dialog button.primary {
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-inverted);
+}
+
+dialog.approval-dialog button:hover,
+dialog.question-dialog button:hover {
+  filter: brightness(1.08);
+}
+
+/* Empty conversation hero: the transcript column stays centered before the
+   first session exists. */
+.empty-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 45vh;
+  color: var(--dsw-alias-label-tertiary);
+  text-align: center;
+}
+
+.empty-hero h2 {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.empty-hero p {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}

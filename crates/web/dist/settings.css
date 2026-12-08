@@ -146,3 +146,14 @@ dialog.settings-dialog .settings-body > div > .row {
   gap: 8px;
   margin-top: 10px;
 }
+
+.settings-section h4 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.settings-section .row button.active {
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-inverted);
+}
