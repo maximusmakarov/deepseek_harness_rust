@@ -48,8 +48,10 @@
 | Approval | `ui-approval` | модалка/строка в текущем shell | стиль/фокус/keyboard | 4 |
 | Question | `ui-user-questions` | текущий question UI | стиль/фокус | 4 |
 | Settings shell | `ui-settings`/`settings-shell` | `dialog.settings-dialog` | нет официального overlay/nav/cards | 5 |
+| Account | `settings-account` (cloud balance/sign-in) | секция Account с локальной идентичностью: home/workspace/profile/version/license/permission (раунд 193) | облачного аккаунта у dshr нет — отличие задокументировано, не долг | 7 |
+| General | `settings-general` (`ui-theme`) | тема + `ui.language` + credential-onboarding (раунд 193) | нет Enter-переключателя и desktop-канала | 7 |
 | Connection | `settings-general`/`settings-account` | текст статуса | нет формы server/token/status | 5 |
-| Appearance | `ui-theme` | кнопка Theme в header | нет секции theme/font size | 5 |
+| Appearance | `ui-theme` | theme переехал в General (раунд 193) | — | 7 |
 | Models | `ui-settings-models` | [models.rs](../crates/web/src/models.rs) | функционально близко, нужен новый shell | 5 |
 | Web search | `ui-settings-web-search` | простая форма | стилизация | 5 |
 | Plugins | `ui-plugin-manager`/`ui-plugin-market` | текст + переход в Plugins | не в скоупе паритета, только shell | 5 |

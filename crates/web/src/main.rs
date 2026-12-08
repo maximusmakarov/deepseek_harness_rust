@@ -155,6 +155,81 @@ struct HealthResponse {
     /// Highest access level the server was started with.
     #[serde(default)]
     permission_mode: Option<String>,
+    /// Local identity fields served for the Account section.
+    #[serde(default)]
+    home: String,
+    #[serde(default)]
+    workspace: String,
+    #[serde(default)]
+    profile: String,
+    #[serde(default)]
+    license: String,
+    #[serde(default)]
+    desktop: bool,
+    #[serde(default = "enabled_by_default")]
+    credential_onboarding: bool,
+}
+
+fn enabled_by_default() -> bool {
+    true
+}
+
+/// Client-side projection of the health handshake: everything the Account and
+/// General sections report without a second round-trip.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct AccountInfo {
+    version: String,
+    home: String,
+    workspace: String,
+    profile: String,
+    license: String,
+    desktop: bool,
+    credential_onboarding: bool,
+    permission_mode: String,
+}
+
+/// Applies one health reply to the shell signals. Both the startup handshake
+/// and the manual refresh go through here so the permission clamping and the
+/// Account projection cannot drift apart.
+fn apply_health(
+    health: HealthResponse,
+    version: RwSignal<String>,
+    lang: RwSignal<dshr_i18n::Lang>,
+    account: RwSignal<AccountInfo>,
+    server_access: RwSignal<String>,
+    access: RwSignal<String>,
+) {
+    version.set(health.version.clone());
+    if let Some(code) = &health.language {
+        lang.set(dshr_i18n::Lang::parse(code));
+    }
+    account.set(AccountInfo {
+        version: health.version,
+        home: health.home,
+        workspace: health.workspace,
+        profile: health.profile,
+        license: health.license,
+        desktop: health.desktop,
+        credential_onboarding: health.credential_onboarding,
+        permission_mode: health.permission_mode.clone().unwrap_or_default(),
+    });
+    if let Some(mode) = health.permission_mode {
+        server_access.set(mode.clone());
+        if !access_available(&mode, &access.get_untracked()) {
+            let fallback = if mode == "read_only" {
+                "read_only"
+            } else {
+                "workspace_write"
+            };
+            access.set(fallback.to_owned());
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct UiConfigResponse {
+    #[serde(default)]
+    language: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -2558,6 +2633,16 @@ fn preset_icon(key: &str) -> &'static str {
     }
 }
 
+/// Account rows show an em dash instead of an empty cell when the server has
+/// not reported a field (e.g. an older server without the identity handshake).
+fn or_dash(value: &str) -> String {
+    if value.trim().is_empty() {
+        "—".to_owned()
+    } else {
+        value.to_owned()
+    }
+}
+
 fn initial_preset() -> String {
     web_sys::window()
         .and_then(|window| window.local_storage().ok().flatten())
@@ -2868,6 +2953,11 @@ fn App() -> impl IntoView {
     // Labels mount before any fetch resolves, so Russian is the initial guess
     // and the first health reply corrects it. Mirrors `ui.language`'s default.
     let lang = RwSignal::new(dshr_i18n::Lang::Ru);
+    let account = RwSignal::new(AccountInfo::default());
+    // General settings: the select mirrors `ui.language`; empty means "not
+    // loaded yet" so the first render falls back to the lang signal.
+    let settings_language = RwSignal::new(String::new());
+    let settings_ui_status = RwSignal::new(String::new());
     let custom_frame = web_sys::window()
         .and_then(|window| window.location().search().ok())
         .is_some_and(|search| search.contains("frame=custom"))
@@ -2940,6 +3030,68 @@ fn App() -> impl IntoView {
         });
     };
     let settings_server = RwSignal::new(String::new());
+    let load_ui_config = move || {
+        let value = token.get_untracked();
+        spawn_local(async move {
+            match get_json::<UiConfigResponse>("/v1/config/ui", &value).await {
+                Ok(config) => {
+                    if !config.language.is_empty() {
+                        lang.set(dshr_i18n::Lang::parse(&config.language));
+                        settings_language.set(config.language.clone());
+                    }
+                    settings_ui_status.set(format!("language: {}", config.language));
+                }
+                Err(error) => settings_ui_status.set(format!("error: {error}")),
+            }
+        });
+    };
+    let save_language = move |language: String| {
+        let value = token.get_untracked();
+        let status = settings_ui_status;
+        spawn_local(async move {
+            let body = serde_json::json!({"language": language.clone()});
+            match post_json::<Value>("/v1/config/ui", &value, &body).await {
+                Ok(_) => {
+                    lang.set(dshr_i18n::Lang::parse(&language));
+                    settings_language.set(language.clone());
+                    status.set(format!("language saved: {language}"));
+                }
+                Err(error) => status.set(format!("error: {error}")),
+            }
+        });
+    };
+    let save_credential_onboarding = move |enabled: bool| {
+        let value = token.get_untracked();
+        let status = settings_ui_status;
+        spawn_local(async move {
+            match post_json::<Value>(
+                "/v1/config/ui",
+                &value,
+                &serde_json::json!({"credential_onboarding": enabled}),
+            )
+            .await
+            {
+                Ok(_) => {
+                    account.update(|info| info.credential_onboarding = enabled);
+                    status.set(format!(
+                        "credential onboarding: {}",
+                        if enabled { "on" } else { "off" }
+                    ));
+                }
+                Err(error) => status.set(format!("error: {error}")),
+            }
+        });
+    };
+    // The Account section is a read-only projection of the health handshake;
+    // a refresh re-reads the same fields the startup path got.
+    let load_account = move || {
+        let value = token.get_untracked();
+        spawn_local(async move {
+            if let Ok(health) = get_json::<HealthResponse>("/v1/health", &value).await {
+                apply_health(health, version, lang, account, server_access, access);
+            }
+        });
+    };
     let load_server = move || {
         let value = token.get_untracked();
         spawn_local(async move {
@@ -2989,6 +3141,8 @@ fn App() -> impl IntoView {
         let open_settings = settings_open;
         let load_s = load_search;
         let load_srv = load_server;
+        let load_acct = load_account;
+        let load_ui = load_ui_config;
         Effect::new(move |_| {
             let hash = web_sys::window()
                 .and_then(|window| window.location().hash().ok())
@@ -3000,6 +3154,8 @@ fn App() -> impl IntoView {
                 open_settings.set(true);
                 load_s();
                 load_srv();
+                load_acct();
+                load_ui();
             }
         });
     }
@@ -3063,21 +3219,7 @@ fn App() -> impl IntoView {
         let token_value = token.get_untracked();
         spawn_local(async move {
             if let Ok(health) = get_json::<HealthResponse>("/v1/health", &token_value).await {
-                version.set(health.version);
-                if let Some(code) = health.language {
-                    lang.set(dshr_i18n::Lang::parse(&code));
-                }
-                if let Some(mode) = health.permission_mode {
-                    server_access.set(mode.clone());
-                    if !access_available(&mode, &access.get_untracked()) {
-                        let fallback = if mode == "read_only" {
-                            "read_only"
-                        } else {
-                            "workspace_write"
-                        };
-                        access.set(fallback.to_owned());
-                    }
-                }
+                apply_health(health, version, lang, account, server_access, access);
             }
         });
     }
@@ -3094,21 +3236,7 @@ fn App() -> impl IntoView {
                     sessions.set(data.sessions);
                     broadcast_host_state();
                     if let Ok(health) = get_json::<HealthResponse>("/v1/health", &value).await {
-                        version.set(health.version);
-                        if let Some(code) = health.language {
-                            lang.set(dshr_i18n::Lang::parse(&code));
-                        }
-                        if let Some(mode) = health.permission_mode {
-                            server_access.set(mode.clone());
-                            if !access_available(&mode, &access.get_untracked()) {
-                                let fallback = if mode == "read_only" {
-                                    "read_only"
-                                } else {
-                                    "workspace_write"
-                                };
-                                access.set(fallback.to_owned());
-                            }
-                        }
+                        apply_health(health, version, lang, account, server_access, access);
                     }
                     if let Ok(data) =
                         get_json::<ProvidersResponse>("/v1/config/providers", &value).await
@@ -3977,6 +4105,8 @@ fn App() -> impl IntoView {
                         settings_open.set(true);
                         settings_tab.set("connection".into());
                         load_search();
+                        load_account();
+                        load_ui_config();
                     }><Icon name="settings" /><span>"Settings"</span></button>
                     <button on:click=move |_| {
                         let next = if theme.get_untracked() == "dark" { "light" } else { "dark" };
@@ -4692,13 +4822,17 @@ fn App() -> impl IntoView {
                 <div class="settings">
                     <nav class="settings-nav">
                         <button
+                            class:active=move || settings_tab.get() == "account"
+                            on:click=move |_| { settings_tab.set("account".into()); load_account(); }
+                        ><Icon name="user" /><span>"Account"</span></button>
+                        <button
+                            class:active=move || settings_tab.get() == "general"
+                            on:click=move |_| { settings_tab.set("general".into()); load_ui_config(); }
+                        ><Icon name="sun" /><span>"General"</span></button>
+                        <button
                             class:active=move || settings_tab.get() == "connection"
                             on:click=move |_| { settings_tab.set("connection".into()); load_server(); }
                         ><Icon name="link" /><span>"Connection"</span></button>
-                        <button
-                            class:active=move || settings_tab.get() == "appearance"
-                            on:click=move |_| settings_tab.set("appearance".into())
-                        ><Icon name="sun" /><span>"Appearance"</span></button>
                         <button
                             class:active=move || settings_tab.get() == "models"
                             on:click=move |_| settings_tab.set("models".into())
@@ -4714,6 +4848,52 @@ fn App() -> impl IntoView {
 
                     </nav>
                     <div class="settings-body">
+                        {move || (settings_tab.get() == "account").then(|| view! {
+                            <div class="settings-section">
+                                <h4>"Account"</h4>
+                                <p class="tool">
+                                    "dshr has no cloud account: this home is the local identity the server runs with. Provider credentials and sign-in live in Models or in the desktop Settings window."
+                                </p>
+                                <dl class="account-grid">
+                                    <div>
+                                        <dt>"Version"</dt>
+                                        <dd>{move || or_dash(&account.get().version)}</dd>
+                                    </div>
+                                    <div>
+                                        <dt>"Profile"</dt>
+                                        <dd>{move || or_dash(&account.get().profile)}</dd>
+                                    </div>
+                                    <div>
+                                        <dt>"Home"</dt>
+                                        <dd><code>{move || or_dash(&account.get().home)}</code></dd>
+                                    </div>
+                                    <div>
+                                        <dt>"Workspace"</dt>
+                                        <dd><code>{move || or_dash(&account.get().workspace)}</code></dd>
+                                    </div>
+                                    <div>
+                                        <dt>"Permission"</dt>
+                                        <dd>{move || access_label(&server_access.get())}</dd>
+                                    </div>
+                                    <div>
+                                        <dt>"License"</dt>
+                                        <dd>{move || or_dash(&account.get().license)}</dd>
+                                    </div>
+                                    <div>
+                                        <dt>"Desktop shell"</dt>
+                                        <dd>{move || if account.get().desktop { "yes" } else { "no" }}</dd>
+                                    </div>
+                                </dl>
+                                <p class="tool">
+                                    "File inspection and tool approvals stay inside the workspace above."
+                                </p>
+                                <div class="row">
+                                    <button on:click=move |_| load_account()>"Refresh"</button>
+                                    <button on:click=move |_| settings_tab.set("models".into())>"Open Models"</button>
+                                    <button on:click=move |_| { settings_tab.set("connection".into()); load_server(); }>"Open Connection"</button>
+                                </div>
+                            </div>
+                        })}
                         {move || (settings_tab.get() == "connection").then(|| view! {
                             <div>
                                 <p class="tool">"Loopback sessions authenticate automatically. For a remote server, open its URL with ?token=… or use the desktop attach settings."</p>
@@ -4724,28 +4904,66 @@ fn App() -> impl IntoView {
                                 </div>
                             </div>
                         })}
-                        {move || (settings_tab.get() == "appearance").then(|| view! {
+                        {move || (settings_tab.get() == "general").then(|| view! {
                             <div class="settings-section">
-                                <h4>"Appearance"</h4>
-                                <p class="tool">"The shell follows the same light and dark palettes as DeepSeek Harness."</p>
-                                <div class="row">
-                                    <button
-                                        class:active=move || theme.get() == "dark"
-                                        on:click=move |_| {
-                                            theme.set("dark".into());
-                                            apply_theme("dark".into());
-                                            broadcast_host_state();
-                                        }
-                                    >"Dark"</button>
-                                    <button
-                                        class:active=move || theme.get() == "light"
-                                        on:click=move |_| {
-                                            theme.set("light".into());
-                                            apply_theme("light".into());
-                                            broadcast_host_state();
-                                        }
-                                    >"Light"</button>
+                                <h4>"General"</h4>
+                                <p class="tool">
+                                    "Appearance and language apply immediately in this browser; ui.language is stored in config.yaml so every client of this home sees it."
+                                </p>
+                                <div class="settings-field">
+                                    <span class="settings-field-label">"Theme"</span>
+                                    <div class="row">
+                                        <button
+                                            class:active=move || theme.get() == "dark"
+                                            on:click=move |_| {
+                                                theme.set("dark".into());
+                                                apply_theme("dark".into());
+                                                broadcast_host_state();
+                                            }
+                                        >"Dark"</button>
+                                        <button
+                                            class:active=move || theme.get() == "light"
+                                            on:click=move |_| {
+                                                theme.set("light".into());
+                                                apply_theme("light".into());
+                                                broadcast_host_state();
+                                            }
+                                        >"Light"</button>
+                                    </div>
                                 </div>
+                                <div class="settings-field">
+                                    <label class="settings-field-label" for="settings-language">"Language"</label>
+                                    <select
+                                        id="settings-language"
+                                        prop:value=move || {
+                                            let value = settings_language.get();
+                                            if value.is_empty() {
+                                                lang.get().code().to_owned()
+                                            } else {
+                                                value
+                                            }
+                                        }
+                                        on:change=move |event| save_language(event_target_value(&event))
+                                    >
+                                        <option value="en">"English"</option>
+                                        <option value="ru">"Русский"</option>
+                                    </select>
+                                    <span class="tool">{move || settings_ui_status.get()}</span>
+                                </div>
+                                <div class="settings-field">
+                                    <span class="settings-field-label">"Credential onboarding"</span>
+                                    <button
+                                        type="button"
+                                        class="switch"
+                                        class:on=move || account.get().credential_onboarding
+                                        role="switch"
+                                        aria-checked=move || account.get().credential_onboarding.to_string()
+                                        title="Offer the first-run DeepSeek key step"
+                                        on:click=move |_| save_credential_onboarding(!account.get_untracked().credential_onboarding)
+                                    ><span class="switch-knob"></span></button>
+                                    <span class="tool">"Applies to the next page load."</span>
+                                </div>
+                                <p class="tool">"Enter sends, Shift+Enter inserts a newline."</p>
                             </div>
                         })}
                         {move || (settings_tab.get() == "models").then(|| view! {
@@ -5379,5 +5597,31 @@ mod dock_tests {
             ..ChatNode::placeholder(1)
         };
         assert!(current_todos(&[other]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::*;
+
+    #[test]
+    fn an_older_health_reply_still_projects_the_account_fields() {
+        let health: HealthResponse = serde_json::from_value(serde_json::json!({
+            "version": "0.1.0",
+            "permission_mode": "workspace_write"
+        }))
+        .expect("health");
+        assert_eq!(health.version, "0.1.0");
+        assert!(health.home.is_empty());
+        // Servers that predate the identity handshake keep onboarding on.
+        assert!(health.credential_onboarding);
+        assert!(!health.desktop);
+    }
+
+    #[test]
+    fn empty_account_cells_read_as_a_dash() {
+        assert_eq!(or_dash(""), "—");
+        assert_eq!(or_dash("   "), "—");
+        assert_eq!(or_dash("/Users/me/.dshr"), "/Users/me/.dshr");
     }
 }

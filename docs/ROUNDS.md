@@ -3267,3 +3267,23 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   **62/62** (+5: очередь держит follow-up, Send→Queue, отправка после
   завершения, turn'ы не смешиваются, plan dock), clippy/fmt; `dist` и binary
   пересобраны.
+
+## Раунд 193 — Settings Account и General (08.12.2026)
+
+- В Settings появились секции **Account** и **General** (Appearance переехал в
+  General): Account показывает локальную идентичность — version, profile, home,
+  workspace, permission, license, desktop-маркер, кнопки Open Models/Connection;
+  явно сказано, что облачного аккаунта у dshr нет.
+- `/v1/health` отдаёт `home`/`workspace`/`profile`/`license` и читает
+  `ui.language` из user-слоя на каждый запрос, поэтому смена языка применяется
+  без рестарта.
+- `GET/POST /v1/config/ui`: `{language, credential_onboarding}` с валидацией
+  (`en`/`ru`), записью user-слоя через temp+rename (0600) и live-применением.
+  General: тема, язык (Models перерисовывается сразу), переключатель
+  credential onboarding (применяется к следующей загрузке страницы).
+- Проверки: server http 33 (+identity-поля и live language), новый
+  `tests/ui_config.rs` 3 (round-trip, 400 на `fr`/пустое тело, 401), web **44**
+  (+2: проекция старого health-reply, em-dash), e2e **66/66** (+4: Account
+  home/workspace/version, General читает `en`, live переключение на `ru` и
+  обратно с записью в config.yaml), fmt/clippy; OpenAPI (`/v1/config/ui`)
+  и docs/API/SERVER обновлены; `dist` и binary пересобраны.

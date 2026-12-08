@@ -164,6 +164,18 @@ async fn health_reports_the_configured_language() {
     assert_eq!(body["desktop"], false, "{body}");
     assert_eq!(body["credential_onboarding"], true, "{body}");
     assert_eq!(body["permission_mode"], "danger_full", "{body}");
+    assert_eq!(body["license"], "MIT OR Apache-2.0", "{body}");
+    assert!(
+        body["home"].as_str().is_some_and(|home| !home.is_empty()),
+        "{body}"
+    );
+    assert!(
+        body["workspace"]
+            .as_str()
+            .is_some_and(|workspace| !workspace.is_empty()),
+        "{body}"
+    );
+    assert_eq!(body["profile"], "default", "{body}");
 
     std::fs::write(
         dir.path().join("config.yaml"),
@@ -172,9 +184,9 @@ async fn health_reports_the_configured_language() {
     .expect("seed config");
     let (_, body) = call(&app, "GET", "/v1/health", None, Body::empty()).await;
     assert_eq!(body["credential_onboarding"], false, "{body}");
-    // The language is fixed in ServerConfig at start; only the onboarding flag
-    // is read live from the user layer.
-    assert_eq!(body["language"], "ru", "{body}");
+    // The user layer wins over the startup snapshot: Settings can change the
+    // language without restarting the server.
+    assert_eq!(body["language"], "en", "{body}");
 }
 
 #[tokio::test]

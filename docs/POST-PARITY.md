@@ -14,8 +14,8 @@ e2e. Внешние блокеры (Apple Developer ID) не считаются 
 
 | № | Задача | Статус | DoD |
 |---|---|---|---|
-| P1.1 | **Settings: Account** | ⏳ | Секция повторяет место DSH-секции в nav, но честно про dshr: локальный профиль (home, версия, лицензия, активный профиль, CLI-launcher, desktop onboarding). Без облачного баланса/входа. Пустое состояние объясняет, почему account-модели DSH нет. |
-| P1.2 | **Settings: General** | ⏳ | Язык веб-UI (сейчас i18n покрывает Models и CLI/TUI), тема, Enter/Shift+Enter, поведение desktop-канала; строки — в `dshr-i18n`. |
+| P1.1 | **Settings: Account** | ✅ раунд 193 | Локальная идентичность: home, workspace, profile, версия, лицензия, permission, desktop-маркер; пустое состояние/текст объясняют, почему account-модели DSH нет. CLI-launcher остаётся в desktop-настройках. |
+| P1.2 | **Settings: General** | 🟡 раунд 193 | Сделаны тема, `ui.language` (live через `/v1/config/ui`) и credential-onboarding; остаются переключатель Enter/Shift+Enter и поведение desktop-канала. |
 | P1.3 | **Settings: Agent presets** | ⏳ | Список plan/coding/question/orchestration с prompt/доступом/моделью; редактирование поверх существующего `TurnPreset`, серверный API и валидация; значения по умолчанию не ломаются. |
 | P1.4 | **Плагины: версии и обновления** | ⏳ | В Plugins видны установленная версия (манифест), доступная версия и кнопка Update через `pluginManager`/npm-резолвер; ошибки сети не блокируют список. |
 | P1.5 | **Queue / plan docks** | ✅ раунд 192 | Очередь follow-up'ов во время turn'а (Send ↔ Queue, снятие, Clear, очистка при смене сессии) и панель `Plan` по последнему `todo`-вызову. Границы: очередь локальная, не durable; порядок/редактирование очереди — нет. |
@@ -31,7 +31,8 @@ e2e. Внешние блокеры (Apple Developer ID) не считаются 
 
 ## Порядок
 
-1. P1.1–P1.3 (settings) — общий каркас секций и i18n, затем P1.4.
+1. P1.1–P1.3 (settings): Account и General закрыты в раунде 193; следующий —
+   Agent presets, затем P1.4.
 2. P1.6 (auto review) — отдельный серверный срез с аудитом.
 3. P1.7 (файлы) — после стабилизации `ContentBlock`-контракта.
 4. P0.1 (updater) — независимо от P1; P0.2 — только при появлении учётных

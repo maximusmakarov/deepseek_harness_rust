@@ -260,9 +260,10 @@ docs/adr              001–041
 ## 9. Что дальше
 
 Текущий пост-паритетный backlog (P0/P1) — [POST-PARITY](docs/POST-PARITY.md):
-settings Account/General/Agent presets, версии/обновления плагинов, queue/plan
-docks (✅ раунд 192), auto review, PDF/произвольные вложения, desktop updater;
-notarization заблокирована отсутствием Apple Developer ID/сертификата.
+settings Account/General (✅ раунд 193) / Agent presets, версии/обновления
+плагинов, queue/plan docks (✅ раунд 192), auto review, PDF/произвольные
+вложения, desktop updater; notarization заблокирована отсутствием Apple
+Developer ID/сертификата.
 
 Закрыто в раунде 116: первый релиз `v0.1.0` и GHCR-tap — бутылки в GHCR, tap
 `maximusmakarov/homebrew-dshr`, `brew fetch` проверен

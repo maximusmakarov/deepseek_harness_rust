@@ -631,6 +631,7 @@ pub fn router(state: AppState) -> Router {
             "/v1/config/search",
             get(get_search_config).post(set_search_config),
         )
+        .route("/v1/config/ui", get(get_ui_config).post(set_ui_config))
         .route("/v1/config/providers", get(models_api::get_providers))
         .route("/v1/config/providers/events", get(provider_events_feed))
         .route(
@@ -1455,11 +1456,74 @@ async fn set_search_config(
     Ok(Json(json!({"ok": true})))
 }
 
+#[derive(Debug, Deserialize, Default)]
+struct UiConfigRequest {
+    language: Option<String>,
+    credential_onboarding: Option<bool>,
+}
+
+/// The General settings read `ui.*` from the user layer; the reply mirrors the
+/// same defaults the rest of the server applies.
+async fn get_ui_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&state, &headers, None)?;
+    let config = read_user_config(&state.config.home);
+    let ui = &config["ui"];
+    Ok(Json(json!({
+        "language": ui["language"].as_str().unwrap_or(&state.config.language),
+        "credential_onboarding": ui["credential_onboarding"].as_bool().unwrap_or(true),
+    })))
+}
+
+/// Writes one or both `ui.*` fields through the user layer. The language is a
+/// small closed set; the onboarding flag stays additive so older clients keep
+/// sending only the language.
+async fn set_ui_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<UiConfigRequest>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&state, &headers, None)?;
+    if body.language.is_none() && body.credential_onboarding.is_none() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let mut config = read_user_config(&state.config.home);
+    if !config.is_object() {
+        config = json!({});
+    }
+    let current = config["ui"]["language"]
+        .as_str()
+        .unwrap_or(&state.config.language)
+        .to_owned();
+    let ui = config
+        .as_object_mut()
+        .expect("object")
+        .entry("ui")
+        .or_insert_with(|| json!({}));
+    let ui = ui.as_object_mut().ok_or(StatusCode::BAD_REQUEST)?;
+    let mut language = current;
+    if let Some(value) = body.language {
+        let value = value.trim().to_ascii_lowercase();
+        if value != "en" && value != "ru" {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        ui.insert("language".into(), json!(value));
+        language = value;
+    }
+    if let Some(flag) = body.credential_onboarding {
+        ui.insert("credential_onboarding".into(), json!(flag));
+    }
+    write_user_config(&state.config.home, &config)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(json!({ "ok": true, "language": language })))
+}
+
 #[derive(Debug, Deserialize)]
 struct PluginInfoQuery {
     name: String,
 }
-
 async fn plugin_info(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -3115,13 +3179,24 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
     let credential_onboarding = config["ui"]["credential_onboarding"]
         .as_bool()
         .unwrap_or(true);
+    // Read `ui.language` live: Settings writes it without restarting the
+    // server, and the next handshake (or reload) must see the new value.
+    let language = config["ui"]["language"]
+        .as_str()
+        .unwrap_or(&state.config.language);
     Json(json!({
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION"),
-        "language": &state.config.language,
+        "language": language,
         "desktop": desktop,
         "credential_onboarding": credential_onboarding,
         "permission_mode": state.config.mode.key(),
+        // The Account section is the local identity of this dshr home; dshr has
+        // no cloud account, so these are the fields it can honestly report.
+        "home": state.config.home.display().to_string(),
+        "workspace": state.config.workspace.display().to_string(),
+        "profile": &state.config.profile,
+        "license": env!("CARGO_PKG_LICENSE"),
     }))
 }
 

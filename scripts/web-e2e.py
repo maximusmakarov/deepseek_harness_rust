@@ -829,6 +829,136 @@ def run(args: argparse.Namespace) -> int:
             label="settings dialog",
         )
         capture_screenshot(dt, args.screenshots, "03-settings")
+
+        # Account shows the local identity from the health handshake, and
+        # General writes ui.language through the user layer (live for Models).
+        health = json.loads(
+            urllib.request.urlopen(
+                urllib.request.Request(f"http://127.0.0.1:{serve_port}/v1/health")
+            ).read()
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const tab = [...document.querySelectorAll('.settings-nav button')]
+                    .find(b => b.textContent.trim() === 'Account');
+                if (!tab) return false;
+                tab.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.account-grid')"),
+            timeout=STEP_TIMEOUT,
+            label="account section",
+        )
+        account_text = evaluate(
+            smoke, dt, "document.querySelector('.account-grid')?.innerText || ''"
+        )
+        check(
+            "account shows the local home, workspace and version",
+            health.get("home") in account_text
+            and health.get("workspace") in account_text
+            and health.get("version") in account_text,
+            account_text,
+        )
+
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const tab = [...document.querySelectorAll('.settings-nav button')]
+                    .find(b => b.textContent.trim() === 'General');
+                if (!tab) return false;
+                tab.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('#settings-language')"),
+            timeout=STEP_TIMEOUT,
+            label="general section",
+        )
+        initial_language = evaluate(
+            smoke, dt, "document.querySelector('#settings-language')?.value || ''"
+        )
+        check("general reads the configured language", initial_language == "en", initial_language)
+
+        def config_has(fragment: str) -> bool:
+            try:
+                return fragment in (home / "config.yaml").read_text()
+            except OSError:
+                return False
+
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const select = document.querySelector('#settings-language');
+                select.value = 'ru';
+                select.dispatchEvent(new Event('change', {bubbles: true}));
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: config_has("language: ru"),
+            timeout=STEP_TIMEOUT,
+            label="language ru written",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const tab = [...document.querySelectorAll('.settings-nav button')]
+                    .find(b => b.textContent.trim() === 'Models');
+                tab.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "(() => { const section = document.querySelector('.models-section'); return !!section && /[\\u0400-\\u04FF]/.test(section.innerText); })()",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="models switched to russian",
+        )
+        check("language applies live to the Models tab", True)
+
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const tab = [...document.querySelectorAll('.settings-nav button')]
+                    .find(b => b.textContent.trim() === 'General');
+                tab.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('#settings-language')"),
+            timeout=STEP_TIMEOUT,
+            label="general reopened",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const select = document.querySelector('#settings-language');
+                select.value = 'en';
+                select.dispatchEvent(new Event('change', {bubbles: true}));
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: config_has("language: en"),
+            timeout=STEP_TIMEOUT,
+            label="language en written",
+        )
+        check("language switches back without a reload", True)
+
         evaluate(
             smoke,
             dt,
