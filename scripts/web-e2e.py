@@ -17,6 +17,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import base64
 import importlib.util
 import json
 import os
@@ -178,6 +179,16 @@ def evaluate(smoke, dt, expression: str, attempts: int = 8):
     raise TimeoutError(f"evaluate failed: {last}")
 
 
+def capture_screenshot(dt, directory: str | None, name: str) -> None:
+    """Write one PNG for manual visual review (no pixel gate)."""
+    if not directory:
+        return
+    folder = Path(directory)
+    folder.mkdir(parents=True, exist_ok=True)
+    data = dt.call("Page.captureScreenshot", {"format": "png"})["data"]
+    (folder / f"{name}.png").write_bytes(base64.b64decode(data))
+
+
 def run(args: argparse.Namespace) -> int:
     smoke = load_smoke()
     chrome = smoke.chrome_binary()
@@ -275,6 +286,7 @@ def run(args: argparse.Namespace) -> int:
             dt.call("Page.reload", {"ignoreCache": True})
             smoke.wait_until(composer_ready, timeout=LOAD_TIMEOUT, label="web ui loaded")
         check("web ui renders the chat composer", True)
+        capture_screenshot(dt, args.screenshots, "01-empty")
         check(
             "empty conversation shows the hero",
             evaluate(smoke, dt, "!!document.querySelector('.empty-hero')") is True,
@@ -454,6 +466,7 @@ def run(args: argparse.Namespace) -> int:
             label="streamed answer",
         )
         check("streamed answer is rendered", True)
+        capture_screenshot(dt, args.screenshots, "02-chat")
         check(
             "assistant answers render through markdown",
             evaluate(
@@ -519,6 +532,7 @@ def run(args: argparse.Namespace) -> int:
             timeout=STEP_TIMEOUT,
             label="settings dialog",
         )
+        capture_screenshot(dt, args.screenshots, "03-settings")
         evaluate(
             smoke,
             dt,
@@ -1740,6 +1754,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default=str(ROOT / "target" / "debug" / "dshr"))
     parser.add_argument("--keep", action="store_true", help="keep temp dirs for debugging")
+    parser.add_argument(
+        "--screenshots",
+        default=None,
+        help="directory for manual review PNGs (01-empty, 02-chat, 03-settings)",
+    )
     return run(parser.parse_args())
 
 

@@ -3010,3 +3010,15 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Проверки: web 40, web-e2e **40/40**, `dist` пересобран. Остаток: Phase 3
   stats/turn navigator (нужны usage-данные, которых пока нет в SessionResponse),
   Phase 4 context meter, Phase 6 visual regression/полировка/финальные гейты.
+
+## Раунд 173 — UI parity A: visual review screenshots (08.12.2026)
+
+- `scripts/web-e2e.py --screenshots DIR` снимает `01-empty`, `02-chat`,
+  `03-settings` через CDP `Page.captureScreenshot` после соответствующих
+  состояний. Это ручной visual review, не pixel-gate: динамические ID/время
+  не делают пиксельный diff стабильным.
+- Phase 6 начат; остались финальная полировка, полный `scripts/check.sh` и
+  обновление docs/скриншотов.
+- Проверки: web 40, web-e2e **40/40**, `dist` пересобран. Stats/turn navigator
+  и context meter остаются вне реализации: в `SessionResponse`/`Message` нет
+  usage-данных, а API по плану не меняем.

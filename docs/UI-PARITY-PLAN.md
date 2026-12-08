@@ -23,7 +23,7 @@ design tokens, shell-разметки и экранов в существующ�
 | 3. Чат/markdown | 🟡 markdown, tool diff, auto-follow, empty hero; reasoning/stats/turn navigator — далее |
 | 4. Composer/tools/approval | 🟡 composer card, Enter/Shift+Enter, model picker, approval/question styling; context meter — далее |
 | 5. Settings | ✅ overlay/nav/cards + Connection/Appearance/Models/Web search/Plugins в новом shell |
-| 6. Полировка | ⏳ |
+| 6. Полировка | 🟡 `--screenshots` для ручного visual review; финальные гейты — далее |
 
 ## 1. Границы
 
