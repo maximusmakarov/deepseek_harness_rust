@@ -223,6 +223,27 @@ fn show_settings(app: &tauri::AppHandle) -> tauri::Result<()> {
     };
     let local_mode = server.mode == "local";
     let account_auth = env.contains_key("DSH_DEEPSEEK_TOKEN");
+    let update = load_update_status(&home);
+    let update_channel = update.channel.clone();
+    let update_dot = if update.phase == "error" {
+        "credentialDotMissing"
+    } else {
+        "credentialDotConfigured"
+    };
+    let update_status = match &update.error_kind {
+        Some(kind) => format!("{} [{}]: {}", update.phase, kind, update.detail),
+        None => format!("{}: {}", update.phase, update.detail),
+    };
+    let update_stable = if update.channel == "stable" {
+        " selected"
+    } else {
+        ""
+    };
+    let update_beta = if update.channel == "beta" {
+        " selected"
+    } else {
+        ""
+    };
     let replace = |template: &str, pairs: &[(&str, String)]| {
         let mut out = template.to_owned();
         for (key, value) in pairs {
@@ -280,6 +301,11 @@ fn show_settings(app: &tauri::AppHandle) -> tauri::Result<()> {
                 "SERVER_ATTACH",
                 if local_mode { "" } else { " selected" }.to_owned(),
             ),
+            ("UPDATE_DOT", update_dot.to_owned()),
+            ("UPDATE_CHANNEL", escape_html(&update_channel)),
+            ("UPDATE_STATUS", escape_html(&update_status)),
+            ("UPDATE_STABLE", update_stable.to_owned()),
+            ("UPDATE_BETA", update_beta.to_owned()),
         ],
     );
     let url = data_url(&html)
@@ -586,6 +612,67 @@ fn save_settings_form(app: AppHandle, form: SettingsForm) -> Result<(), String> 
     app.restart();
 }
 
+/// Settings window: the current updater state (channel, phase, typed error).
+#[tauri::command]
+fn update_state() -> UpdateStatus {
+    load_update_status(&home_dir())
+}
+
+/// Settings window: save the Stable/Beta channel without restarting.
+#[tauri::command]
+fn save_update_channel_form(channel: String) -> Result<UpdateStatus, String> {
+    let home = home_dir();
+    let channel = match channel.as_str() {
+        "stable" => UpdateChannel::Stable,
+        "beta" => UpdateChannel::Beta,
+        other => return Err(format!("unknown update channel: {other}")),
+    };
+    save_update_channel(&home, channel)?;
+    Ok(stamp_update_status(
+        &home,
+        "idle",
+        None,
+        format!("Update channel: {channel:?}").to_lowercase(),
+    ))
+}
+
+/// Settings window: check GitHub Releases in the background, then hand the
+/// typed status back so the page can render network/disk/checksum failures.
+#[tauri::command]
+async fn update_check() -> UpdateStatus {
+    tauri::async_runtime::spawn_blocking(|| {
+        let home = home_dir();
+        let _ = check_with_status(&home);
+        load_update_status(&home)
+    })
+    .await
+    .unwrap_or_else(|_| load_update_status(&home_dir()))
+}
+
+#[tauri::command]
+async fn update_download() -> UpdateStatus {
+    tauri::async_runtime::spawn_blocking(|| {
+        let home = home_dir();
+        if let Ok(Some(release)) = check_with_status(&home) {
+            let _ = download_with_status(&home, &release);
+        }
+        load_update_status(&home)
+    })
+    .await
+    .unwrap_or_else(|_| load_update_status(&home_dir()))
+}
+
+#[tauri::command]
+async fn update_install() -> UpdateStatus {
+    tauri::async_runtime::spawn_blocking(|| {
+        let home = home_dir();
+        let _ = install_with_status(&home);
+        load_update_status(&home)
+    })
+    .await
+    .unwrap_or_else(|_| load_update_status(&home_dir()))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let folder = match folder_argument(&args) {
@@ -649,6 +736,11 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             recovery_action,
             save_settings_form,
+            update_state,
+            save_update_channel_form,
+            update_check,
+            update_download,
+            update_install,
             sign_in_deepseek,
             plugins_list,
             plugin_toggle,
@@ -1158,7 +1250,7 @@ fn build_tray(
             }
             "install-update" => {
                 let home = home_dir();
-                match install_downloaded_update(&home) {
+                match install_with_status(&home) {
                     Ok(bundle) => {
                         notify(
                             "dshr update installing",
@@ -1203,17 +1295,19 @@ fn build_tray(
             "channel:stable" => {
                 let home = home_dir();
                 if save_update_channel(&home, UpdateChannel::Stable).is_ok() {
+                    stamp_update_status(&home, "idle", None, "Update channel: stable");
                     notify("dshr", "Update channel: stable");
                 }
             }
             "channel:beta" => {
                 let home = home_dir();
                 if save_update_channel(&home, UpdateChannel::Beta).is_ok() {
+                    stamp_update_status(&home, "idle", None, "Update channel: beta");
                     notify("dshr", "Update channel: beta");
                 }
             }
             "updates" => {
-                std::thread::spawn(|| match check_for_updates(load_update_channel(&home_dir())) {
+                std::thread::spawn(|| match check_with_status(&home_dir()) {
                     Ok(Some(release)) => {
                         notify(
                             "dshr update available",
@@ -1228,8 +1322,8 @@ fn build_tray(
             "download-update" => {
                 std::thread::spawn(|| {
                     let home = home_dir();
-                    match check_for_updates(load_update_channel(&home)) {
-                        Ok(Some(release)) => match download_update(&home, &release) {
+                    match check_with_status(&home) {
+                        Ok(Some(release)) => match download_with_status(&home, &release) {
                             Ok(path) => {
                                 notify(
                                     "dshr update downloaded",
@@ -1596,6 +1690,215 @@ fn save_update_channel(home: &Path, channel: UpdateChannel) -> Result<(), String
         UpdateChannel::Beta => "beta",
     };
     std::fs::write(channel_path(home), format!("{value}\n")).map_err(|error| error.to_string())
+}
+
+/// Durable updater state read by the Settings window. `errorKind` is a small
+/// closed set (`network`, `disk`, `checksum`, `asset`, `install`, `other`) so
+/// the UI can tell "offline" from "no space" without parsing prose.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct UpdateStatus {
+    channel: String,
+    phase: String,
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    detail: String,
+    #[serde(default)]
+    error_kind: Option<String>,
+    #[serde(default)]
+    updated_at: String,
+}
+
+impl Default for UpdateStatus {
+    fn default() -> Self {
+        Self {
+            channel: "stable".to_owned(),
+            phase: "idle".to_owned(),
+            version: None,
+            detail: "Not checked yet".to_owned(),
+            error_kind: None,
+            updated_at: String::new(),
+        }
+    }
+}
+
+fn update_status_path(home: &Path) -> PathBuf {
+    home.join("desktop-update-state.json")
+}
+
+fn load_update_status(home: &Path) -> UpdateStatus {
+    let mut status = std::fs::read_to_string(update_status_path(home))
+        .ok()
+        .and_then(|text| serde_json::from_str::<UpdateStatus>(&text).ok())
+        .unwrap_or_default();
+    // The channel file is the source of truth (the tray writes it too).
+    status.channel = match load_update_channel(home) {
+        UpdateChannel::Stable => "stable".to_owned(),
+        UpdateChannel::Beta => "beta".to_owned(),
+    };
+    status
+}
+
+fn save_update_status(home: &Path, status: &UpdateStatus) -> Result<(), String> {
+    let encoded = serde_json::to_vec_pretty(status).map_err(|error| error.to_string())?;
+    std::fs::write(update_status_path(home), encoded).map_err(|error| error.to_string())
+}
+
+fn stamp_update_status(
+    home: &Path,
+    phase: &str,
+    version: Option<String>,
+    detail: impl Into<String>,
+) -> UpdateStatus {
+    let mut status = load_update_status(home);
+    status.phase = phase.to_owned();
+    status.version = version;
+    status.detail = detail.into();
+    status.error_kind = None;
+    status.updated_at = jiff::Timestamp::now().to_string();
+    let _ = save_update_status(home, &status);
+    status
+}
+
+fn fail_update_status(home: &Path, message: &str) -> UpdateStatus {
+    let mut status = load_update_status(home);
+    status.phase = "error".to_owned();
+    status.error_kind = Some(classify_update_error(message).to_owned());
+    status.detail = message.to_owned();
+    status.updated_at = jiff::Timestamp::now().to_string();
+    let _ = save_update_status(home, &status);
+    status
+}
+
+/// Maps updater failures onto the small set the Settings window renders.
+fn classify_update_error(message: &str) -> &'static str {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("checksum") {
+        "checksum"
+    } else if lower.contains("disk space") || lower.contains("no space") {
+        "disk"
+    } else if lower.contains("no macos zip")
+        || lower.contains("not listed in sha256sums")
+        || lower.contains("no downloaded .app")
+    {
+        "asset"
+    } else if lower.contains("curl")
+        || lower.contains("http")
+        || lower.contains("download failed")
+        || lower.contains("network")
+        || lower.contains("timed out")
+        || lower.contains("github api")
+    {
+        "network"
+    } else if lower.contains("install")
+        || lower.contains("app bundle")
+        || lower.contains("spawn updater")
+    {
+        "install"
+    } else {
+        "other"
+    }
+}
+
+/// Free bytes from `df -k` (the macOS column is 1024-byte blocks); used as a
+/// cheap preflight so a full disk becomes a typed error, not a truncated zip.
+fn available_disk_bytes(path: &Path) -> Option<u64> {
+    let output = Command::new("df").args(["-k"]).arg(path).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_df_available(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_df_available(text: &str) -> Option<u64> {
+    let line = text.lines().nth(1)?;
+    let available = line.split_whitespace().nth(3)?;
+    available.parse::<u64>().ok().map(|blocks| blocks * 1024)
+}
+
+const UPDATE_MIN_FREE_BYTES: u64 = 250 * 1024 * 1024;
+
+fn check_with_status(home: &Path) -> Result<Option<Release>, String> {
+    stamp_update_status(home, "checking", None, "Checking GitHub releases");
+    match check_for_updates(load_update_channel(home)) {
+        Ok(Some(release)) => {
+            stamp_update_status(
+                home,
+                "available",
+                Some(release.version.clone()),
+                format!("Update {} is available", release.version),
+            );
+            Ok(Some(release))
+        }
+        Ok(None) => {
+            stamp_update_status(
+                home,
+                "idle",
+                None,
+                format!("dshr {} is the latest version", env!("CARGO_PKG_VERSION")),
+            );
+            Ok(None)
+        }
+        Err(error) => {
+            fail_update_status(home, &error);
+            Err(error)
+        }
+    }
+}
+
+fn download_with_status(home: &Path, release: &Release) -> Result<PathBuf, String> {
+    if let Some(free) = available_disk_bytes(home)
+        && free < UPDATE_MIN_FREE_BYTES
+    {
+        let error = format!(
+            "disk space: only {} MiB free, need at least {} MiB",
+            free / (1024 * 1024),
+            UPDATE_MIN_FREE_BYTES / (1024 * 1024)
+        );
+        fail_update_status(home, &error);
+        return Err(error);
+    }
+    stamp_update_status(
+        home,
+        "downloading",
+        Some(release.version.clone()),
+        format!("Downloading {}", release.version),
+    );
+    match download_update(home, release) {
+        Ok(path) => {
+            stamp_update_status(
+                home,
+                "ready",
+                Some(release.version.clone()),
+                format!("Downloaded {} — ready to install", release.version),
+            );
+            Ok(path)
+        }
+        Err(error) => {
+            fail_update_status(home, &error);
+            Err(error)
+        }
+    }
+}
+
+fn install_with_status(home: &Path) -> Result<PathBuf, String> {
+    stamp_update_status(home, "installing", None, "Installing the downloaded update");
+    match install_downloaded_update(home) {
+        Ok(bundle) => {
+            stamp_update_status(
+                home,
+                "installing",
+                None,
+                format!("Replacing {} and restarting", bundle.display()),
+            );
+            Ok(bundle)
+        }
+        Err(error) => {
+            fail_update_status(home, &error);
+            Err(error)
+        }
+    }
 }
 
 fn fetch_latest_release(channel: UpdateChannel) -> Result<Release, String> {
@@ -2497,10 +2800,23 @@ mod server_settings_tests {
             "{{DEEPSEEK_DOT}}",
             "{{OPENAI_DOT}}",
             "{{SERVER_DOT}}",
+            "{{UPDATE_DOT}}",
+            "{{UPDATE_CHANNEL}}",
+            "{{UPDATE_STATUS}}",
         ] {
             assert!(template.contains(placeholder), "missing {placeholder}");
         }
         assert!(template.contains("rowCard") && template.contains("keyInput"));
+        for marker in [
+            "editor-updates",
+            "update-channel",
+            "update_check",
+            "update_download",
+            "update_install",
+            "describeUpdate",
+        ] {
+            assert!(template.contains(marker), "missing updates marker {marker}");
+        }
         assert!(include_str!("../ui/base.css").contains("--dsw-radius-xl: 20px"));
         assert!(include_str!("../ui/tokens.css").contains("--dsw-alias-label-primary"));
         assert!(include_str!("../ui/models.css").contains(".credentialDotConfigured"));
@@ -2672,6 +2988,65 @@ mod tests {
         assert!(text.contains("DSHR_HOME"), "{text}");
         assert!(text.contains("work"), "{text}");
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn classifies_update_failures_into_typed_kinds() {
+        assert_eq!(
+            classify_update_error("curl: (6) Could not resolve host"),
+            "network"
+        );
+        assert_eq!(
+            classify_update_error("GitHub API HTTP error: 503"),
+            "network"
+        );
+        assert_eq!(
+            classify_update_error("disk space: only 10 MiB free"),
+            "disk"
+        );
+        assert_eq!(
+            classify_update_error("checksum mismatch for x: expected a, got b"),
+            "checksum"
+        );
+        assert_eq!(
+            classify_update_error("release has no macOS zip asset"),
+            "asset"
+        );
+        assert_eq!(
+            classify_update_error("the app is not running from a .app bundle"),
+            "install"
+        );
+        assert_eq!(classify_update_error("something else"), "other");
+    }
+
+    #[test]
+    fn update_status_round_trips_and_follows_the_channel_file() {
+        let home =
+            std::env::temp_dir().join(format!("dshr-update-status-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&home).expect("home");
+        let status = fail_update_status(&home, "curl: (7) Failed to connect");
+        assert_eq!(status.phase, "error");
+        assert_eq!(status.error_kind.as_deref(), Some("network"));
+        assert!(!status.updated_at.is_empty());
+        assert_eq!(load_update_status(&home), status);
+
+        save_update_channel(&home, UpdateChannel::Beta).expect("channel");
+        let reloaded = load_update_status(&home);
+        assert_eq!(reloaded.channel, "beta");
+        assert_eq!(reloaded.phase, "error");
+
+        let idle = stamp_update_status(&home, "idle", None, "Up to date");
+        assert_eq!(idle.error_kind, None);
+        assert_eq!(load_update_status(&home).detail, "Up to date");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn parses_df_available_blocks() {
+        let text = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk1s1 100000 20000 80000 20% /\n";
+        assert_eq!(parse_df_available(text), Some(80000 * 1024));
+        assert_eq!(parse_df_available(""), None);
+        assert_eq!(parse_df_available("Filesystem\n/dev/disk1s1 nope"), None);
     }
 
     #[test]

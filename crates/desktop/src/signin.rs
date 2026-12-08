@@ -180,9 +180,6 @@ fn business_data(envelope: &serde_json::Value) -> Result<serde_json::Value, Stri
         .ok_or_else(|| "platform response has no biz_data".to_owned())
 }
 
-/// Runs the whole browser sign-in. `open` receives the authorize URL, the
-/// callback URL and the expected state (tests drive the callback from there).
-
 /// Browser sign-in with an explicit timeout and a cancellation predicate (the
 /// Settings window's "Cancel" button flips it).
 pub fn sign_in_with(

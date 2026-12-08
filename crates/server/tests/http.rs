@@ -192,6 +192,42 @@ async fn health_reports_the_configured_language() {
 }
 
 #[tokio::test]
+async fn desktop_update_reads_the_shell_state_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+    let (status, empty) = call(
+        &app,
+        "GET",
+        "/v1/desktop/update",
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert_eq!(empty["available"], false, "{empty}");
+    assert_eq!(empty["channel"], "stable", "{empty}");
+
+    std::fs::write(dir.path().join("desktop-update-channel"), "beta\n").expect("channel");
+    std::fs::write(
+        dir.path().join("desktop-update-state.json"),
+        r#"{"channel":"beta","phase":"ready","version":"1.2.3","detail":"Downloaded","errorKind":null}"#,
+    )
+    .expect("state");
+    let (_, state_json) = call(
+        &app,
+        "GET",
+        "/v1/desktop/update",
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(state_json["available"], true, "{state_json}");
+    assert_eq!(state_json["channel"], "beta", "{state_json}");
+    assert_eq!(state_json["status"]["phase"], "ready", "{state_json}");
+    assert_eq!(state_json["status"]["version"], "1.2.3", "{state_json}");
+}
+
+#[tokio::test]
 async fn serves_embedded_ui() {
     let dir = tempfile::tempdir().expect("tempdir");
     let app = router(state(dir.path()));

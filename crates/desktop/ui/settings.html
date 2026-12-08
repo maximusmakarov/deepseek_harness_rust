@@ -181,6 +181,39 @@ body {
           </div>
         </div>
       </li>
+
+      <li class="rowCard">
+        <div class="rowHead">
+          <span class="rowIdentity">
+            <span class="credentialDot {{UPDATE_DOT}}"></span>
+            <span class="rowName">Updates</span>
+            <span class="rowTag">{{UPDATE_CHANNEL}}</span>
+          </span>
+          <span class="rowActions">
+            <button class="secondaryButton" onclick="edit('updates')">Edit</button>
+          </span>
+        </div>
+        <div class="editor" id="editor-updates" hidden>
+          <div class="editorHeader">
+            <span class="editorTitle">Updates</span>
+            <span class="editorRoute">GitHub Releases</span>
+          </div>
+          <div class="field">
+            <label class="fieldLabel" for="update-channel">Channel</label>
+            <select class="input selectInput" id="update-channel">
+              <option value="stable"{{UPDATE_STABLE}}>Stable</option>
+              <option value="beta"{{UPDATE_BETA}}>Beta</option>
+            </select>
+          </div>
+          <p class="notice" id="update-status">{{UPDATE_STATUS}}</p>
+          <div class="editorActions">
+            <button class="primaryButton" onclick="applyUpdates()">Apply channel</button>
+            <button class="secondaryButton" onclick="runUpdate('update_check')">Check now</button>
+            <button class="secondaryButton" onclick="runUpdate('update_download')">Download</button>
+            <button class="secondaryButton" onclick="runUpdate('update_install')">Install</button>
+          </div>
+        </div>
+      </li>
     </ul>
 
     <div class="footer">
@@ -207,7 +240,7 @@ function reveal(id, button) {
 }
 
 function edit(which) {
-  const ids = ['deepseek', 'openai', 'server'];
+  const ids = ['deepseek', 'openai', 'server', 'updates'];
   for (const id of ids) {
     const editor = document.getElementById('editor-' + id);
     const open = id === which && editor.hidden;
@@ -256,6 +289,38 @@ async function signIn() {
     await invoke('sign_in_deepseek');
   } catch (error) {
     setStatus(String(error));
+  }
+}
+
+function describeUpdate(status) {
+  if (!status) return '';
+  const version = status.version ? ' · ' + status.version : '';
+  const error = status.errorKind ? ' [' + status.errorKind + ']' : '';
+  const detail = status.detail ? ' — ' + status.detail : '';
+  return status.phase + version + error + detail;
+}
+
+async function applyUpdates() {
+  setStatus('saving…');
+  try {
+    const status = await invoke('save_update_channel_form', {
+      channel: document.getElementById('update-channel').value,
+    });
+    document.getElementById('update-status').textContent = describeUpdate(status);
+    setStatus('update channel saved');
+  } catch (error) {
+    setStatus(String(error));
+  }
+}
+
+async function runUpdate(command) {
+  document.getElementById('update-status').textContent = 'working…';
+  try {
+    const status = await invoke(command);
+    document.getElementById('update-status').textContent = describeUpdate(status);
+    if (status && status.errorKind) setStatus('update failed: ' + status.errorKind);
+  } catch (error) {
+    document.getElementById('update-status').textContent = String(error);
   }
 }
 

@@ -1024,6 +1024,10 @@ def run(args: argparse.Namespace) -> int:
             smoke, dt, "document.querySelector('#settings-language')?.value || ''"
         )
         check("general reads the configured language", initial_language == "en", initial_language)
+        check(
+            "desktop update status stays hidden without the desktop shell",
+            evaluate(smoke, dt, "!document.querySelector('[data-desktop-update]')") is True,
+        )
 
         def config_has(fragment: str) -> bool:
             try:

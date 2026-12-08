@@ -3375,3 +3375,23 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   (+1 матрица `sends_on_enter`), e2e **78/78** (+2: Enter не отправляет при
   выключенном тумблере, round-trip в `config.yaml`), fmt/clippy; OpenAPI/API/
   CONFIG обновлены, `dist` и binary пересобраны.
+
+## Раунд 199 — desktop updater: статус, типизированные ошибки, Updates UI (08.12.2026)
+
+- `UpdateStatus` (channel/phase/version/detail/errorKind/updatedAt) пишется в
+  `<home>/desktop-update-state.json` на каждом шаге check/download/install;
+  трей-действия переведены на те же обёртки, поэтому состояние больше не
+  теряется между окнами.
+- Ошибки типизированы: `network`/`disk`/`checksum`/`asset`/`install`/`other`.
+  Перед скачиванием — preflight свободного места (`df -k`, минимум 250 МиБ),
+  чтобы полный диск давал `disk`, а не обрезанный архив.
+- Settings → **Updates** в десктопной оболочке: канал Stable/Beta, Check now /
+  Download / Install и строка статуса; команды `update_state`,
+  `save_update_channel_form`, `update_check`, `update_download`,
+  `update_install` (блокирующая работа — в `spawn_blocking`).
+- Сервер: read-only `GET /v1/desktop/update` (auth) отдаёт канал и статус из
+  файла; веб General показывает строку «Desktop update», когда файл есть.
+- Проверки: desktop **50** unit (+3: типы ошибок, round-trip статуса, `df`) +
+  3 integration; server http **36** (+endpoint); web 53; e2e **79/79** (+1:
+  строка скрыта без desktop-оболочки), fmt/clippy; `dist` и binary
+  пересобраны. Notarization остаётся внешним блокером.

@@ -216,7 +216,15 @@ scripts/package-desktop.sh 0.1.0
 скачивает macOS zip, сверяет SHA256SUMS, распаковывает в `<home>/updates/<version>` и
 показывает в Finder. Трей **Install downloaded update…** (macOS) запускает helper:
 он ждёт выхода приложения, заменяет текущий `.app` и открывает новый. Замена
-пользовательская (кнопка в трее), notarization нет. Recovery-окно
+пользовательская (кнопка в трее), notarization нет.
+
+С раунда 199 то же самое доступно в Settings → **Updates**: канал Stable/Beta,
+Check now / Download / Install и статус (фаза + версия + типизированная ошибка
+`network|disk|checksum|asset|install|other`). Каждый шаг пишет
+`<home>/desktop-update-state.json`, который сервер отдаёт в `/v1/desktop/update`
+(read-only), а веб-UI General показывает строку «Desktop update», когда файл
+существует. Перед скачиванием проверяется свободное место (`df -k`, минимум
+250 МиБ), чтобы полный диск был ошибкой `disk`, а не обрезанным архивом. Recovery-окно
 (Retry/Safe mode/Diagnostics/Config/плагины/профили/Quit) и режимы окна
 (compatibility/extended/enhanced + Material) реализованы; матрица — [PARITY.md](PARITY.md),
 официальный `apps/desktop` 0.2.2-rc.3 — там же.

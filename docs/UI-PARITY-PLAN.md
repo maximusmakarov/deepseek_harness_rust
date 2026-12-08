@@ -7,7 +7,7 @@
 docks закрыты раундом 192, Settings Account/General — раундом 193, Agent
 presets — раундом 194, версии/обновления плагинов — раундом 195, auto review —
 раундом 196, PDF/текстовые вложения — раундом 197, Enter-to-send — раундом
-198).
+198, desktop updater — раундом 199).
 **Цель:** привести web-UI `dshr` к визуальному и поведенческому виду
 DeepSeek Harness (DSH), сохранив Leptos-шелл и текущий API `dshr`.
 

@@ -262,7 +262,7 @@ docs/adr              001–041
 Текущий пост-паритетный backlog (P0/P1) — [POST-PARITY](docs/POST-PARITY.md):
 settings Account/General (✅ раунды 193, 198) / Agent presets (✅ раунд 194), версии/обновления
 плагинов (✅ раунд 195), queue/plan docks (✅ раунд 192), auto review
-(✅ раунд 196), PDF/произвольные вложения (✅ раунд 197), desktop updater; notarization заблокирована отсутствием Apple
+(✅ раунд 196), PDF/произвольные вложения (✅ раунд 197), desktop updater (✅ раунд 199); notarization заблокирована отсутствием Apple
 Developer ID/сертификата.
 
 Закрыто в раунде 116: первый релиз `v0.1.0` и GHCR-tap — бутылки в GHCR, tap

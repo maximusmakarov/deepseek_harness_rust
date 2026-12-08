@@ -830,6 +830,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/plugins/toggle", post(toggle_plugin))
         .route("/v1/plugins/remove", post(remove_plugin))
         .route("/v1/plugins/update", post(update_plugin))
+        .route("/v1/desktop/update", get(desktop_update))
         .route("/v1/workspace/file", get(workspace_file))
         .route("/v1/sessions", get(list_sessions).post(create_session))
         .route("/v1/sessions/{id}", get(get_session))
@@ -1683,6 +1684,30 @@ async fn set_ui_config(
         "ok": true,
         "language": language,
         "default_preset": default_preset,
+    })))
+}
+
+/// Read-only view of the desktop shell's updater state. The desktop process
+/// owns check/download/install; the web General only reports what it wrote to
+/// `<home>/desktop-update-state.json`, so the two surfaces cannot disagree.
+async fn desktop_update(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&state, &headers, None)?;
+    let status_path = state.config.home.join("desktop-update-state.json");
+    let status = std::fs::read_to_string(&status_path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let channel = std::fs::read_to_string(state.config.home.join("desktop-update-channel"))
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| value == "stable" || value == "beta")
+        .unwrap_or_else(|| "stable".to_owned());
+    Ok(Json(json!({
+        "available": status.is_some(),
+        "channel": channel,
+        "status": status,
     })))
 }
 

@@ -263,6 +263,16 @@ fn coding_preset() -> String {
     "coding".to_owned()
 }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+struct DesktopUpdateResponse {
+    #[serde(default)]
+    available: bool,
+    #[serde(default)]
+    channel: String,
+    #[serde(default)]
+    status: Option<Value>,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 struct ToolsResponse {
     tools: Vec<ToolInfo>,
@@ -3134,6 +3144,8 @@ fn App() -> impl IntoView {
     // loaded yet" so the first render falls back to the lang signal.
     let settings_language = RwSignal::new(String::new());
     let settings_ui_status = RwSignal::new(String::new());
+    // Read-only mirror of the desktop shell's updater state file.
+    let desktop_update = RwSignal::new(DesktopUpdateResponse::default());
     let custom_frame = web_sys::window()
         .and_then(|window| window.location().search().ok())
         .is_some_and(|search| search.contains("frame=custom"))
@@ -3225,6 +3237,14 @@ fn App() -> impl IntoView {
                     ));
                 }
                 Err(error) => settings_ui_status.set(format!("error: {error}")),
+            }
+        });
+    };
+    let load_desktop_update = move || {
+        let value = token.get_untracked();
+        spawn_local(async move {
+            if let Ok(state) = get_json::<DesktopUpdateResponse>("/v1/desktop/update", &value).await {
+                desktop_update.set(state);
             }
         });
     };
@@ -4444,6 +4464,7 @@ fn App() -> impl IntoView {
                         load_search();
                         load_account();
                         load_ui_config();
+                        load_desktop_update();
                     }><Icon name="settings" /><span>"Settings"</span></button>
                     <button on:click=move |_| {
                         let next = if theme.get_untracked() == "dark" { "light" } else { "dark" };
@@ -5180,7 +5201,11 @@ fn App() -> impl IntoView {
                         ><Icon name="user" /><span>"Account"</span></button>
                         <button
                             class:active=move || settings_tab.get() == "general"
-                            on:click=move |_| { settings_tab.set("general".into()); load_ui_config(); }
+                            on:click=move |_| {
+                                settings_tab.set("general".into());
+                                load_ui_config();
+                                load_desktop_update();
+                            }
                         ><Icon name="sun" /><span>"General"</span></button>
                         <button
                             class:active=move || settings_tab.get() == "presets"
@@ -5320,6 +5345,33 @@ fn App() -> impl IntoView {
                                     ><span class="switch-knob"></span></button>
                                     <span class="tool">"Applies to the next page load."</span>
                                 </div>
+                                {move || {
+                                    let update = desktop_update.get();
+                                    if !update.available {
+                                        return None;
+                                    }
+                                    let status = update.status.clone().unwrap_or_default();
+                                    let phase = status["phase"].as_str().unwrap_or("unknown");
+                                    let version = status["version"].as_str().unwrap_or_default();
+                                    let error = status["errorKind"].as_str().unwrap_or_default();
+                                    let detail = status["detail"].as_str().unwrap_or_default();
+                                    let mut line = format!("{} · {phase}", update.channel);
+                                    if !version.is_empty() {
+                                        line.push_str(&format!(" · {version}"));
+                                    }
+                                    if !error.is_empty() {
+                                        line.push_str(&format!(" · {error}"));
+                                    }
+                                    if !detail.is_empty() {
+                                        line.push_str(&format!(" — {detail}"));
+                                    }
+                                    Some(view! {
+                                        <div class="settings-field" data-desktop-update>
+                                            <span class="settings-field-label">"Desktop update"</span>
+                                            <span class="tool">{line}</span>
+                                        </div>
+                                    })
+                                }}
                                 <div class="settings-field">
                                     <span class="settings-field-label">"Enter"</span>
                                     <button

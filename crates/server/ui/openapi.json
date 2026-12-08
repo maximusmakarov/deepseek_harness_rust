@@ -55,6 +55,12 @@
         "responses": {"200": {"description": "Stored UI settings"}, "400": {"description": "Invalid language/preset or empty body"}}
       }
     },
+    "/v1/desktop/update": {
+      "get": {
+        "summary": "Read-only mirror of the desktop shell's updater state",
+        "responses": {"200": {"description": "available/channel/status"}}
+      }
+    },
     "/v1/plugins/installed": {
       "get": {
         "summary": "Installed Cordis plugins with their npm package and manifest version",

@@ -33,6 +33,7 @@ dshr serve --bind 127.0.0.1 --port 55678
 | GET | `/v1/config/model` | — | `{provider, active_provider, model, base_url, routes, note}` (`active_provider` — живой адаптер) |
 | POST | `/v1/config/model` | `{provider, model, base_url?, reasoning_effort?}` | `{ok, restart_required: false, applied, active_provider, apply_error, provider, model}` (пишет user-слой `config.yaml`, 0600; ключи не принимает; reload — сразу) |
 | GET | `/v1/config/ui` | — | `{language, credential_onboarding, default_preset, enter_to_send}` (`ui.*` из user-слоя) |
+| GET | `/v1/desktop/update` | — | `{available, channel, status}` — read-only зеркало `<home>/desktop-update-state.json` (десктопный updater; `status.phase`, `status.errorKind` — `network`/`disk`/`checksum`/`asset`/`install`/`other`) |
 | POST | `/v1/config/ui` | `{language?, credential_onboarding?, default_preset?, enter_to_send?}` | `{ok, language, default_preset}` (язык — `en`/`ru`, preset — `plan`/`coding`/`question`/`orchestration`; пишет `config.yaml`, 0600; следующее рукопожатие/перезагрузка видит новое значение) |
 | GET | `/v1/config/providers` | — | `{revision, credentials_revision, active, catalog, providers[], note}`; строка несёт `key_reference`, `key_env_fallbacks`, `missing_variable`, `credential_*` |
 | GET | `/v1/config/providers/events` | `?token=` | SSE: `providers` (snapshot), `apply_error`, `resync` |
