@@ -365,6 +365,40 @@ def run(args: argparse.Namespace) -> int:
             )
             is True,
         )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const area = document.querySelector('form textarea');
+                const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+                setter.call(area, 'keep this draft');
+                area.dispatchEvent(new Event('input', {bubbles: true}));
+                document.querySelector('.preset-chip').click();
+                const option = [...document.querySelectorAll('.preset-option')]
+                    .find(button => button.textContent.includes('Plan'));
+                option.click();
+                return true;
+            })()""",
+        )
+        check(
+            "changing mode from the chip keeps the draft",
+            evaluate(smoke, dt, "document.querySelector('form textarea').value") == "keep this draft",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const area = document.querySelector('form textarea');
+                const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+                setter.call(area, '');
+                area.dispatchEvent(new Event('input', {bubbles: true}));
+                document.querySelector('.preset-chip').click();
+                const option = [...document.querySelectorAll('.preset-option')]
+                    .find(button => button.textContent.includes('Coding'));
+                option.click();
+                return true;
+            })()""",
+        )
         check(
             "official DSH tokens are loaded",
             evaluate(

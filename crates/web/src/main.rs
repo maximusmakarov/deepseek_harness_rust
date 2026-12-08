@@ -3680,7 +3680,9 @@ fn App() -> impl IntoView {
                                                 preset.set(option_key.to_owned());
                                                 store_preset(option_key);
                                                 preset_menu_open.set(false);
-                                                prompt.set(String::new());
+                                                if prompt.get_untracked().starts_with('/') {
+                                                    prompt.set(String::new());
+                                                }
                                                 preset_index.set(0);
                                             }
                                         >
@@ -3750,7 +3752,9 @@ fn App() -> impl IntoView {
                                         preset.set(option.key.to_owned());
                                         store_preset(option.key);
                                         preset_menu_open.set(false);
-                                        prompt.set(String::new());
+                                        if prompt.get_untracked().starts_with('/') {
+                                            prompt.set(String::new());
+                                        }
                                         preset_index.set(0);
                                         return;
                                     }
