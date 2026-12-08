@@ -697,3 +697,83 @@ export default {
     assert_eq!(value["decision"], json!("deny"));
     assert_eq!(value["defaultModel"], json!(null));
 }
+
+/// A plugin registers a skill provider; the host reads candidates through the
+/// `__dshr_skills` control tool and loads one body on demand (ADR-050).
+#[tokio::test]
+async fn plugin_skill_providers_are_exposed() {
+    if std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("node is not installed; skipping Cordis sidecar test");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("plugin.mjs"),
+        r#"
+export default {
+  apply(ctx) {
+    ctx.skills.registerProvider(() => ({
+      name: "demo",
+      async list() {
+        return [{ id: "repo:docs", name: "repo:docs", description: "Docs from a repo" }];
+      },
+      async get(candidate) {
+        return { body: `# ${candidate.id}\n\nfrom the plugin` };
+      },
+    }));
+  },
+};
+"#,
+    )
+    .expect("plugin");
+
+    let connection = connect(
+        CordisPluginSpec {
+            name: "skills-demo".into(),
+            entry: "plugin.mjs".into(),
+            root: dir.path().to_path_buf(),
+            env: Default::default(),
+            grants: dshr_config::CordisGrants::default(),
+        },
+        dir.path(),
+    )
+    .await
+    .expect("connect");
+
+    let listed = connection
+        .backend
+        .call_tool("__dshr_skills", json!({"action": "list"}))
+        .await
+        .expect("list");
+    assert!(!listed.is_error, "{}", listed.content);
+    let value: serde_json::Value = serde_json::from_str(&listed.content).expect("json");
+    let skill = &value["skills"][0];
+    assert_eq!(skill["name"], "repo:docs");
+    assert_eq!(skill["description"], "Docs from a repo");
+    assert_eq!(skill["index"], 0);
+
+    let loaded = connection
+        .backend
+        .call_tool(
+            "__dshr_skills",
+            json!({"action": "get", "index": 0, "candidate": skill["candidate"]}),
+        )
+        .await
+        .expect("get");
+    assert!(!loaded.is_error, "{}", loaded.content);
+    let body: serde_json::Value = serde_json::from_str(&loaded.content).expect("json");
+    assert_eq!(body["body"], "# repo:docs\n\nfrom the plugin");
+
+    // An unknown provider index is an error, not a panic.
+    let missing = connection
+        .backend
+        .call_tool("__dshr_skills", json!({"action": "get", "index": 7}))
+        .await
+        .expect("missing");
+    let missing: serde_json::Value = serde_json::from_str(&missing.content).expect("json");
+    assert_eq!(missing["error"], "unknown skill provider");
+}

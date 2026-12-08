@@ -1644,6 +1644,7 @@ dependencies = [
  "dshr-sandbox",
  "dshr-session",
  "dshr-session-jsonl",
+ "dshr-skills",
  "dshr-tools",
  "dshr-wasm",
  "futures-util",

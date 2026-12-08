@@ -503,3 +503,75 @@ async fn the_plugin_manager_service_reaches_the_server_endpoints() {
     assert!(output.contains("toggled"), "{output}");
     manager.stop("probe").await;
 }
+
+/// Skill candidates are namespaced by plugin and survive a body round trip
+/// through the manager (ADR-050).
+#[tokio::test]
+async fn skill_candidates_are_namespaced_and_loadable() {
+    if !node_available() {
+        eprintln!("node is not installed; skipping Cordis manager test");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("plugin.mjs"),
+        r#"
+export default {
+  apply(ctx) {
+    ctx.skills.registerProvider(() => ({
+      name: "demo",
+      async list() {
+        return [{ id: "skill-a", name: "skill-a", description: "A from the plugin" }];
+      },
+      async get(candidate) {
+        return { body: `body for ${candidate.id}` };
+      },
+    }));
+  },
+};
+"#,
+    )
+    .expect("plugin");
+
+    let registry = Arc::new(ToolRegistry::new());
+    let manager = CordisManager::new(
+        Arc::clone(&registry),
+        dir.path().to_path_buf(),
+        dir.path().to_path_buf(),
+        ToolFilter::default(),
+    );
+    manager
+        .start(spec(dir.path(), "skills-demo"))
+        .await
+        .expect("start");
+
+    let candidates = manager.skill_candidates().await;
+    assert_eq!(candidates.len(), 1, "{candidates:?}");
+    let candidate = &candidates[0];
+    assert_eq!(candidate.provider, "skills-demo#0");
+    assert_eq!(candidate.name, "skill-a");
+    assert_eq!(candidate.description, "A from the plugin");
+
+    let body = manager
+        .skill_body("skills-demo#0", &candidate.candidate)
+        .await
+        .expect("body");
+    assert_eq!(body, "body for skill-a");
+
+    // A plugin that is gone (or a bogus provider id) cannot serve bodies.
+    assert!(
+        manager
+            .skill_body("skills-demo#9", &candidate.candidate)
+            .await
+            .is_none()
+    );
+    assert!(
+        manager
+            .skill_body("missing", &candidate.candidate)
+            .await
+            .is_none()
+    );
+
+    assert!(manager.stop("skills-demo").await, "the plugin was running");
+    assert!(manager.skill_candidates().await.is_empty());
+}

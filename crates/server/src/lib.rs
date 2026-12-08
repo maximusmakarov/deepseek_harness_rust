@@ -13,6 +13,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 mod models_api;
+mod skills_bridge;
+
+pub use skills_bridge::{SidecarSkills, refresh_plugin_skills};
 
 use async_trait::async_trait;
 use axum::body::Body;

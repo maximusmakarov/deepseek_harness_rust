@@ -1,6 +1,6 @@
 # 050. Плагинные skill-провайдеры через control tool sidecar
 
-- **Статус:** Proposed (раунд 223; код — следующий коммит)
+- **Статус:** Accepted (раунд 223)
 - **Дата:** 2026-12-08
 - **Влияет на:** мост `skills` (`ctx.skills`), `dshr-skills`, `dshr-cordis`, `dshr-server`
 

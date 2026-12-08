@@ -1101,6 +1101,38 @@ const pluginManagerService = {
   removeBundle: (name) => pluginManagerCall("POST", "/v1/plugins/remove", { name: String(name) }),
 };
 
+// C6.1: plugin-provided skills. A host half registers a provider factory with
+// `ctx.skills.registerProvider`; the sidecar keeps the factories and answers the
+// host's `__dshr_skills` control tool by calling `list`/`get` on demand, because
+// loading a body may need the network on the plugin side.
+const skillProviderFactories = [];
+
+const skillsService = {
+  registerProvider: (factory) => {
+    if (typeof factory !== "function") {
+      throw new Error("skills.registerProvider expects a function");
+    }
+    const entry = { factory };
+    skillProviderFactories.push(entry);
+    return () => {
+      const index = skillProviderFactories.indexOf(entry);
+      if (index >= 0) skillProviderFactories.splice(index, 1);
+    };
+  },
+};
+
+// Reference providers receive a control object; `invalidate` is accepted but has
+// nothing to invalidate here (the host re-lists on plugin events), and no
+// AbortSignal is passed (ADR-050).
+function instantiateSkillProvider(entry) {
+  try {
+    return entry.factory({ invalidate: () => {} });
+  } catch (error) {
+    console.error("[cordis] skills provider failed:", error);
+    return null;
+  }
+}
+
 const serviceMap = {
   webServer,
   credentials: credentialsService,
@@ -1123,6 +1155,7 @@ const serviceMap = {
   pluginPackages: pluginPackagesService,
   approval: approvalService,
   agentDefaultModel: agentDefaultModelService,
+  skills: skillsService,
 };
 
 const ctx = {
@@ -1150,6 +1183,7 @@ const ctx = {
   agentDefaultModel: agentDefaultModelService,
   webServer,
   configForms: configFormsService,
+  skills: skillsService,
   // Reference fiber helper: run the callback only when every dependency exists.
   inject: (dependencies, callback) => {
     if (typeof callback !== "function") return () => {};
@@ -1277,6 +1311,68 @@ addTool({
         ...[...webRoutes.prefix.values()].map((route) => ({ path: route.path, kind: "prefix" })),
       ],
     };
+  },
+});
+
+// Control tool for plugin-provided skills (C6.1). Like `__dshr_routes` it is
+// filtered out of the agent's tool table; the host calls it to learn which
+// candidates exist and to load one body.
+addTool({
+  name: "__dshr_skills",
+  description: "internal: plugin-provided skill candidates and bodies",
+  inputSchema: { type: "object" },
+  handler: async (args) => {
+    const action = args && typeof args.action === "string" ? args.action : "list";
+    if (action === "list") {
+      const skills = [];
+      for (let index = 0; index < skillProviderFactories.length; index += 1) {
+        const provider = instantiateSkillProvider(skillProviderFactories[index]);
+        if (!provider || typeof provider.list !== "function") continue;
+        let candidates;
+        try {
+          candidates = await provider.list({});
+        } catch (error) {
+          console.error("[cordis] skills list failed:", error);
+          continue;
+        }
+        for (const candidate of Array.isArray(candidates) ? candidates : []) {
+          const name = candidate && typeof candidate.name === "string" ? candidate.name : "";
+          if (!name) continue;
+          const description =
+            candidate && typeof candidate.description === "string" ? candidate.description : "";
+          skills.push({ index, name, description, candidate });
+        }
+      }
+      return { skills };
+    }
+    if (action === "get") {
+      const index = Number(args && args.index);
+      const entry = Number.isInteger(index) ? skillProviderFactories[index] : undefined;
+      if (!entry) return { error: "unknown skill provider" };
+      const provider = instantiateSkillProvider(entry);
+      if (!provider || typeof provider.get !== "function") {
+        return { error: "skill provider cannot load bodies" };
+      }
+      let loaded;
+      try {
+        loaded = await provider.get(args.candidate, {});
+      } catch (error) {
+        return { error: String(error && error.message ? error.message : error) };
+      }
+      if (typeof loaded === "string") return { body: loaded };
+      if (loaded && typeof loaded === "object") {
+        for (const field of ["body", "content", "text", "markdown"]) {
+          if (typeof loaded[field] === "string") return { body: loaded[field] };
+        }
+        try {
+          return { body: JSON.stringify(loaded) };
+        } catch (error) {
+          return { error: String(error) };
+        }
+      }
+      return { error: "skill provider returned no body" };
+    }
+    return { error: `unknown skills action '${action}'` };
   },
 });
 

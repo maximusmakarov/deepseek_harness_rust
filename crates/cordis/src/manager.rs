@@ -83,11 +83,25 @@ struct Running {
     /// Held so the sidecar process outlives the connection handshake; tools
     /// also hold backend clones, so an in-flight call keeps it alive.
     _connection: CordisConnection,
+    /// Control channel to the sidecar (`__dshr_*` tools), used by the skill
+    /// bridge without holding the map lock across `.await` (C6.1).
+    backend: dshr_mcp::McpBackend,
     tool_names: Vec<String>,
     generation: u64,
     started_at: u64,
     /// Loopback HTTP endpoint + route table of the plugin host half, if any.
     http: Option<SidecarHttp>,
+}
+
+/// One skill candidate a plugin host half advertises (C6.1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginSkill {
+    /// `<plugin>#<provider index>`; stable for as long as the sidecar lives.
+    pub provider: String,
+    pub name: String,
+    pub description: String,
+    /// The provider's own candidate object, passed back untouched on load.
+    pub candidate: serde_json::Value,
 }
 
 /// Rebuilds the desired plugin list from disk; `Err` means the config could not
@@ -219,6 +233,98 @@ impl CordisManager {
             .collect()
     }
 
+    /// C6.1: skill candidates from every running plugin host half.
+    ///
+    /// Each sidecar is asked through its `__dshr_skills` control tool; provider
+    /// ids are namespaced by the plugin name because a plugin may register
+    /// several providers. A sidecar that fails to answer contributes nothing —
+    /// one broken plugin must not hide the others' skills.
+    pub async fn skill_candidates(&self) -> Vec<PluginSkill> {
+        let live: Vec<(String, dshr_mcp::McpBackend)> = {
+            let running = lock(&self.running);
+            running
+                .iter()
+                .map(|(name, live)| (name.clone(), live.backend.clone()))
+                .collect()
+        };
+        let mut skills = Vec::new();
+        for (plugin, backend) in live {
+            let request = serde_json::json!({"action": "list"});
+            let Ok(result) = backend.call_tool("__dshr_skills", request).await else {
+                continue;
+            };
+            if result.is_error {
+                continue;
+            }
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&result.content) else {
+                continue;
+            };
+            let Some(list) = value.get("skills").and_then(|skills| skills.as_array()) else {
+                continue;
+            };
+            for entry in list {
+                let Some(index) = entry.get("index").and_then(|index| index.as_u64()) else {
+                    continue;
+                };
+                let Some(name) = entry.get("name").and_then(|name| name.as_str()) else {
+                    continue;
+                };
+                skills.push(PluginSkill {
+                    provider: format!("{plugin}#{index}"),
+                    name: name.to_owned(),
+                    description: entry
+                        .get("description")
+                        .and_then(|description| description.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    candidate: entry
+                        .get("candidate")
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null),
+                });
+            }
+        }
+        skills.sort_by(|left, right| {
+            left.name
+                .cmp(&right.name)
+                .then(left.provider.cmp(&right.provider))
+        });
+        skills
+    }
+
+    /// Body of one advertised candidate, loaded from the plugin that owns it.
+    ///
+    /// `provider` is a value returned by [`Self::skill_candidates`]; a plugin
+    /// that has since stopped or a provider that no longer serves the candidate
+    /// yields `None`.
+    pub async fn skill_body(
+        &self,
+        provider: &str,
+        candidate: &serde_json::Value,
+    ) -> Option<String> {
+        let (plugin, index) = provider.split_once('#')?;
+        let index: u64 = index.parse().ok()?;
+        let backend = { lock(&self.running).get(plugin)?.backend.clone() };
+        let request = serde_json::json!({
+            "action": "get",
+            "index": index,
+            "candidate": candidate,
+        });
+        let result = backend.call_tool("__dshr_skills", request).await.ok()?;
+        if result.is_error {
+            return None;
+        }
+        let value: serde_json::Value = serde_json::from_str(&result.content).ok()?;
+        if let Some(error) = value.get("error").and_then(|error| error.as_str()) {
+            eprintln!("dshr: plugin skill '{provider}' failed: {error}");
+            return None;
+        }
+        value
+            .get("body")
+            .and_then(|body| body.as_str())
+            .map(str::to_owned)
+    }
+
     /// Starts (or restarts) one plugin. On failure the desired spec is kept so
     /// a later reload or file change can retry.
     pub async fn start(&self, spec: CordisPluginSpec) -> Result<(), CordisError> {
@@ -343,6 +449,7 @@ impl CordisManager {
                     spec.name.clone(),
                     Running {
                         spec: spec.clone(),
+                        backend: connection.backend.clone(),
                         _connection: connection,
                         tool_names: tool_names.clone(),
                         generation,

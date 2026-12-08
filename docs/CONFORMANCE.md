@@ -53,12 +53,13 @@ printf 'say ok\n' | dshr prompt                           # список инс�
 ```
 
 Плагин применяется и регистрирует `cordis__@michengai/dsh-skills-manager__create_skill`
-(видно и в `/v1/plugins/status`, и в выводе `dshr prompt`). Настоящий разрыв —
-не падение: sidecar не даёт сервис `skills`, поэтому
-`ctx.skills.registerProvider(...)` бросает TypeError, а `ctx.effect` логирует его
-(`[cordis] effect failed`) и продолжает — внешние skill-провайдеры плагина не
-регистрируются. Записано в [TECH-DEBT](../TECH-DEBT.md) вместе с остальными
-отсутствующими сервисами.
+(видно и в `/v1/plugins/status`, и в выводе `dshr prompt`). Настоящий разрыв был
+не в падении: sidecar не давал сервис `skills`, поэтому
+`ctx.skills.registerProvider(...)` бросал TypeError, `ctx.effect` логировал его
+(`[cordis] effect failed`) и продолжал — внешние skill-провайдеры не
+регистрировались. Закрыто в раунде 223 ([ADR-050](../adr/050-plugin-skill-providers.md)):
+провайдеры плагина теперь доезжают до tool-а `skill` (список без аргументов,
+тело — по запросу).
 
 Отдельное наблюдение по харнессу: на «холодном» home `conformance.py` показал
 для этого плагина `tools=0`, хотя на прогретом home тот же `dshr prompt` печатает

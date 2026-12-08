@@ -89,6 +89,13 @@ pub async fn execute(loader: &ConfigLoader, args: &ServeArgs) -> Result<u8> {
         loader.home().join("skills"),
         cwd.join(".dshr/skills"),
     ]));
+    // Plugin-provided skills (ADR-050) only exist when this process will host
+    // sidecars, so the source is attached before the serving table is filtered
+    // and bound to the supervisor once it is created.
+    let skill_source = Arc::new(dshr_server::SidecarSkills::new());
+    if !crate::runtime_flags::safe_mode() {
+        skills.attach_source(Arc::clone(&skill_source) as Arc<dyn dshr_skills::ExternalSkills>);
+    }
     if !skills.is_empty() {
         tools.register_arc(Arc::new(skills.tool()));
     }
@@ -136,6 +143,19 @@ pub async fn execute(loader: &ConfigLoader, args: &ServeArgs) -> Result<u8> {
             },
         );
         manager.sync(crate::cordis_setup::specs(&config)).await;
+        // Skill candidates follow the live plugin set: pull once after the
+        // initial sync and again on every supervisor event (ADR-050).
+        skill_source.attach(Arc::clone(&manager));
+        dshr_server::refresh_plugin_skills(&manager, &skills).await;
+        let events_skills = Arc::clone(&skills);
+        let events_manager = Arc::clone(&manager);
+        tokio::spawn(async move {
+            let mut events = events_manager.subscribe();
+            while events.recv().await.is_ok() {
+                while events.try_recv().is_ok() {}
+                dshr_server::refresh_plugin_skills(&events_manager, &events_skills).await;
+            }
+        });
         if !args.no_watch_plugins {
             let watch_loader = loader.clone();
             let refresh = Arc::new(move || {

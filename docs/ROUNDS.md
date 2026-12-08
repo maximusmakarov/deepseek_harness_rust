@@ -3745,12 +3745,37 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   сервисов с потребителем и контрактом), PLUGINS (матрица сервисов + пояснение),
   CONFORMANCE (раздел «Триаж вне матрицы» с командами). Код не менялся.
 
-## Раунд 223 (в работе) — C6.1: плагинные skill-провайдеры
+## Раунд 223 — C6.1: плагинные skill-провайдеры (`ctx.skills`)
 
-- Решение и границы зафиксированы в [ADR-050](adr/050-plugin-skill-providers.md):
-  `ctx.skills.registerProvider` в sidecar, control tool `__dshr_skills`
-  (`list`/`get`), `ExternalSkills` в `dshr-skills` + fallback в tool-е `skill`,
-  источник в `crates/server` над `CordisManager`, обновление по `PluginEvent`.
-- Долг, который закрывается: отсутствующий сервис `skills` (TECH-DEBT, P2) и
-  молчаливая потеря навыков у `@michengai/dsh-skills-manager@1.4.8`.
-- Код, тесты и пересборка `dist` — следующим шагом; до этого раунд не засчитан.
+- Долг `P2 Нет сервисов ... skills` закрыт по [ADR-050](adr/050-plugin-skill-providers.md):
+  плагин регистрирует провайдера, его навыки видны агенту, тело грузится по
+  запросу. `@michengai/dsh-skills-manager@1.4.8` больше не теряет внешние
+  skill-провайдеры молча.
+- **Sidecar** (`bootstrap.mjs`): `ctx.skills.registerProvider(factory)` (disposer
+  возвращается, фабрика вызывается лениво с `control = { invalidate }`) и
+  control tool `__dshr_skills` — `{action:"list"}` отдаёт `index`/`name`/
+  `description`/`candidate`, `{action:"get", index, candidate}` — тело
+  (`body`/`content`/`text`/`markdown`, иначе JSON). Тела не кэшируются, ошибки
+  провайдера логируются и не ломают остальные регистрации.
+- **Менеджер** (`crates/cordis`): `PluginSkill` + `skill_candidates()`/
+  `skill_body()`; provider id — `<plugin>#<index>`, обход идёт по копии
+  backend-хендлов, поэтому `.await` не держит lock; упавший sidecar не скрывает
+  чужие навыки.
+- **Реестр** (`dshr-skills`): `ExternalSkill` + `trait ExternalSkills`, `set_external`
+  (одна подмена), `attach_source`; `catalog()`/`listing()` отдают файловые навыки,
+  затем внешние — файл выигрывает при совпадении имени; `skill` без `name`
+  печатает список, промах по файлам уходит в источник, `is_empty()` учитывает
+  pending-источник.
+- **Мост** (`crates/server/src/skills_bridge.rs`): `SidecarSkills` (late-bound,
+  т.к. tool регистрируется до фильтрации serving-таблицы) и
+  `refresh_plugin_skills`; `serve` привязывает источник после `manager.sync`,
+  обновляет один раз и далее на каждое `PluginEvent` (дебаунс — дренаж канала).
+- Проверки: skills **8** (+4: каталог/затенение, список и загрузка из плагина,
+  отсутствие источника, pending-источник), cordis lib **45**, sidecar **10**
+  (+1: `__dshr_skills` list/get/unknown-index против живого плагина), manager
+  **10** (+1: namespacing `<plugin>#<index>`, тело, остановка плагина),
+  server lib **11** (+3: пустой менеджер, unattached источник, очистка при
+  уходе плагинов), http 44, smoke 99/99, fmt/clippy. `dist` не менялся — UI
+  не тронут.
+- Доки: [ADR-050](adr/050-plugin-skill-providers.md) (Accepted), TECH-DEBT
+  (строка про `skills` → в «Закрыто»), PLUGINS (матрица сервисов).
