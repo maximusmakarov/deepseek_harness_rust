@@ -52,5 +52,6 @@
 | [046](046-auto-review.md) | Auto review: ревьюер вместо человека на уровне `auto_review` | Accepted |
 | [047](047-plugin-route-auth.md) | Host-маршруты плагинов: граница loopback+origin вместо per-request auth | Accepted |
 | [048](048-server-executed-queue.md) | Persisted очередь follow-up'ов исполняет сервер через self-POST | Accepted |
+| [049](049-slot-store-persistence.md) | `persist` slot-store хранится в page-storage шелла, а не в кадре | Accepted |
 
 Шаблон: [000-template.md](000-template.md).

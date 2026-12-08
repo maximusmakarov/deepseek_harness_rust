@@ -520,6 +520,36 @@
     },
   };
 
+  // C3.2: storage adapter for slot stores. The shared runtime's `defineStore`
+  // cannot reach a durable store from inside a sandboxed frame (opaque origin),
+  // so it calls this adapter and the frame relays to the shell, which owns the
+  // page's localStorage. The shell namespaces every key by the plugin name it
+  // already receives in the message envelope.
+  const storeWaiters = new Map();
+  let storeSeq = 0;
+
+  function requestStore(op, key, value) {
+    const id = "store-" + ++storeSeq;
+    return new Promise(function (resolve) {
+      storeWaiters.set(id, resolve);
+      post({ type: "store", op: op, store_key: String(key), value: value, id: id });
+    });
+  }
+
+  window.__DSHR_STORAGE__ = {
+    read: function (key) {
+      return requestStore("read", key).then(function (value) {
+        return typeof value === "string" ? value : null;
+      });
+    },
+    write: function (key, value) {
+      return requestStore("write", key, String(value));
+    },
+    remove: function (key) {
+      return requestStore("remove", key);
+    },
+  };
+
   const localeService = {
     getSnapshot: function () {
       return { active: "en", locale: "en" };
@@ -1706,6 +1736,13 @@
       if (settle) {
         configFormWaiters.delete(data.id);
         settle(data);
+      }
+    }
+    else if (data.type === "store-result") {
+      const settle = storeWaiters.get(data.id);
+      if (settle) {
+        storeWaiters.delete(data.id);
+        settle(data.value);
       }
     }
     else if (data.type === "action-result") {

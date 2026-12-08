@@ -989,6 +989,78 @@ async function reactScenario() {
   dshr.dispose();
 }
 
+// C3.2: slot stores keep their document in the shell's page storage. A frame has
+// an opaque origin and therefore only an adapter, so the shell side is played
+// here: its answer decides what a store handle hydrates from.
+async function storeScenario() {
+  const page = createPage({
+    topLevel: true,
+    search: "?plugin=store-plugin&frame=store:frame&mode=registry&theme=light",
+  });
+  const documents = new Map();
+  const answered = new Set();
+
+  async function pump() {
+    for (const message of page.posted) {
+      if (!message || message.type !== "store" || !message.id || answered.has(message.id)) continue;
+      answered.add(message.id);
+      if (message.op === "write") documents.set(message.store_key, message.value);
+      if (message.op === "remove") documents.delete(message.store_key);
+      page.deliver({
+        v: 1,
+        ns: "dshr-shell",
+        type: "store-result",
+        id: message.id,
+        value:
+          message.op === "read" && documents.has(message.store_key)
+            ? documents.get(message.store_key)
+            : null,
+      });
+    }
+    await tick();
+  }
+
+  const storage = page.window.__DSHR_STORAGE__;
+  check(
+    "slot stores expose a frame storage adapter",
+    Boolean(storage) &&
+      typeof storage.read === "function" &&
+      typeof storage.write === "function" &&
+      typeof storage.remove === "function",
+    { storage: Boolean(storage) },
+  );
+
+  const write = storage.write("harness-store", '{"n":2}');
+  await tick();
+  await pump();
+  await write;
+  check(
+    "slot store writes reach the shell storage",
+    documents.get("harness-store") === '{"n":2}',
+    { documents: [...documents.keys()] },
+  );
+
+  const read = storage.read("harness-store");
+  await tick();
+  await pump();
+  check("slot store reads return the shell document", (await read) === '{"n":2}', {
+    documents: [...documents.keys()],
+  });
+
+  const remove = storage.remove("harness-store");
+  await tick();
+  await pump();
+  await remove;
+  const cleared = storage.read("harness-store");
+  await tick();
+  await pump();
+  check("slot store remove clears the shell document", (await cleared) === null, {
+    documents: [...documents.keys()],
+  });
+
+  page.window.dshr?.dispose?.();
+}
+
 function urlFallbackScenario() {
   const page = createPage({
     topLevel: true,
@@ -1402,6 +1474,7 @@ async function main() {
   await registryScenario();
   await reactScenario();
   await ownerPropsScenario();
+  await storeScenario();
   urlFallbackScenario();
   await slotAutoRenderScenario();
   await slotByNameScenario();

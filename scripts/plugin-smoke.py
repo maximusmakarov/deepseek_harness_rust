@@ -2157,6 +2157,33 @@ def run(args: argparse.Namespace) -> int:
                             const storeInstance = storeHandle.create();
                             storeInstance.actions.inc();
                             window.__c2Store = storeInstance.getSnapshot().n === 1;
+                            // C3.2: a persisted store writes through the frame
+                            // to the shell's page storage, and a fresh handle
+                            // hydrates from it; clearPersisted removes the key.
+                            const persistedStore = () => storeModule.defineStore({
+                                persist: { key: "c2-persist" },
+                                init: () => ({ n: 0 }),
+                                actions: { inc(draft) { draft.n += 1; } },
+                            });
+                            const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+                            (async () => {
+                                try {
+                                    const first = persistedStore().create();
+                                    first.actions.inc();
+                                    first.actions.inc();
+                                    await wait(300);
+                                    const second = persistedStore().create();
+                                    await wait(300);
+                                    window.__c2PersistHydrated = second.getSnapshot().n === 2;
+                                    second.clearPersisted();
+                                    await wait(300);
+                                    const third = persistedStore().create();
+                                    await wait(300);
+                                    window.__c2PersistCleared = third.getSnapshot().n === 0;
+                                } catch (error) {
+                                    window.__c2PersistError = String(error);
+                                }
+                            })();
                             const React = window.React;
                             const ReactDOM = window.__DSHR_MODULES__["react-dom/client"];
                             const e = React.createElement;
@@ -2242,6 +2269,9 @@ def run(args: argparse.Namespace) -> int:
                                 markdownCode: !!document.querySelector('.dshr-markdown pre code'),
                                 jsonBlock: !!document.querySelector('.dshr-json-block-body'),
                                 store: window.__c2Store === true,
+                                persistHydrated: window.__c2PersistHydrated === true,
+                                persistCleared: window.__c2PersistCleared === true,
+                                persistError: window.__c2PersistError || null,
                                 checkbox: !!document.querySelector('label.dshr-checkbox'),
                                 path: (document.querySelector('[data-path-label]') || {}).textContent || '',
                                 katex: document.querySelectorAll('#dshr-c2-probe .katex').length,
@@ -2261,7 +2291,7 @@ def run(args: argparse.Namespace) -> int:
                                 footnoteBackref: !!document.querySelector('#dshr-c2-probe section[data-footnotes]') && (document.querySelector('#dshr-c2-probe section[data-footnotes]').textContent || '').includes('\u21a9'),
                                 streamingRoot: !!document.querySelector('#dshr-c2-probe .c2-streaming-md .dshr-markdown'),
                                 streamingText: (document.querySelector('#dshr-c2-probe .c2-streaming-md') || {}).textContent || '',
-                            })), 500);
+                            })), 1600);
                         } catch (error) {
                             resolve(JSON.stringify({ error: String(error) }));
                         }
@@ -2307,10 +2337,22 @@ def run(args: argparse.Namespace) -> int:
             and c2_state.get("markdownHeading") is True
             and c2_state.get("markdownCode") is True
             and c2_state.get("jsonBlock") is True
-            and c2_state.get("store") is True,
+            and c2_state.get("store") is True
+            and c2_state.get("persistHydrated") is True
+            and c2_state.get("persistCleared") is True,
             {
                 "missing": [marker for marker in c2_markers if marker not in c2_text],
-                **{key: c2_state.get(key) for key in ("switch", "tag", "tabs", "icon", "checkbox", "error")},
+                **{key: c2_state.get(key) for key in (
+                    "switch",
+                    "tag",
+                    "tabs",
+                    "icon",
+                    "checkbox",
+                    "persistHydrated",
+                    "persistCleared",
+                    "persistError",
+                    "error",
+                )},
                 "text": c2_text[:400],
                 "path": c2_state.get("path"),
             },

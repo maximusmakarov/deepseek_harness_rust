@@ -3651,3 +3651,34 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   `append_batch`/ADR-045). Переведена в Done со ссылкой на замеры.
 - PERF-PLAN больше не называется «активным приоритетом».
 - Проверки: docs-only; код не менялся.
+
+## Раунд 220 — C3.2: `persist` slot-store через шелл
+
+- Долг `P2 Store-seat draft — plain deep-copy, persist не персистится` закрыт:
+  `defineStore({ persist: { key } })` действительно хранит снапшот, а
+  `clearPersisted()` его снимает. Решение — [ADR-049](adr/049-slot-store-persistence.md).
+- **Рантайм** (`bootstrap.js`): ключ storage = `<key>` или `<key>:<scope>`,
+  гидрация асинхронная (кадр с opaque origin своего storage не имеет) и
+  уступает локальной мутации, запись debounce'ом 120 мс; без `persist` или без
+  адаптера поведение прежнее. Артефакт: `bootstrap.js` 4 216 → 7 397 байт,
+  общий артефакт 1 247 542 байта, `checksums.txt` пересчитан.
+- **Мост** (`bridge.js`): `window.__DSHR_STORAGE__` (`read`/`write`/`remove`),
+  сообщение `store` (`op`/`store_key`/`value`/`id`) в конверте v1.2 и ответ
+  `store-result` адресно спрашивающему кадру.
+- **Шелл** (`crates/web/src/main.rs`): арм `store`, ключ
+  `dshr.store.<plugin>.<key>`, отказ на пустые/длинные/содержащие control-имена,
+  лимит значения 64 КиБ, ошибка storage возвращается плагину, а не роняет кадр.
+- **Попутно снят устаревший долг-текст:** `sessionStats.llmMs` давно не 0 —
+  сервер суммирует латентность шагов из журнала с C5.4b; строка в TECH-DEBT и
+  parity-доке исправлена (C5.4b уже была сделана, документация отставала).
+- Проверки: web **61** (+3: namespace и лимиты имени, cap значения), bridge
+  harness **125** (+3: адаптер, write→read, remove), smoke **99/99**
+  (C2-probe: две мутации → свежий handle гидратируется `n === 2` →
+  `clearPersisted()` → новый handle пуст), web-e2e **100/100**, cordis 9,
+  fmt/clippy, `scripts/check-runtime-assets.sh`, `dist` пересобран.
+- Попутная чистка: `cargo fmt --check` на trunk падал на трёх хунках
+  `crates/server/tests/http.rs` (дрейф с раунда 218) — файл отформатирован,
+  гейт зелёный; http 44.
+- Доки: [ADR-049](adr/049-slot-store-persistence.md), TECH-DEBT (строка → Done),
+  PLUGINS, LIMITATIONS, DEVELOPMENT, ROADMAP, client-half-parity,
+  test-cases (CLI-57).

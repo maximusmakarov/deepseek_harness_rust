@@ -1031,6 +1031,86 @@ fn post_config_snapshot(
     let _ = post.call2(&source, &message.into(), &"*".into());
 }
 
+/// Largest snapshot one plugin store may keep in the page storage. Frames are
+/// sandboxed but not trusted: a runaway store must not eat the whole quota.
+const STORE_VALUE_LIMIT: usize = 64 * 1024;
+/// Length limits of the two namespaced key parts.
+const STORE_PLUGIN_LIMIT: usize = 128;
+const STORE_KEY_LIMIT: usize = 256;
+
+/// C5.6b-style page-storage key for one slot store (C3.2), or `None` when the
+/// names cannot be stored safely.
+fn store_storage_key(plugin: &str, key: &str) -> Option<String> {
+    if plugin.is_empty() || key.is_empty() {
+        return None;
+    }
+    if plugin.len() > STORE_PLUGIN_LIMIT || key.len() > STORE_KEY_LIMIT {
+        return None;
+    }
+    if plugin.chars().any(char::is_control) || key.chars().any(char::is_control) {
+        return None;
+    }
+    Some(format!("dshr.store.{plugin}.{key}"))
+}
+
+fn store_read(plugin: &str, key: &str) -> Option<String> {
+    let name = store_storage_key(plugin, key)?;
+    web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item(&name).ok().flatten())
+}
+
+fn store_write(plugin: &str, key: &str, value: &str) -> Result<(), &'static str> {
+    if value.len() > STORE_VALUE_LIMIT {
+        return Err("store value is too large");
+    }
+    let name = store_storage_key(plugin, key).ok_or("invalid store key")?;
+    let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+    else {
+        return Err("page storage is unavailable");
+    };
+    storage
+        .set_item(&name, value)
+        .map_err(|_| "page storage rejected the write")
+}
+
+fn store_remove(plugin: &str, key: &str) {
+    let Some(name) = store_storage_key(plugin, key) else {
+        return;
+    };
+    let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+    else {
+        return;
+    };
+    let _ = storage.remove_item(&name);
+}
+
+/// Answers a frame's slot-store read/write/remove (C3.2). The reply addresses the
+/// asking frame: several frames of one plugin can be alive at the same time.
+fn post_store_result(source: Option<js_sys::Object>, id: &str, value: Option<&str>, error: &str) {
+    let Some(source) = source else {
+        return;
+    };
+    let message = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&message, &"v".into(), &1u32.into());
+    let _ = js_sys::Reflect::set(&message, &"ns".into(), &"dshr-shell".into());
+    let _ = js_sys::Reflect::set(&message, &"type".into(), &"store-result".into());
+    let _ = js_sys::Reflect::set(&message, &"id".into(), &id.into());
+    if let Some(value) = value {
+        let _ = js_sys::Reflect::set(&message, &"value".into(), &value.into());
+    }
+    if !error.is_empty() {
+        let _ = js_sys::Reflect::set(&message, &"error".into(), &error.into());
+    }
+    let Ok(post) = js_sys::Reflect::get(&source, &"postMessage".into()) else {
+        return;
+    };
+    let Some(post) = post.dyn_ref::<js_sys::Function>() else {
+        return;
+    };
+    let _ = post.call2(&source, &message.into(), &"*".into());
+}
+
 /// Pushes the live theme into every frame — registry and slot frames alike.
 fn push_theme_all(theme: &str) {
     let Some(document) = web_sys::window().and_then(|window| window.document()) else {
@@ -4430,6 +4510,32 @@ fn App() -> impl IntoView {
                         }
                     });
                 }
+                "store" => {
+                    // C3.2: slot-store persistence. A sandboxed frame has an
+                    // opaque origin and therefore no storage of its own, so the
+                    // shell keeps its snapshots in the page storage, namespaced
+                    // by the plugin name from the message envelope.
+                    let id = field_of(&data, "id");
+                    let op = field_of(&data, "op");
+                    let key = field_of(&data, "store_key");
+                    let source = source.clone();
+                    match op.as_str() {
+                        "read" => {
+                            let value = store_read(&plugin, &key);
+                            post_store_result(source, &id, value.as_deref(), "");
+                        }
+                        "write" => {
+                            let value = field_of(&data, "value");
+                            let error = store_write(&plugin, &key, &value).err().unwrap_or("");
+                            post_store_result(source, &id, None, error);
+                        }
+                        "remove" => {
+                            store_remove(&plugin, &key);
+                            post_store_result(source, &id, None, "");
+                        }
+                        _ => post_store_result(source, &id, None, "unsupported store op"),
+                    }
+                }
                 "action" => {
                     let action = field_of(&data, "action");
                     let id = field_of(&data, "id");
@@ -7088,5 +7194,44 @@ mod queue_persist_tests {
         .expect("turn");
         assert_eq!(back.preset, "coding");
         assert_eq!(back.access, "workspace_write");
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+
+    #[test]
+    fn store_keys_are_namespaced_by_plugin() {
+        assert_eq!(
+            store_storage_key("ui-kit", "panel").as_deref(),
+            Some("dshr.store.ui-kit.panel")
+        );
+        // A scope suffix is part of the runtime's key, not of the namespace.
+        assert_eq!(
+            store_storage_key("ui-kit", "panel:session-1").as_deref(),
+            Some("dshr.store.ui-kit.panel:session-1")
+        );
+    }
+
+    #[test]
+    fn empty_or_oversized_store_names_are_refused() {
+        assert!(store_storage_key("", "panel").is_none());
+        assert!(store_storage_key("ui-kit", "").is_none());
+        let long_key = "k".repeat(STORE_KEY_LIMIT + 1);
+        assert!(store_storage_key("ui-kit", &long_key).is_none());
+        let long_plugin = "p".repeat(STORE_PLUGIN_LIMIT + 1);
+        assert!(store_storage_key(&long_plugin, "panel").is_none());
+        // Control characters would let a key forge another line/document.
+        assert!(store_storage_key("ui-kit", "pan\nel").is_none());
+    }
+
+    #[test]
+    fn store_values_above_the_cap_are_refused() {
+        let oversized = "x".repeat(STORE_VALUE_LIMIT + 1);
+        assert_eq!(
+            store_write("ui-kit", "panel", &oversized),
+            Err("store value is too large")
+        );
     }
 }

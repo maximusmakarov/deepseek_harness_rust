@@ -206,11 +206,7 @@ async fn a_drain_starts_the_queued_turn_through_the_self_endpoint() {
     )
     .await;
     let id = created["session"]["id"].as_str().expect("id").to_owned();
-    let queue_path = dir
-        .path()
-        .join("sessions")
-        .join(&id)
-        .join("queue.json");
+    let queue_path = dir.path().join("sessions").join(&id).join("queue.json");
     std::fs::write(
         &queue_path,
         json!([{"prompt": "queued via drain", "preset": "coding"}]).to_string(),
@@ -239,7 +235,9 @@ async fn a_drain_starts_the_queued_turn_through_the_self_endpoint() {
         )
         .await;
         messages = session["messages"].clone();
-        if messages.to_string().contains("queued via drain") && messages.to_string().contains("pong") {
+        if messages.to_string().contains("queued via drain")
+            && messages.to_string().contains("pong")
+        {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -256,7 +254,11 @@ async fn a_drain_starts_the_queued_turn_through_the_self_endpoint() {
         Body::empty(),
     )
     .await;
-    assert_eq!(queue["turns"].as_array().expect("turns").len(), 0, "{queue}");
+    assert_eq!(
+        queue["turns"].as_array().expect("turns").len(),
+        0,
+        "{queue}"
+    );
     server.abort();
 }
 

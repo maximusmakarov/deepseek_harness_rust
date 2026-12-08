@@ -658,8 +658,9 @@ Host-сервисы выровнены по исходникам `deepseek-ai/de
 **Store-seats (C3.1).** Host-модуль `@deepseek-ai/dsh-client-store` публикуется
 в module table (reference `packages/client/store`): `createSnapshotStore` и
 `defineStore` (init + actions, baked callback'и, `shallowEqual`); `zod`/`immer`
-семантика воспроизведена plain deep-copy draft'ом, `persist` принимается но не
-персистится (ограничение). Регистрация слота может объявить `store: handle`
+семантика воспроизведена plain deep-copy draft'ом, `persist` с раунда 220 (C3.2) действительно пишется в page-storage через
+шелл (ключ `dshr.store.<plugin>.<key>`; кадр с opaque origin своего storage
+не имеет, гидрация асинхронная и локальная мутация её выигрывает). Регистрация слота может объявить `store: handle`
 или фабрику; фрейм создаёт instance на scope-key (`session` → id сессии) и
 передаёт компоненту `useStore(selector, eq)` + `actions`, а
 `inject`-фабрика для session-scope получает `(sessionId, actions)`.
