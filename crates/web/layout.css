@@ -324,3 +324,61 @@
 .app-shell.sidebar-collapsed .sidebar-toggle {
   margin: 4px auto;
 }
+
+/* Mobile drawer: below 768px the sidebar is off-canvas and the fixed toggle is
+   the only entry point; desktop keeps the toggle hidden. */
+.sidebar-drawer-toggle {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .app-shell {
+    display: block;
+    height: 100vh;
+  }
+
+  .app-shell .app-sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 20;
+    width: 280px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 24%);
+    transform: translateX(-100%);
+    transition: transform var(--ds-transition-duration) var(--ds-ease-in-out);
+  }
+
+  .app-shell.sidebar-open .app-sidebar {
+    transform: none;
+  }
+
+  .app-main {
+    height: 100vh;
+  }
+
+  .sidebar-drawer-toggle {
+    position: fixed;
+    top: 12px;
+    left: 12px;
+    z-index: 30;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0.5px solid var(--dsw-alias-border-l3);
+    border-radius: var(--dsw-radius-sm);
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+  }
+
+  .conversation-head {
+    padding-left: 56px;
+  }
+}
+
+@media (min-width: 768px) {
+  .sidebar-drawer-toggle {
+    display: none;
+  }
+}

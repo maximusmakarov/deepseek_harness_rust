@@ -188,13 +188,37 @@
   font-size: 11px;
 }
 
-.tool-card > .tool {
-  margin: 8px 10px;
-  color: var(--dsw-alias-label-secondary);
+.tool-diff {
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
   font-family: var(--dsw-font-family-code);
   font-size: 12px;
   line-height: 18px;
   white-space: pre-wrap;
+}
+
+.tool-diff span {
+  display: block;
+}
+
+.tool-diff .diff-added {
+  background: var(--dsw-alias-code-diff-added);
+  color: var(--dsw-alias-file-diff-added-marker);
+}
+
+.tool-diff .diff-deleted {
+  background: var(--dsw-alias-code-diff-deleted);
+  color: var(--dsw-alias-file-diff-deleted-marker);
+}
+
+.tool-diff .diff-hunk {
+  color: var(--dsw-alias-link);
+}
+
+.tool-diff .diff-context {
+  color: var(--dsw-alias-label-secondary);
 }
 
 .tool-output {

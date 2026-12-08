@@ -1957,6 +1957,18 @@ fn chat_node_owner(node: &ChatNode) -> String {
     .to_string()
 }
 
+fn diff_line_class(line: &str) -> &'static str {
+    if line.starts_with('+') {
+        "diff-added"
+    } else if line.starts_with('-') {
+        "diff-deleted"
+    } else if line.starts_with("@@") {
+        "diff-hunk"
+    } else {
+        "diff-context"
+    }
+}
+
 /// One tool call card (reference `ToolCall` row subset): the `tool.call.toolview`
 /// seat mounts under it with the call as owner props, and `inspectCall` is a
 /// forwarded owner callback the plugin can invoke.
@@ -1986,6 +1998,10 @@ fn ToolCallCard(call: ToolCallView, occurrence: String) -> impl IntoView {
     let name = call.name.clone();
     let call_name = call.name.clone();
     let summary = call.summary.clone();
+    let summary_lines: Vec<(String, &'static str)> = summary
+        .lines()
+        .map(|line| (format!("{line}\n"), diff_line_class(line)))
+        .collect();
     let result = call.result.clone();
     let call_id = call.id.clone();
     view! {
@@ -1994,7 +2010,13 @@ fn ToolCallCard(call: ToolCallView, occurrence: String) -> impl IntoView {
                 <strong>{name}</strong>
                 <span class="tool-status">{status}</span>
             </div>
-            {(!summary.is_empty()).then(|| view! { <p class="tool">{summary.clone()}</p> })}
+            {(!summary_lines.is_empty()).then(|| view! {
+                <pre class="tool-diff">
+                    {summary_lines.into_iter().map(|(line, class)| view! {
+                        <span class=class>{line}</span>
+                    }).collect_view()}
+                </pre>
+            })}
             {(!result.is_empty()).then(|| view! { <pre class="tool-output">{result.clone()}</pre> })}
             <SlotRegion
                 region="tool.card"
@@ -2369,6 +2391,20 @@ fn ChatTurnTail(turn: usize, seq: usize, message_id: String) -> impl IntoView {
     }
 }
 
+/// Keep the transcript pinned to the newest row unless the reader scrolled up.
+fn scroll_messages_to_bottom() {
+    let Some(element) = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.get_element_by_id("messages"))
+    else {
+        return;
+    };
+    let distance = element.scroll_height() - element.scroll_top() - element.client_height();
+    if distance < 120 {
+        element.set_scroll_top(element.scroll_height());
+    }
+}
+
 #[component]
 fn App() -> impl IntoView {
     let token = RwSignal::new(initial_token());
@@ -2527,6 +2563,7 @@ fn App() -> impl IntoView {
         .and_then(|storage| storage.get_item("dshr-sidebar-collapsed").ok().flatten())
         .is_some_and(|value| value == "1");
     let sidebar_collapsed = RwSignal::new(initial_sidebar_collapsed);
+    let sidebar_mobile_open = RwSignal::new(false);
     let toggle_sidebar = move || {
         let collapsed = !sidebar_collapsed.get_untracked();
         sidebar_collapsed.set(collapsed);
@@ -2668,6 +2705,10 @@ fn App() -> impl IntoView {
         renderer_errors,
         nested,
         nodes,
+    });
+    Effect::new(move |_| {
+        let _ = nodes.get();
+        scroll_messages_to_bottom();
     });
     // Host state for C-lite hook props and `ctx.get('sessions')`. The sidebar is
     // always expanded in the dshr shell, so `wide` is constant for now.
@@ -3463,7 +3504,11 @@ fn App() -> impl IntoView {
                 <button on:click=move |_| { let _ = js_sys::eval("window.__TAURI__.window.getCurrentWindow().close()"); }>"×"</button>
             </div>
         })}
-        <div class="app-shell" class:sidebar-collapsed=move || sidebar_collapsed.get()>
+        <div
+            class="app-shell"
+            class:sidebar-collapsed=move || sidebar_collapsed.get()
+            class:sidebar-open=move || sidebar_mobile_open.get()
+        >
             <aside class="app-sidebar">
                 <header class="sidebar-head">
                     <SlotRegion region="shell.leading" />
@@ -3542,6 +3587,11 @@ fn App() -> impl IntoView {
                     <span id="version">{move || version.get()}</span>
                 </div>
             </aside>
+            <button
+                class="sidebar-drawer-toggle"
+                title="Open sidebar"
+                on:click=move |_| sidebar_mobile_open.update(|open| *open = !*open)
+            ><Icon name="menu" /></button>
             <main class="app-main">
                 <section id="chat" class="conversation">
                     <div class="conversation-head">

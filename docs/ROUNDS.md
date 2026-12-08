@@ -2910,3 +2910,18 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Остаток Phase 3: официальные tool-карточки/diff, reasoning, stats/turn
   navigator, auto-follow/scroll-to-bottom, empty hero; Phase 4 composer
   toolbar/model picker/approval, Phase 5 settings.
+
+## Раунд 165 — UI parity A: mobile drawer, tool diff, auto-follow (08.12.2026)
+
+- Sidebar: мобильный drawer (<768px) с fixed-кнопкой меню и классом
+  `sidebar-open`; на desktop кнопка скрыта. Убран тупик, где на узком окне
+  sidebar уезжал за экран без способа открыть его.
+- Tool cards: summary diff теперь рендерится построчно (`diff-added`/
+  `diff-deleted`/`diff-hunk`/`diff-context`) с токенами
+  `--dsw-alias-code-diff-*`/`file-diff-*`, а не одной строкой.
+- Chat: эффект auto-follow прокручивает `#messages` к низу, только если
+  читатель уже у нижней границы (scroll distance < 120px), поэтому стрим не
+  выдёргивает вверх.
+- Проверки: web 40, web-e2e **35/35**, fmt/clippy/wasm-check; `dist`
+  пересобран. Остаток Phase 3: reasoning-вид, stats/turn navigator, empty
+  hero; Phase 4 composer toolbar/model picker/approval, Phase 5 settings.

@@ -14,6 +14,7 @@ pub fn Icon(name: &'static str) -> impl IntoView {
         "sun" => "M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5ZM8 1v2M8 13v2M1 8h2M13 8h2M3.1 3.1l1.4 1.4M11.5 11.5l1.4 1.4M3.1 12.9l1.4-1.4M11.5 4.5l1.4-1.4",
         "moon" => "M13 9.2A5.5 5.5 0 0 1 6.8 3 5.5 5.5 0 1 0 13 9.2Z",
         "plugins" => "M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM9 9h4v4H9z",
+        "menu" => "M2 4h12M2 8h12M2 12h12",
         "chevron-left" => "m9 4-4 4 4 4",
         "chevron-right" => "m7 4 4 4-4 4",
         "send" => "M3 8h9M9 4l4 4-4 4",
