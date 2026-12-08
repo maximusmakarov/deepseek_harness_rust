@@ -3971,3 +3971,22 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - Следующий шаг по этому долгу — уже не перемещение, а разбиение `view!`-дерева
   `App` на компоненты с props (сайдбар, чат, composer, settings/plugin-диалоги);
   это отдельный срез с e2e-контролем.
+
+## Раунд 232 — C5.6b: redaction секретов в settings-дескрипторе
+
+- Долг C5.6 (конфигурационный движок) продвинут: `describe()` больше не отдаёт
+  значения полей с `role('secret')`.
+- Портирован reference `@deepseek-ai/dsh-settings/src/redact.ts` (sidecar,
+  `bootstrap.mjs`): обход живой schemastery-ноды (`object`/`dict`/`array`/
+  `union`/`intersect`/`transform`, `meta.role === "secret"`), вырезание поля из
+  `value`, `base` и `user`, плюс запись позиций `secrets: [{path, set}]` с
+  дедупликацией путей (поле «известно, даже если пусто»).
+- `describe()` теперь отдаёт `{ns, autoGenerate, schema, value, secrets, base,
+  user, revision, applies}` — форма может рисовать write-only input, никогда не
+  получая секрет.
+- Проверки: sidecar **12** (+1: `settings_descriptors_redact_secret_fields` —
+  живой плагин с `Config`-схемой и `api_key`; секрет отсутствует в выводе
+  тула, `secrets[0]` = `{path:["api_key"], set:true}`, `user` тоже очищен),
+  cordis 45, manager 10, server 11, skills 8, smoke 99/99, fmt/clippy.
+- Остаток C5.6: legacy-импорт `settings.yaml`, генерация страниц форм,
+  миграции схем.

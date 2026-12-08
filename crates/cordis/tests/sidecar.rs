@@ -896,3 +896,109 @@ export default {
         "{value}"
     );
 }
+
+/// `role('secret')` fields are stripped from a descriptor and reported as
+/// positions with their set/unset state (C5.6b, port of the reference redact).
+#[tokio::test]
+async fn settings_descriptors_redact_secret_fields() {
+    if std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("node is not installed; skipping Cordis sidecar test");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("plugin.mjs"),
+        r#"
+// A schemastery-shaped node: callable with defaults, with `type`/`dict`/`meta`
+// on the function, exactly like a real `Config` schema.
+const Config = Object.assign(
+  (value = {}) => ({ api_key: "", region: "eu", ...value }),
+  {
+    type: "object",
+    dict: {
+      api_key: { meta: { role: "secret" } },
+      region: { type: "string" },
+    },
+    toJSON: () => ({ type: "object", properties: { region: { type: "string" } } }),
+  },
+);
+
+export { Config };
+
+export default {
+  apply(ctx) {
+    ctx.tool({
+      name: "describe",
+      description: "settings",
+      inputSchema: { type: "object" },
+      handler: async () =>
+        JSON.stringify(
+          ctx.settings.describe().map((item) => ({
+            ns: item.ns,
+            value: item.value,
+            secrets: item.secrets,
+            user: item.user,
+          })),
+        ),
+    });
+  },
+};
+"#,
+    )
+    .expect("plugin");
+    std::fs::create_dir_all(dir.path().join("cordis")).expect("cordis dir");
+    std::fs::write(
+        dir.path().join("cordis/settings.json"),
+        r#"{"redact-demo": {"api_key": "sk-live-should-not-leak", "region": "us"}}"#,
+    )
+    .expect("settings document");
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"name": "redact-demo"}"#,
+    )
+    .expect("manifest");
+
+    let connection = connect(
+        CordisPluginSpec {
+            name: "redact".into(),
+            entry: "plugin.mjs".into(),
+            root: dir.path().to_path_buf(),
+            env: Default::default(),
+            grants: dshr_config::CordisGrants::default(),
+        },
+        dir.path(),
+    )
+    .await
+    .expect("connect");
+    let tool = connection
+        .tools
+        .iter()
+        .find(|tool| tool.name() == "cordis__redact__describe")
+        .expect("describe tool");
+    let ctx = ToolCtx {
+        cwd: dir.path().to_path_buf(),
+        session_id: SessionId::new(),
+        output_limit: 10_000,
+        spill_dir: dir.path().join("spills"),
+        cancel: CancellationToken::new(),
+        prompt: None,
+    };
+    let content = tool.execute(&ctx, json!({})).await.expect("call").content;
+    assert!(
+        !content.contains("sk-live-should-not-leak"),
+        "the secret must not reach the descriptor: {content}"
+    );
+    let value: serde_json::Value = serde_json::from_str(&content).expect("json");
+    let descriptor = &value[0];
+    assert_eq!(descriptor["ns"], json!("redact-demo"));
+    assert_eq!(descriptor["value"]["region"], json!("us"));
+    assert!(descriptor["value"].get("api_key").is_none(), "{descriptor}");
+    assert_eq!(descriptor["secrets"][0]["path"], json!(["api_key"]));
+    assert_eq!(descriptor["secrets"][0]["set"], json!(true));
+    // The raw user section is redacted as well.
+    assert!(descriptor["user"].get("api_key").is_none(), "{descriptor}");
+}

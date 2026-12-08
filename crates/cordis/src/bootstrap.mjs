@@ -746,15 +746,96 @@ function resolveSettings(entry) {
   }
 }
 
+// --- Settings secret redaction (C5.6b) -------------------------------------
+// A schemastery node declares a write-only field with `role('secret')`. Such
+// values never cross a wire boundary: a descriptor carries the stripped value
+// plus the list of secret positions, so a settings page can render a
+// write-only input without ever receiving the secret. Port of the reference
+// `@deepseek-ai/dsh-settings/redact`.
+function redactIsRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function redactWalk(node, value, path, secrets) {
+  if (node === undefined || node === null) return value;
+  if (node.meta && node.meta.role === "secret") {
+    secrets.push({ path, set: value !== undefined });
+    return undefined;
+  }
+  switch (node.type) {
+    case "object": {
+      const properties = node.dict || {};
+      const source = redactIsRecord(value) ? value : undefined;
+      const rebuilt = {};
+      if (source !== undefined) {
+        for (const [key, entry] of Object.entries(source)) {
+          if (key in properties) continue;
+          rebuilt[key] = entry;
+        }
+      }
+      for (const [key, child] of Object.entries(properties)) {
+        const stripped = redactWalk(child, source === undefined ? undefined : source[key], [...path, key], secrets);
+        if (stripped !== undefined) rebuilt[key] = stripped;
+      }
+      return source === undefined && Object.keys(rebuilt).length === 0 ? value : rebuilt;
+    }
+    case "dict": {
+      if (!redactIsRecord(value)) return value;
+      const rebuilt = {};
+      for (const [key, entryValue] of Object.entries(value)) {
+        const stripped = redactWalk(node.inner, entryValue, [...path, key], secrets);
+        if (stripped !== undefined) rebuilt[key] = stripped;
+      }
+      return rebuilt;
+    }
+    case "array": {
+      if (!Array.isArray(value)) return value;
+      return value.map((entryValue, index) => redactWalk(node.inner, entryValue, [...path, String(index)], secrets));
+    }
+    case "union":
+    case "intersect":
+      return (node.list || []).reduce(
+        (current, child) => redactWalk(child, current, path, secrets),
+        value,
+      );
+    case "transform":
+      return redactWalk(node.inner, value, path, secrets);
+    default:
+      return value;
+  }
+}
+
+/// Strips every `role('secret')` field the schema declares from `value` and
+/// reports each position (with whether it held a value).
+function redactSettingsValue(schema, value) {
+  const secrets = [];
+  const stripped = redactWalk(schema, value, [], secrets);
+  const positions = new Map();
+  for (const secret of secrets) {
+    const key = JSON.stringify(secret.path);
+    const previous = positions.get(key);
+    positions.set(key, {
+      path: secret.path,
+      set: secret.set || Boolean(previous && previous.set),
+    });
+  }
+  return { value: stripped, secrets: [...positions.values()] };
+}
+
 function settingsDescriptor(entry) {
+  const redacted = redactSettingsValue(entry.schema, entry.value);
+  const base =
+    entry.base === undefined ? undefined : redactSettingsValue(entry.schema, entry.base).value;
+  const user = redactSettingsValue(entry.schema, settingsUserSection(entry.ns)).value;
   return {
     ns: entry.ns,
     // A plugin brings its own page unless it asked for a generated one.
     autoGenerate: entry.ns === pluginNamespace ? (settingsPresentation?.auto ?? true) : true,
     schema: typeof entry.schema?.toJSON === "function" ? entry.schema.toJSON() : undefined,
-    value: entry.value,
-    base: entry.base,
-    user: settingsUserSection(entry.ns),
+    value: redacted.value,
+    secrets: redacted.secrets,
+    base,
+    user,
     revision: entry.revision,
     applies: entry.applies,
   };
