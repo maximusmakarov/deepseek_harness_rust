@@ -27,6 +27,7 @@ e2e. Внешние блокеры (Apple Developer ID) не считаются 
 | P1.11 | **Экспорт транскрипта** | ✅ раунд 210 | `GET /v1/sessions/{id}/export` (Markdown, `Content-Disposition`), ссылка Export в сайдбаре; tool-результаты обрезаны до 4000 символов, изображения — ссылкой. Post-plan UX. |
 | P1.12 | **Копирование сообщения** | ✅ раунд 211 | Кнопка на строке чата (hover/focus) копирует текст узла через Clipboard API; успех/ошибка в статусе. Post-plan UX. |
 | P1.13 | **Command palette** | ✅ раунд 212 | `Cmd/Ctrl+K`: new session, settings, plugins, theme, sidebar, export, переход к любой сессии; фильтр, ↑/↓, Enter, Escape, клик. Post-plan UX. |
+| P1.14 | **Черновик composer'а** | ✅ раунд 213 | Текст черновика per-session в localStorage, переживает switch/reload, очищается при send/delete; вложения не персистятся (байты). Post-plan UX. |
 
 ## P0 — desktop
 

@@ -2846,6 +2846,54 @@ def run(args: argparse.Namespace) -> int:
             audit_entry,
         )
 
+        # The composer draft is per session and survives a reload.
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const textarea = document.querySelector('textarea');
+                const setter = Object.getOwnPropertyDescriptor(
+                    window.HTMLTextAreaElement.prototype, 'value').set;
+                setter.call(textarea, 'draft survives reload');
+                textarea.dispatchEvent(new Event('input', {bubbles: true}));
+                return true;
+            })()""",
+        )
+        href = evaluate(smoke, dt, "location.href")
+        dt.call("Page.navigate", {"url": href})
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "document.readyState === 'complete' && document.querySelectorAll('.session').length >= 1",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="reloaded session list",
+        )
+        evaluate(smoke, dt, "document.querySelector('.session')?.click()")
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "document.querySelector('textarea')?.value === 'draft survives reload'",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="restored draft",
+        )
+        check("the composer draft survives a reload", True)
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const textarea = document.querySelector('textarea');
+                const setter = Object.getOwnPropertyDescriptor(
+                    window.HTMLTextAreaElement.prototype, 'value').set;
+                setter.call(textarea, '');
+                textarea.dispatchEvent(new Event('input', {bubbles: true}));
+                return true;
+            })()""",
+        )
+
         sessions = json.loads(
             urllib.request.urlopen(
                 urllib.request.Request(

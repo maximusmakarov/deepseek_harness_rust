@@ -622,6 +622,40 @@ fn connect_session_feed(token: String, sessions: RwSignal<Vec<SessionSummary>>) 
     });
 }
 
+const DRAFT_PREFIX: &str = "dshr-draft:";
+
+fn draft_key(session: &str) -> String {
+    format!("{DRAFT_PREFIX}{session}")
+}
+
+fn load_draft(session: &str) -> String {
+    web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item(&draft_key(session)).ok().flatten())
+        .unwrap_or_default()
+}
+
+fn save_draft(session: &str, text: &str) {
+    let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+    else {
+        return;
+    };
+    let key = draft_key(session);
+    if text.is_empty() {
+        let _ = storage.remove_item(&key);
+    } else {
+        let _ = storage.set_item(&key, text);
+    }
+}
+
+fn clear_draft(session: &str) {
+    if let Some(storage) =
+        web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+    {
+        let _ = storage.remove_item(&draft_key(session));
+    }
+}
+
 fn stored_token() -> String {
     web_sys::window()
         .and_then(|window| window.local_storage().ok().flatten())
@@ -3872,6 +3906,11 @@ fn App() -> impl IntoView {
         queue_synced.set(false);
         current.set(Some(id.clone()));
         queue.set(Vec::new());
+        // Attachments and the draft are per session too; the draft survives a
+        // switch/reload in localStorage, attachments do not (they are bytes).
+        attachments.set(Vec::new());
+        attachment_note.set(String::new());
+        prompt.set(load_draft(&id));
         nodes.set(Vec::new());
         streaming.set(false);
         approval.set(None);
@@ -3982,6 +4021,9 @@ fn App() -> impl IntoView {
                     // appears after a refresh.
                     nodes.set(Vec::new());
                     streaming.set(false);
+                    prompt.set(String::new());
+                    attachments.set(Vec::new());
+                    attachment_note.set(String::new());
                     queue_synced.set(false);
                     queue.set(Vec::new());
                     queue_synced.set(true);
@@ -4061,6 +4103,7 @@ fn App() -> impl IntoView {
         spawn_local(async move {
             match delete_request(&format!("/v1/sessions/{id}"), &token_value).await {
                 Ok(()) => {
+                    clear_draft(&id);
                     if current.get_untracked().as_deref() == Some(id.as_str()) {
                         close_events();
                         current.set(None);
@@ -4092,6 +4135,7 @@ fn App() -> impl IntoView {
         let preset_value = preset.get_untracked();
         let access_value = access.get_untracked();
         prompt.set(String::new());
+        clear_draft(&session);
         attachments.set(Vec::new());
         attachment_note.set(String::new());
         // A running turn owns the session (the server answers 409 otherwise), so
@@ -5426,6 +5470,9 @@ fn App() -> impl IntoView {
                         on:input=move |event| {
                             let value = event_target_value(&event);
                             prompt.set(value.clone());
+                            if let Some(session) = current.get_untracked() {
+                                save_draft(&session, &value);
+                            }
                             preset_index.set(0);
                             access_menu_open.set(false);
                             if !value.starts_with('/') {
