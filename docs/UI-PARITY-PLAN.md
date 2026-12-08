@@ -1,7 +1,8 @@
 # UI-паритет с DeepSeek Harness: вариант A (Leptos, без React-переписывания)
 
-**Статус:** выполняется. Phase 0 (матрица) и Phase 1 (DSH-токены, light/dark,
-иконки) — первый срез; Phase 2 (AppFrame/sidebar/header) начат.
+**Статус:** ✅ завершён в рамках варианта A. Phase 0–6 закрыты; usage-статистика
+и context meter исключены из-за отсутствия данных в API, view-split частично
+вынесен в `ui/*` и записан в TECH-DEBT.
 **Цель:** привести web-UI `dshr` к визуальному и поведенческому виду
 DeepSeek Harness (DSH), сохранив Leptos-шелл и текущий API `dshr`.
 
@@ -245,3 +246,30 @@ design tokens, shell-разметки и экранов в существующ�
 
 После этого станет видно фактическую стоимость этапов 3–5, и план можно
 уточнить.
+
+## 13. Результат и границы
+
+Закрыто:
+
+- Phase 0: [матрица](UI-PARITY-MATRIX.md), DSH-референс `0.2.2-rc.5`, ручной
+  чек-лист скриншотов, dshr baselines.
+- Phase 1: официальные `--dsw-*` tokens, light/dark, `ui/icons`,
+  `ui/markdown`, `ui/chat` (projection/diff), `ui/layout`.
+- Phase 2: AppFrame-сетка 280/56, sidebar, header, collapse, mobile drawer,
+  width drag 264–420, группировка сессий по датам, иконки.
+- Phase 3: markdown-рендер, tool diff, reasoning, auto-follow, empty hero,
+  turn jump; usage-panel исключён (нет usage в `SessionResponse`).
+- Phase 4: composer card, Enter/Shift+Enter, model picker, approval/question;
+  context meter/queue исключены (нет token-usage в API).
+- Phase 5: settings overlay/nav/cards, Connection/Appearance/Models/Web search/
+  Plugins.
+- Phase 6: visual-review screenshots, baselines, `dist`, финальные гейты.
+
+Осознанные ограничения:
+
+- полный React-шелл/C-full не делался — это вариант A;
+- view-компоненты (`ChatNodeRow`, composer, settings, plugin-панели) пока в
+  `main.rs`; вынос в `ui/*` — TECH-DEBT P3;
+- пиксельный diff с DSH не гейт: динамические ID/время; сравнение ручное по
+  baseline-скриншотам;
+- API `dshr` не менялся, поэтому stats/context meter недоступны.

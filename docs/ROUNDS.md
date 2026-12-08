@@ -3070,3 +3070,14 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   `main.rs` — это записано в TECH-DEBT и не меняет поведение.
 - Проверки: web 40, web-e2e **41/41**, fmt/clippy/wasm-check; `dist`
   пересобран.
+
+## Раунд 178 — UI parity A: завершение (08.12.2026)
+
+- Все фазы варианта A закрыты в оговорённом объёме; результат и ограничения
+  зафиксированы в [UI-PARITY-PLAN](UI-PARITY-PLAN.md#13-результат-и-границы).
+- Финальные проверки после split: web 40, web-e2e **41/41**, plugin-smoke
+  **97/97**, fmt/clippy/wasm; server/desktop/evals/perf/cargo-deny прогнаны
+  ранее в этом же срезе.
+- Осознанно вне скоупа: React C-full, usage-статистика/context meter (нет
+  данных в API), полный вынос view-компонентов из `main.rs` (TECH-DEBT),
+  ручные эталонные скриншоты DSH.
