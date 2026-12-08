@@ -3085,7 +3085,7 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 ## Раунд 179 — loopback auto-auth без токена в UI (08.12.2026)
 
 - `GET /` на loopback-bind ставит `HttpOnly; SameSite=Strict` cookie
-  `dshr_session=<token>`; `authorize` принимает её наравне с bearer/query, а
+  `dshr_session=<per-process random>`; `authorize` принимает её наравне с bearer/query, а
   rate-limit ключуется тем же cookie. Для `0.0.0.0` cookie не ставится.
 - Web UI: убран ввод API token из Settings → Connection и кнопка Connect в
   sidebar; `get_json`/`post_json`/plugin-запросы/SSE добавляют bearer только

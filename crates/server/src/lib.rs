@@ -114,6 +114,9 @@ pub struct AppState {
     settings: Arc<Mutex<()>>,
     /// Models-page feed: `providers` snapshots and `apply_error` diagnostics.
     provider_events: broadcast::Sender<Value>,
+    /// Per-process cookie value for the loopback web shell. It is independent
+    /// of the bearer token so an arbitrary `--token` never goes into a header.
+    session_cookie: String,
     tools: Arc<ToolRegistry>,
     store: Arc<SessionStore>,
     sessions: Arc<Mutex<Option<SessionListCache>>>,
@@ -173,6 +176,7 @@ impl AppState {
             reloader: None,
             settings: Arc::new(Mutex::new(())),
             provider_events: broadcast::channel(64).0,
+            session_cookie: uuid::Uuid::new_v4().simple().to_string(),
             tools,
             store,
             sessions: Arc::new(Mutex::new(None)),
@@ -3532,7 +3536,7 @@ pub(crate) fn authorize(
     let cookie_token = session_cookie(headers);
     if header_token == Some(state.config.token.as_str())
         || query_token == Some(state.config.token.as_str())
-        || cookie_token == Some(state.config.token.as_str())
+        || cookie_token == Some(state.session_cookie.as_str())
     {
         Ok(())
     } else {
@@ -3558,7 +3562,7 @@ async fn index(State(state): State<AppState>) -> Response {
     if state.config.bind.ip().is_loopback()
         && let Ok(cookie) = axum::http::HeaderValue::from_str(&format!(
             "dshr_session={}; Path=/; HttpOnly; SameSite=Strict",
-            state.config.token
+            state.session_cookie
         ))
     {
         response.headers_mut().insert(header::SET_COOKIE, cookie);
