@@ -31,3 +31,6 @@ Orchestration с ролями, правами и активным chip в compos
 
 `dshr-access-levels-1440-dark.png` — access dropdown: Read only, Workspace
 write, Full access (disabled without --danger), Auto review EXP.
+
+`dshr-desktop-1280-dark.png` — Tauri desktop на macOS: тот же shell, mode/
+access chips и DSH-настройки; окно 1280×860.

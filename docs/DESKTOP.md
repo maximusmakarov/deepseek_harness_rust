@@ -1,5 +1,28 @@
 # Desktop
 
+## Текущий вид (08.12.2026)
+
+Desktop-оболочка запускает локальный `dshr serve` и открывает тот же Web UI:
+DSH-подобный sidebar, Settings 800×800, Plugins page, composer modes и access
+chip. Окно — 1280×860 (min 720×480); транспорт — тот же HTTP/SSE, без
+нативных API в странице.
+
+![desktop](screenshots/ui/dshr-desktop-1280-dark.png)
+
+Сборка и запуск:
+
+```sh
+trunk build --release --manifest-path crates/web/Cargo.toml  # from crates/web
+scripts/package-desktop.sh 0.1.0
+open dist/dshr.app
+```
+
+`scripts/package-desktop.sh` кладёт в bundle оба бинаря (`dshr-desktop` и
+`dshr serve`), поэтому встроенный сервер отдаёт актуальный `crates/web/dist`.
+Full access в access-меню включается только если встроенный сервер запущен с
+`--danger`; по умолчанию desktop, как и `dshr serve`, работает в
+`workspace-write`.
+
 ## Самодостаточное приложение (по умолчанию)
 
 Как официальный DSH Desktop, `dshr-desktop` по умолчанию **самодостаточен**: при

@@ -3171,3 +3171,14 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   и delegated workers; Plan/Question/Orchestration parent остаются read-only.
 - Проверки: server http 31, agent access test, web 40, web-e2e **50/50**
   (+access menu/disabled full/read-only chip), plugin-smoke 99/99, clippy/fmt.
+
+## Раунд 185 — desktop bundle с текущим UI (08.12.2026)
+
+- `scripts/package-desktop.sh 0.1.0` пересобрал `dist/dshr.app` с новыми
+  `dshr` и `dshr-desktop`; встроенный loopback-сервер отдаёт актуальный
+  `crates/web/dist`.
+- Проверено живым запуском `dshr-desktop --local` на временном `DSH_HOME`:
+  окно 1280×860 показывает тот же shell, DSH-settings, mode/access chips;
+  скриншот `docs/screenshots/ui/dshr-desktop-1280-dark.png`.
+- Desktop tests: 47 + 3; bundle ad-hoc signed, `.zip` для передачи рядом в
+  `dist/` (артефакт не коммитится).
