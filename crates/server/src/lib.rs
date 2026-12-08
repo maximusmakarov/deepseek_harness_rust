@@ -3109,6 +3109,7 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
         "language": &state.config.language,
         "desktop": desktop,
         "credential_onboarding": credential_onboarding,
+        "permission_mode": state.config.mode.key(),
     }))
 }
 
@@ -3224,6 +3225,9 @@ struct TurnRequest {
     /// Slash-selected role preset; absent keeps the legacy behavior.
     #[serde(default)]
     preset: Option<String>,
+    /// Access level selected in the composer; cannot exceed the server mode.
+    #[serde(default)]
+    access: Option<String>,
 }
 
 /// Child-agent runner for Orchestration mode. It runs a fresh session with
@@ -3275,6 +3279,23 @@ async fn start_turn(
         None => None,
         Some(key) => Some(TurnPreset::from_key(key).ok_or(StatusCode::BAD_REQUEST)?),
     };
+    let access = match body.access.as_deref() {
+        None => None,
+        Some(key) => {
+            let level = PermissionMode::from_key(key).ok_or(StatusCode::BAD_REQUEST)?;
+            if level == PermissionMode::DangerFull
+                && state.config.mode != PermissionMode::DangerFull
+            {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            if level == PermissionMode::WorkspaceWrite
+                && state.config.mode == PermissionMode::ReadOnly
+            {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            Some(level)
+        }
+    };
     let session = state.store.open(&id).map_err(not_found)?;
     let runtime = state.runtime(&id).await;
     if runtime
@@ -3314,13 +3335,22 @@ async fn start_turn(
         approvals: Arc::clone(&runtime.approvals),
         counter: Arc::clone(&runtime.approval_counter),
     });
-    let policy = ApprovalPolicy {
-        mode: preset.map_or(state.config.mode, |role| {
-            role.permission_mode(state.config.mode)
+    let mode = match preset {
+        Some(TurnPreset::Plan | TurnPreset::Question | TurnPreset::Orchestration) => {
+            PermissionMode::ReadOnly
+        }
+        _ => access.unwrap_or_else(|| {
+            preset.map_or(state.config.mode, |role| {
+                role.permission_mode(state.config.mode)
+            })
         }),
+    };
+    let policy = ApprovalPolicy {
+        mode,
         workspace: state.config.workspace.clone(),
         approver,
         preset,
+        access,
     };
     let system_prompt = preset.map_or_else(
         || state.config.system_prompt.clone(),
@@ -3337,8 +3367,9 @@ async fn start_turn(
     let mut tools = Arc::clone(&state.tools);
     if preset == Some(TurnPreset::Orchestration) {
         let child_policy = ApprovalPolicy {
-            mode: state.config.mode,
+            mode: access.unwrap_or(state.config.mode),
             preset: Some(TurnPreset::Coding),
+            access,
             ..policy.clone()
         };
         let child_config = AgentConfig {

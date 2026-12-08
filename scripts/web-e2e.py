@@ -399,6 +399,64 @@ def run(args: argparse.Namespace) -> int:
                 return true;
             })()""",
         )
+        evaluate(smoke, dt, "document.querySelector('.access-chip').click()")
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.access-menu')"),
+            timeout=STEP_TIMEOUT,
+            label="access level menu",
+        )
+        check(
+            "access menu lists four levels",
+            evaluate(smoke, dt, "document.querySelectorAll('.access-option').length") == 4,
+        )
+        check(
+            "full access stays disabled on a workspace server",
+            evaluate(
+                smoke,
+                dt,
+                "[...document.querySelectorAll('.access-option')].find(b => b.textContent.includes('Full access')).disabled",
+            )
+            is True,
+        )
+        check(
+            "auto review is marked experimental and disabled",
+            evaluate(
+                smoke,
+                dt,
+                "[...document.querySelectorAll('.access-option')].find(b => b.textContent.includes('Auto review')).disabled",
+            )
+            is True,
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const option = [...document.querySelectorAll('.access-option')]
+                    .find(button => button.textContent.includes('Read only'));
+                option.click();
+                return true;
+            })()""",
+        )
+        check(
+            "access chip switches to Read only",
+            evaluate(
+                smoke,
+                dt,
+                "document.querySelector('.access-chip')?.textContent.includes('Read only')",
+            )
+            is True,
+        )
+        evaluate(smoke, dt, "document.querySelector('.access-chip').click()")
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const option = [...document.querySelectorAll('.access-option')]
+                    .find(button => button.textContent.includes('Workspace write'));
+                option.click();
+                return true;
+            })()""",
+        )
         check(
             "official DSH tokens are loaded",
             evaluate(

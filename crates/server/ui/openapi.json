@@ -59,7 +59,7 @@
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
         "requestBody": {
           "required": true,
-          "content": {"application/json": {"schema": {"type": "object", "required": ["prompt"], "properties": {"prompt": {"type": "string"}, "preset": {"type": "string", "enum": ["plan", "coding", "question", "orchestration"], "description": "Role preset; plan/question/orchestration are read-only, coding keeps the server permission mode"}}}}}
+          "content": {"application/json": {"schema": {"type": "object", "required": ["prompt"], "properties": {"prompt": {"type": "string"}, "preset": {"type": "string", "enum": ["plan", "coding", "question", "orchestration"], "description": "Role preset; plan/question/orchestration are read-only, coding keeps the server permission mode"}, "access": {"type": "string", "enum": ["read_only", "workspace_write", "danger_full"], "description": "Access level for this turn; danger_full requires the server to run with --danger, auto_review is not enabled"}}}}}
         },
         "responses": {"200": {"description": "Turn accepted"}, "429": {"description": "Rate limited"}}
       }

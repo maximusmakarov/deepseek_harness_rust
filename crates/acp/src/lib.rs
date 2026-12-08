@@ -546,6 +546,7 @@ impl AcpServer {
                 rpc,
             }),
             preset: None,
+            access: None,
         };
         let config = AgentConfig {
             system_prompt: self.config.system_prompt.clone(),

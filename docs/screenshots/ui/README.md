@@ -28,3 +28,6 @@ Built-in tabs, карточки, поиск и переключатели.
 
 `dshr-slash-modes-1440-dark.png` — slash-меню режимов Plan/Coding/Question/
 Orchestration с ролями, правами и активным chip в composer.
+
+`dshr-access-levels-1440-dark.png` — access dropdown: Read only, Workspace
+write, Full access (disabled without --danger), Auto review EXP.

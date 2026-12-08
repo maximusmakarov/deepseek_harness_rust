@@ -54,6 +54,27 @@ pub enum PermissionMode {
     DangerFull,
 }
 
+impl PermissionMode {
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read_only",
+            Self::WorkspaceWrite => "workspace_write",
+            Self::DangerFull => "danger_full",
+        }
+    }
+
+    #[must_use]
+    pub fn from_key(value: &str) -> Option<Self> {
+        match value {
+            "read_only" => Some(Self::ReadOnly),
+            "workspace_write" => Some(Self::WorkspaceWrite),
+            "danger_full" => Some(Self::DangerFull),
+            _ => None,
+        }
+    }
+}
+
 /// The role a turn runs as. Each role owns a distinct tool allowlist; the
 /// slash menu maps these to Plan / Coding / Question / Orchestration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +231,9 @@ pub struct ApprovalPolicy {
     /// Present when the turn came from a mode preset; out-of-role tools are
     /// denied before the mode/approval decision.
     pub preset: Option<TurnPreset>,
+    /// Explicit access-level choice. ReadOnly is a hard deny for mutating tools,
+    /// unlike the legacy ReadOnly mode which only escalates to approval.
+    pub access: Option<PermissionMode>,
 }
 
 impl ApprovalPolicy {
@@ -239,6 +263,14 @@ impl ApprovalPolicy {
     }
 
     fn decide(&self, tool: &str, input: &Value) -> Decision {
+        if self.access == Some(PermissionMode::ReadOnly)
+            && !matches!(
+                tool,
+                "read" | "glob" | "grep" | "todo" | "present" | "ask_user"
+            )
+        {
+            return Decision::Deny(format!("read-only access does not allow {} tools", tool));
+        }
         if let Some(preset) = self.preset
             && !preset.allows(tool)
         {
@@ -936,6 +968,7 @@ mod tests {
             workspace: dir.path().to_path_buf(),
             approver,
             preset: None,
+            access: None,
         }
     }
 
@@ -1439,6 +1472,7 @@ mod tests {
             workspace: dir.path().to_path_buf(),
             approver: Arc::new(AutoApprover),
             preset: Some(TurnPreset::Plan),
+            access: None,
         };
         assert!(
             policy
@@ -1449,6 +1483,35 @@ mod tests {
         assert!(matches!(
             policy
                 .check("write", &serde_json::json!({"path": "x", "content": "y"}))
+                .await,
+            Err(AgentError::Denied(_))
+        ));
+        assert!(matches!(
+            policy
+                .check("bash", &serde_json::json!({"command": "ls"}))
+                .await,
+            Err(AgentError::Denied(_))
+        ));
+    }
+    #[tokio::test]
+    async fn read_only_access_denies_mutations_with_an_auto_approver() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let policy = ApprovalPolicy {
+            mode: PermissionMode::ReadOnly,
+            workspace: dir.path().to_path_buf(),
+            approver: Arc::new(AutoApprover),
+            preset: None,
+            access: Some(PermissionMode::ReadOnly),
+        };
+        assert!(
+            policy
+                .check("read", &serde_json::json!({"path": "x"}))
+                .await
+                .is_ok()
+        );
+        assert!(matches!(
+            policy
+                .check("edit", &serde_json::json!({"path": "x"}))
                 .await,
             Err(AgentError::Denied(_))
         ));

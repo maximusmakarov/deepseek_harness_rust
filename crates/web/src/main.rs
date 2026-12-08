@@ -93,6 +93,9 @@ struct HealthResponse {
     /// UI language from the server; absent on servers that predate it.
     #[serde(default)]
     language: Option<String>,
+    /// Highest access level the server was started with.
+    #[serde(default)]
+    permission_mode: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -2295,6 +2298,73 @@ fn store_preset(value: &str) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct AccessOption {
+    key: &'static str,
+    label: &'static str,
+    description: &'static str,
+    experimental: bool,
+}
+
+const ACCESS_OPTIONS: [AccessOption; 4] = [
+    AccessOption {
+        key: "read_only",
+        label: "Read only",
+        description: "Inspect files; edits and shell are denied.",
+        experimental: false,
+    },
+    AccessOption {
+        key: "workspace_write",
+        label: "Workspace write",
+        description: "Edit inside the workspace; shell asks for approval.",
+        experimental: false,
+    },
+    AccessOption {
+        key: "danger_full",
+        label: "Full access",
+        description: "All tools and shell without approval.",
+        experimental: false,
+    },
+    AccessOption {
+        key: "auto_review",
+        label: "Auto review",
+        description: "Experimental automatic approval review.",
+        experimental: true,
+    },
+];
+
+fn access_label(key: &str) -> &'static str {
+    ACCESS_OPTIONS
+        .iter()
+        .find(|option| option.key == key)
+        .map_or("Workspace write", |option| option.label)
+}
+
+fn access_available(server: &str, key: &str) -> bool {
+    match key {
+        "read_only" => true,
+        "workspace_write" => server != "read_only",
+        "danger_full" => server == "danger_full",
+        _ => false,
+    }
+}
+
+fn initial_access() -> String {
+    web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item("dshr-access").ok().flatten())
+        .filter(|value| ACCESS_OPTIONS.iter().any(|option| option.key == value))
+        .unwrap_or_else(|| "workspace_write".to_owned())
+}
+
+fn store_access(value: &str) {
+    if let Some(storage) =
+        web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+    {
+        let _ = storage.set_item("dshr-access", value);
+    }
+}
+
 #[component]
 fn PackageCard(
     package: PackageHit,
@@ -2342,6 +2412,9 @@ fn App() -> impl IntoView {
     let current = RwSignal::new(None::<String>);
     let prompt = RwSignal::new(String::new());
     let preset = RwSignal::new(initial_preset());
+    let access = RwSignal::new(initial_access());
+    let server_access = RwSignal::new(String::from("workspace_write"));
+    let access_menu_open = RwSignal::new(false);
     let preset_menu_open = RwSignal::new(false);
     let preset_index = RwSignal::new(0usize);
     let slash_query = Memo::new(move |_| {
@@ -2692,6 +2765,17 @@ fn App() -> impl IntoView {
                 if let Some(code) = health.language {
                     lang.set(dshr_i18n::Lang::parse(&code));
                 }
+                if let Some(mode) = health.permission_mode {
+                    server_access.set(mode.clone());
+                    if !access_available(&mode, &access.get_untracked()) {
+                        let fallback = if mode == "read_only" {
+                            "read_only"
+                        } else {
+                            "workspace_write"
+                        };
+                        access.set(fallback.to_owned());
+                    }
+                }
             }
         });
     }
@@ -2711,6 +2795,17 @@ fn App() -> impl IntoView {
                         version.set(health.version);
                         if let Some(code) = health.language {
                             lang.set(dshr_i18n::Lang::parse(&code));
+                        }
+                        if let Some(mode) = health.permission_mode {
+                            server_access.set(mode.clone());
+                            if !access_available(&mode, &access.get_untracked()) {
+                                let fallback = if mode == "read_only" {
+                                    "read_only"
+                                } else {
+                                    "workspace_write"
+                                };
+                                access.set(fallback.to_owned());
+                            }
                         }
                     }
                     if let Ok(data) =
@@ -2849,6 +2944,7 @@ fn App() -> impl IntoView {
         }
         let token_value = token.get_untracked();
         let preset_value = preset.get_untracked();
+        let access_value = access.get_untracked();
         prompt.set(String::new());
         nodes.update(|items| {
             let turn = items.iter().filter(|node| node.kind == "user").count() + 1;
@@ -2873,7 +2969,11 @@ fn App() -> impl IntoView {
             let result = post_json::<Value>(
                 &format!("/v1/sessions/{session}/turns"),
                 &token_value,
-                &serde_json::json!({"prompt": value, "preset": preset_value}),
+                &serde_json::json!({
+                    "prompt": value,
+                    "preset": preset_value,
+                    "access": access_value,
+                }),
             )
             .await;
             if let Err(error) = result {
@@ -3704,6 +3804,67 @@ fn App() -> impl IntoView {
                             })}
                         </div>
                     })}
+                    {move || access_menu_open.get().then(|| view! {
+                        <div class="access-menu" role="listbox" aria-label="Access level">
+                            <div class="preset-menu-head">
+                                <span>"Access level"</span>
+                                <span class="preset-menu-hint">
+                                    {move || format!("server: {}", access_label(&server_access.get()))}
+                                </span>
+                            </div>
+                            {ACCESS_OPTIONS.into_iter().map(|option| {
+                                let option_key = option.key;
+                                let available = access_available(&server_access.get(), option_key);
+                                let active = move || access.get() == option_key;
+                                view! {
+                                    <button
+                                        type="button"
+                                        class="access-option"
+                                        class:active=active
+                                        class:disabled=!available
+                                        disabled=!available
+                                        role="option"
+                                        aria-selected=move || active().to_string()
+                                        title=if !available {
+                                            "Not available with this server permission mode"
+                                        } else if option.experimental {
+                                            "Experimental; not enabled in this build"
+                                        } else {
+                                            option.description
+                                        }
+                                        on:click=move |_| {
+                                            if !available {
+                                                return;
+                                            }
+                                            access.set(option_key.to_owned());
+                                            store_access(option_key);
+                                            access_menu_open.set(false);
+                                        }
+                                    >
+                                        <span class="preset-option-icon">
+                                            <Icon name=match option_key {
+                                                "read_only" => "shield",
+                                                "workspace_write" => "code",
+                                                "danger_full" => "network",
+                                                _ => "help",
+                                            } />
+                                        </span>
+                                        <span class="preset-option-copy">
+                                            <span class="preset-option-title">
+                                                <strong>{option.label}</strong>
+                                                {option.experimental.then(|| view! { <span class="exp-badge">"EXP"</span> })}
+                                            </span>
+                                            <span class="preset-desc">{option.description}</span>
+                                        </span>
+                                        {move || active().then(|| view! { <Icon name="check" /> })}
+                                    </button>
+                                }
+                            }).collect_view()}
+                            <p class="access-note">
+                                "Plan, Question and Orchestration run read-only; this level applies to Coding and delegated workers."
+                            </p>
+                        </div>
+                    })}
                     <textarea
                         rows="3"
                         placeholder="Ask dshr… (type / for modes)"
@@ -3712,6 +3873,7 @@ fn App() -> impl IntoView {
                             let value = event_target_value(&event);
                             prompt.set(value.clone());
                             preset_index.set(0);
+                            access_menu_open.set(false);
                             if !value.starts_with('/') {
                                 preset_menu_open.set(false);
                             }
@@ -3833,12 +3995,29 @@ fn App() -> impl IntoView {
                             title="Turn mode"
                             on:click=move |_| {
                                 preset_menu_open.update(|open| *open = !*open);
+                                access_menu_open.set(false);
                                 preset_index.set(0);
                             }
                         >
                             <Icon name="shield" />
                             <span>{move || preset_label(&preset.get())}</span>
                             <span class="preset-chip-role">{move || preset_role(&preset.get())}</span>
+                            <Icon name="chevron-down" />
+                        </button>
+                        <button
+                            type="button"
+                            class="access-chip"
+                            title="Access level"
+                            on:click=move |_| {
+                                access_menu_open.update(|open| *open = !*open);
+                                preset_menu_open.set(false);
+                                if prompt.get_untracked().starts_with('/') {
+                                    prompt.set(String::new());
+                                }
+                            }
+                        >
+                            <Icon name="shield" />
+                            <span>{move || access_label(&access.get())}</span>
                             <Icon name="chevron-down" />
                         </button>
                         <button type="submit" prop:disabled=move || busy.get()>"Send"</button>

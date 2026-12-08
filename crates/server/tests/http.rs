@@ -163,6 +163,7 @@ async fn health_reports_the_configured_language() {
     assert!(body["version"].is_string(), "{body}");
     assert_eq!(body["desktop"], false, "{body}");
     assert_eq!(body["credential_onboarding"], true, "{body}");
+    assert_eq!(body["permission_mode"], "danger_full", "{body}");
 
     std::fs::write(
         dir.path().join("config.yaml"),
@@ -1235,6 +1236,16 @@ async fn turn_presets_are_validated_and_forwarded() {
     .await;
     assert_eq!(status, StatusCode::OK, "{accepted}");
     assert_eq!(accepted["accepted"], true);
+
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/v1/sessions/{id}/turns"),
+        Some("test-token"),
+        Body::from(json!({"prompt": "hi", "access": "auto_review"}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

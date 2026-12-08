@@ -3157,3 +3157,17 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
 - Проверки: server `http` **31/31** (+orchestration делегирует и получает
   `child result`), agent presets, web 40, e2e 46/46, plugin-smoke 99/99,
   workspace clippy/fmt.
+
+## Раунд 184 — уровень доступа как в DSH (08.12.2026)
+
+- Composer получил отдельный access-chip и меню из четырёх уровней:
+  **Read only**, **Workspace write**, **Full access**, **Auto review EXP**.
+  Полный доступ/gated by `--danger`; auto review показан disabled.
+- `POST /v1/sessions/{id}/turns` принимает optional `access`; сервер
+  валидирует уровень, запрещает `danger_full` без `--danger`, `auto_review`
+  не реализован (400). Read-only — жёсткий deny мутаций, не approval.
+- `/v1/health` отдаёт `permission_mode`; UI выставляет доступные уровни и
+  клампит сохранённый выбор под серверный режим. Access применяется к Coding
+  и delegated workers; Plan/Question/Orchestration parent остаются read-only.
+- Проверки: server http 31, agent access test, web 40, web-e2e **50/50**
+  (+access menu/disabled full/read-only chip), plugin-smoke 99/99, clippy/fmt.
