@@ -3902,3 +3902,25 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   `cargo check --tests` без предупреждений; корневой `fmt` зелёный.
 - Остаток долга: composer, settings-секции, plugin-панели, `App`-цикл;
   `UiState` пока в `slots.rs` (кандидат на отдельный `ui/state.rs`).
+
+## Раунд 229 — P3: DTO и режимы composer'а вынесены из `main.rs`
+
+- Третий срез долга `P3 UI: view-компоненты shell в main.rs`: `main.rs`
+  5346 → **4791** строк.
+- **`crates/web/src/ui/api.rs` (405 строк)** — весь request/response-слой и
+  мелкие view-модели: `SessionSummary`/`SessionsResponse`, `UsageView` с
+  `format_tokens`, `Message`/`ToolInfo`, `HealthResponse`/`AccountInfo`/
+  `UiConfigResponse`, плагинные (`InstalledPlugin`, `PluginUpdate*`, `UpdateState`
+  с `update_state`, рейтинги/отзывы), `ClientHalfInfo`/`ClientsResponse`/
+  `LivePlugin`/`PluginStatusResponse`, `SessionHeader`, `FilePreview`,
+  `ApprovalInfo`, `QuestionInfo`. Поля стали `pub(crate)`, потому что модули
+  крейта читают друг друга.
+- **`crates/web/src/ui/modes.rs` (165 строк)** — таблицы `PresetOption`/
+  `AccessOption` с `preset_options`/`preset_label`/`preset_role`/`preset_icon`,
+  `access_label`/`access_available`, `initial_preset`/`initial_access`/
+  `store_access`, `sends_on_enter`, `or_dash`, `enabled_by_default`,
+  `coding_preset` (последние два — дефолты serde у DTO).
+- `apply_health` сознательно остался в `main.rs`: это шелл-логика (reply →
+  сигналы), а не данные; `api.rs` — чистые данные, без `leptos`.
+- Проверки: web **59**, web-e2e **100/100** против пересобранного `dist`,
+  `cargo check --tests` без предупреждений, корневой fmt зелёный.

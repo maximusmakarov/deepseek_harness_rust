@@ -8,6 +8,8 @@ use models::ModelsSettings;
 use onboarding::Onboarding;
 use ui::chat::{ChatNode, ToolCallView, build_chat_nodes, tool_diff_preview};
 use ui::chat_node::{ChatNodeRow, ChatTurnTail};
+use ui::api::*;
+use ui::modes::*;
 use ui::slots::*;
 use ui::icons::Icon;
 use ui::layout::{scroll_messages_to_bottom, session_day};
@@ -23,176 +25,26 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{EventSource, MessageEvent};
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-struct SessionSummary {
-    id: String,
-    #[serde(default)]
-    title: Option<String>,
-    created_at: String,
-    model: String,
-    turns: usize,
+type FeedListener = Closure<dyn FnMut(MessageEvent)>;
+type EventSourceListener = (EventSource, FeedListener);
+
+thread_local! {
+    static SOURCE: RefCell<Option<EventSourceListener>> = const { RefCell::new(None) };
+    /// Window listener that mediates between the shell and the plugin iframe.
+    /// Kept alive for the whole page, because the frame is recreated per panel.
+    static PANEL_LISTENER: RefCell<Option<FeedListener>> = const { RefCell::new(None) };
+    /// Sidebar session feed (C5.4): one SSE connection per page, with its
+    /// listeners kept alive next to the `EventSource`.
+    static SESSION_FEED: RefCell<Option<(EventSource, FeedListener, FeedListener)>> =
+        const { RefCell::new(None) };
 }
 
-#[derive(Clone, Debug, Deserialize)]
-struct SessionsResponse {
-    sessions: Vec<SessionSummary>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct SessionResponse {
-    messages: Vec<Message>,
-    #[serde(default)]
-    usage: UsageView,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-struct UsageView {
-    #[serde(default)]
-    input_tokens: u64,
-    #[serde(default)]
-    output_tokens: u64,
-    #[serde(default)]
-    cache_creation_input_tokens: u64,
-    #[serde(default)]
-    cache_read_input_tokens: u64,
-    #[serde(default)]
-    last_input_tokens: u64,
-    #[serde(default)]
-    steps: u64,
-    #[serde(default)]
-    llm_ms: u64,
-}
-
-impl UsageView {
-    fn total_tokens(&self) -> u64 {
-        self.input_tokens + self.output_tokens
-    }
-}
-
-fn format_tokens(value: u64) -> String {
-    if value >= 1_000_000 {
-        format!("{:.1}m", value as f64 / 1_000_000.0)
-    } else if value >= 1_000 {
-        format!("{:.1}k", value as f64 / 1_000.0)
-    } else {
-        value.to_string()
-    }
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct Message {
-    role: String,
-    content: Vec<Value>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-struct ToolInfo {
-    name: String,
-    description: String,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-struct ActiveModel {
-    #[serde(default)]
-    provider: String,
-    #[serde(default)]
-    model: String,
-    #[serde(default)]
-    reasoning_effort: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct ProviderModel {
-    id: String,
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    context_window: Option<u64>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct ProviderInfo {
-    id: String,
-    display_name: String,
-    #[serde(default)]
-    models: Vec<ProviderModel>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-struct PluginInfoView {
-    name: String,
-    #[serde(default)]
-    version: String,
-    #[serde(default)]
-    description: String,
-    #[serde(default)]
-    homepage: String,
-    #[serde(default)]
-    repository: String,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-struct PermissionResponse {
-    #[serde(default)]
-    preset: Option<String>,
-    #[serde(default)]
-    access: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-struct ProvidersResponse {
-    #[serde(default)]
-    active: ActiveModel,
-    #[serde(default)]
-    providers: Vec<ProviderInfo>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct HealthResponse {
-    version: String,
-    /// UI language from the server; absent on servers that predate it.
-    #[serde(default)]
-    language: Option<String>,
-    /// Highest access level the server was started with.
-    #[serde(default)]
-    permission_mode: Option<String>,
-    /// Local identity fields served for the Account section.
-    #[serde(default)]
-    home: String,
-    #[serde(default)]
-    workspace: String,
-    #[serde(default)]
-    profile: String,
-    #[serde(default)]
-    license: String,
-    #[serde(default)]
-    desktop: bool,
-    #[serde(default = "enabled_by_default")]
-    credential_onboarding: bool,
-    /// Default role preset for new sessions; absent on older servers.
-    #[serde(default)]
-    default_preset: Option<String>,
-    /// Enter sends the composer text; absent means enabled.
-    #[serde(default = "enabled_by_default")]
-    enter_to_send: bool,
-}
-
-fn enabled_by_default() -> bool {
-    true
-}
-
-/// Client-side projection of the health handshake: everything the Account and
-/// General sections report without a second round-trip.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct AccountInfo {
-    version: String,
-    home: String,
-    workspace: String,
-    profile: String,
-    license: String,
-    desktop: bool,
-    credential_onboarding: bool,
-    permission_mode: String,
+fn close_events() {
+    SOURCE.with(|slot| {
+        if let Some((source, _)) = slot.borrow_mut().take() {
+            source.close();
+        }
+    });
 }
 
 /// Signals every health handshake refreshes.
@@ -201,7 +53,7 @@ struct AccountInfo {
 /// one value built next to the signals keeps those call sites from repeating
 /// nine positional arguments (and from silently swapping two of them).
 #[derive(Clone, Copy)]
-struct HealthSignals {
+pub(crate) struct HealthSignals {
     version: RwSignal<String>,
     lang: RwSignal<dshr_i18n::Lang>,
     account: RwSignal<AccountInfo>,
@@ -216,7 +68,7 @@ struct HealthSignals {
 /// Applies one health reply to the shell signals. Both the startup handshake
 /// and the manual refresh go through here so the permission clamping and the
 /// Account projection cannot drift apart.
-fn apply_health(health: HealthResponse, ui: HealthSignals) {
+pub(crate) fn apply_health(health: HealthResponse, ui: HealthSignals) {
     let HealthSignals {
         version,
         lang,
@@ -265,251 +117,6 @@ fn apply_health(health: HealthResponse, ui: HealthSignals) {
             access.set(fallback.to_owned());
         }
     }
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct UiConfigResponse {
-    #[serde(default)]
-    language: String,
-    #[serde(default = "coding_preset")]
-    default_preset: String,
-    #[serde(default = "enabled_by_default")]
-    enter_to_send: bool,
-}
-
-fn coding_preset() -> String {
-    "coding".to_owned()
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-struct DesktopUpdateResponse {
-    #[serde(default)]
-    available: bool,
-    #[serde(default)]
-    channel: String,
-    #[serde(default)]
-    status: Option<Value>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct ToolsResponse {
-    tools: Vec<ToolInfo>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-struct PackageHit {
-    name: String,
-    #[serde(default)]
-    version: String,
-    description: String,
-    #[serde(default)]
-    category: String,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-struct SearchConfigResponse {
-    #[serde(default)]
-    configured: bool,
-    #[serde(default)]
-    source: String,
-    #[serde(default)]
-    api_key_masked: String,
-    #[serde(default)]
-    base_url: String,
-    #[serde(default)]
-    env_override: bool,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct ModelConfigResponse {
-    #[serde(default)]
-    active_provider: String,
-    model: String,
-    #[serde(default)]
-    reasoning_effort: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct PackagesResponse {
-    packages: Vec<PackageHit>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-struct InstalledPlugin {
-    name: String,
-    enabled: bool,
-    /// npm package behind the alias and its installed version; both are null
-    /// for file plugins.
-    #[serde(default)]
-    package: Option<String>,
-    #[serde(default)]
-    version: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct PluginUpdateEntry {
-    name: String,
-    #[serde(default)]
-    latest: String,
-    #[serde(default)]
-    error: String,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct PluginUpdatesResponse {
-    #[serde(default)]
-    plugins: Vec<PluginUpdateEntry>,
-}
-
-/// Latest registry version of one installed plugin (empty when the check
-/// failed, with the error kept for the card).
-#[derive(Clone, Debug, Default, PartialEq)]
-struct PluginUpdate {
-    latest: String,
-    error: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum UpdateState {
-    Unknown,
-    Current,
-    Available(String),
-    Failed,
-}
-
-/// What an installed card may say about updates. `Unknown` means the user has
-/// not run the registry check yet, so the card stays quiet.
-fn update_state(installed: &str, update: Option<&PluginUpdate>) -> UpdateState {
-    let Some(update) = update else {
-        return UpdateState::Unknown;
-    };
-    if !update.error.is_empty() {
-        return UpdateState::Failed;
-    }
-    if update.latest.is_empty() || update.latest == installed {
-        UpdateState::Current
-    } else {
-        UpdateState::Available(update.latest.clone())
-    }
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct ReviewSummary {
-    average: f64,
-    count: usize,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct ReviewsResponse {
-    plugins: BTreeMap<String, ReviewSummary>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct RatingsResponse {
-    ratings: BTreeMap<String, u8>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct InstalledResponse {
-    plugins: Vec<InstalledPlugin>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-struct ClientHalfInfo {
-    name: String,
-    #[serde(default)]
-    package: Option<String>,
-    entry: String,
-    platform: String,
-    #[serde(default)]
-    immediately: bool,
-    #[serde(default)]
-    bundle: String,
-    #[serde(default)]
-    inject: Vec<String>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct ClientsResponse {
-    #[serde(default)]
-    clients: Vec<ClientHalfInfo>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-struct LivePlugin {
-    name: String,
-    #[serde(default)]
-    enabled: bool,
-    #[serde(default)]
-    running: bool,
-    #[serde(default)]
-    generation: u64,
-    #[serde(default)]
-    tools: Vec<String>,
-    #[serde(default)]
-    error: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct PluginStatusResponse {
-    #[serde(default)]
-    plugins: Vec<LivePlugin>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct NewSessionResponse {
-    session: SessionHeader,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct SessionHeader {
-    id: String,
-}
-
-/// File opened through an owner callback (`openFile`) in the shell inspector.
-#[derive(Clone, Debug, PartialEq)]
-struct FilePreview {
-    path: String,
-    content: String,
-    error: String,
-    loading: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct ApprovalInfo {
-    id: String,
-    tool: String,
-    summary: String,
-    reason: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct QuestionInfo {
-    id: String,
-    question: String,
-    options: Vec<String>,
-}
-
-type FeedListener = Closure<dyn FnMut(MessageEvent)>;
-type EventSourceListener = (EventSource, FeedListener);
-
-thread_local! {
-    static SOURCE: RefCell<Option<EventSourceListener>> = const { RefCell::new(None) };
-    /// Window listener that mediates between the shell and the plugin iframe.
-    /// Kept alive for the whole page, because the frame is recreated per panel.
-    static PANEL_LISTENER: RefCell<Option<FeedListener>> = const { RefCell::new(None) };
-    /// Sidebar session feed (C5.4): one SSE connection per page, with its
-    /// listeners kept alive next to the `EventSource`.
-    static SESSION_FEED: RefCell<Option<(EventSource, FeedListener, FeedListener)>> =
-        const { RefCell::new(None) };
-}
-
-fn close_events() {
-    SOURCE.with(|slot| {
-        if let Some((source, _)) = slot.borrow_mut().take() {
-            source.close();
-        }
-    });
 }
 
 fn main() {
@@ -1373,168 +980,6 @@ fn dispatch_turn(submission: TurnSubmission, ui: TurnSignals) {
             busy.set(false);
         }
     });
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct PresetOption {
-    key: &'static str,
-    label: &'static str,
-    role: &'static str,
-    description: &'static str,
-}
-
-const PRESET_OPTIONS: [PresetOption; 4] = [
-    PresetOption {
-        key: "plan",
-        label: "Plan",
-        role: "Planner",
-        description: "Read-only analysis; no edits, patches or shell commands.",
-    },
-    PresetOption {
-        key: "coding",
-        label: "Coding",
-        role: "Engineer",
-        description: "Edit the workspace and run commands with approvals.",
-    },
-    PresetOption {
-        key: "question",
-        label: "Question",
-        role: "Researcher",
-        description: "Answer questions from read-only inspection.",
-    },
-    PresetOption {
-        key: "orchestration",
-        label: "Orchestration",
-        role: "Orchestrator",
-        description: "Decompose work and delegate; no direct edits or shell.",
-    },
-];
-
-fn preset_options(query: &str) -> Vec<PresetOption> {
-    let query = query.trim().to_lowercase();
-    PRESET_OPTIONS
-        .into_iter()
-        .filter(|option| {
-            query.is_empty()
-                || option.key.starts_with(&query)
-                || option.label.to_lowercase().starts_with(&query)
-        })
-        .collect()
-}
-
-fn preset_label(key: &str) -> &'static str {
-    PRESET_OPTIONS
-        .iter()
-        .find(|option| option.key == key)
-        .map_or("Coding", |option| option.label)
-}
-
-fn preset_role(key: &str) -> &'static str {
-    PRESET_OPTIONS
-        .iter()
-        .find(|option| option.key == key)
-        .map_or("Engineer", |option| option.role)
-}
-
-fn preset_icon(key: &str) -> &'static str {
-    match key {
-        "plan" => "shield",
-        "coding" => "code",
-        "question" => "help",
-        _ => "network",
-    }
-}
-
-/// Account rows show an em dash instead of an empty cell when the server has
-/// not reported a field (e.g. an older server without the identity handshake).
-fn or_dash(value: &str) -> String {
-    if value.trim().is_empty() {
-        "—".to_owned()
-    } else {
-        value.to_owned()
-    }
-}
-
-/// New sessions start as Coding until the health handshake reports the home's
-/// `ui.default_preset`; the per-session choice is persisted by the server.
-fn initial_preset() -> String {
-    "coding".to_owned()
-}
-
-#[derive(Clone, Copy)]
-struct AccessOption {
-    key: &'static str,
-    label: &'static str,
-    description: &'static str,
-    experimental: bool,
-}
-
-const ACCESS_OPTIONS: [AccessOption; 4] = [
-    AccessOption {
-        key: "read_only",
-        label: "Read only",
-        description: "Inspect files; edits and shell are denied.",
-        experimental: false,
-    },
-    AccessOption {
-        key: "workspace_write",
-        label: "Workspace write",
-        description: "Edit inside the workspace; shell asks for approval.",
-        experimental: false,
-    },
-    AccessOption {
-        key: "danger_full",
-        label: "Full access",
-        description: "All tools and shell without approval.",
-        experimental: false,
-    },
-    AccessOption {
-        key: "auto_review",
-        label: "Auto review",
-        description: "Experimental automatic approval review.",
-        experimental: true,
-    },
-];
-
-fn access_label(key: &str) -> &'static str {
-    ACCESS_OPTIONS
-        .iter()
-        .find(|option| option.key == key)
-        .map_or("Workspace write", |option| option.label)
-}
-
-fn access_available(server: &str, key: &str) -> bool {
-    match key {
-        "read_only" => true,
-        "workspace_write" => server != "read_only",
-        "danger_full" => server != "read_only",
-        // Auto review needs the same workspace server; a read-only server has
-        // nothing for a reviewer to decide.
-        "auto_review" => server != "read_only",
-        _ => false,
-    }
-}
-
-/// Enter submits when the setting is on; Ctrl/Cmd+Enter always submits so
-/// turning the setting off never removes the keyboard shortcut.
-fn sends_on_enter(enabled: bool, shift: bool, meta: bool, ctrl: bool, composing: bool) -> bool {
-    !shift && !composing && (enabled || meta || ctrl)
-}
-
-fn initial_access() -> String {
-    web_sys::window()
-        .and_then(|window| window.local_storage().ok().flatten())
-        .and_then(|storage| storage.get_item("dshr-access").ok().flatten())
-        .filter(|value| ACCESS_OPTIONS.iter().any(|option| option.key == value))
-        .unwrap_or_else(|| "workspace_write".to_owned())
-}
-
-fn store_access(value: &str) {
-    if let Some(storage) =
-        web_sys::window().and_then(|window| window.local_storage().ok().flatten())
-    {
-        let _ = storage.set_item("dshr-access", value);
-    }
 }
 
 #[component]
