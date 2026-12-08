@@ -277,7 +277,7 @@ React-переписывания и C-full.
 | 3 | Чат: transcript, markdown, streaming | ✅ markdown, tool diff, reasoning, hero, turn jump; usage — вне API |
 | 4 | Tool cards, approvals, composer | ✅ composer card, Enter, model picker, approval/question; context meter — вне API |
 | 5 | Settings shell и секции | ✅ overlay/nav/cards + Connection/Appearance/Models/Web search/Plugins |
-| 6 | Полировка, визуальный регресс, `dist` | 🟡 e2e `--screenshots`; финальные гейты — далее |
+| 6 | Полировка, визуальный регресс, `dist` | ✅ e2e `--screenshots`, финальные гейты, `dist` |
 
 ---
 

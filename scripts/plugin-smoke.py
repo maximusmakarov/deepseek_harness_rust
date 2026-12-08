@@ -2501,7 +2501,7 @@ def run(args: argparse.Namespace) -> int:
         )
 
         # Plugins dialog ----------------------------------------------------
-        click("header button", "Plugins")
+        click("button", "Plugins")
         wait_until(
             lambda: "Plugins"
             in str(shell.eval("document.querySelector('dialog h3')?.textContent || ''")),

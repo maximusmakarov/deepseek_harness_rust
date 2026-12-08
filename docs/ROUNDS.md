@@ -3043,3 +3043,18 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   (нет token-usage в API).
 - Проверки: web 40, web-e2e **41/41** (+turn navigator), `dist` пересобран.
   Остаток: Phase 6 — финальные гейты и полировка.
+
+## Раунд 176 — UI parity A: финальные гейты и baselines (08.12.2026)
+
+- После переноса Plugins в sidebar обновлён `scripts/plugin-smoke.py`:
+  кнопка ищется среди всех `button`, а не внутри `header`; smoke снова
+  **97/97**.
+- Обновлены финальные baselines: shell (dark/light), chat, settings, Models;
+  `--screenshots` в web-e2e снимает empty/chat/settings для ручного review.
+- Финальные гейты: workspace-тесты (98 suites) и doc-тесты, web 40,
+  clippy workspace/web, wasm-check, desktop 47+3, evals 10/10, perf budgets
+  PASS, plugin-smoke 97/97, web-e2e **41/41**, `cargo deny` (advisories/bans/
+  licenses/sources ok) с writable `CARGO_HOME`.
+- Phase 6 закрыт. Остаточные пункты: механический split `main.rs` → `ui/*`
+  (техдолг, не влияет на поведение), usage-статистика/context meter исключены
+  из-за отсутствия данных в API, эталонные скриншоты DSH — ручной чек-лист.

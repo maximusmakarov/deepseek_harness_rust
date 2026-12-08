@@ -23,7 +23,7 @@ design tokens, shell-разметки и экранов в существующ�
 | 3. Чат/markdown | ✅ markdown, tool diff, reasoning, auto-follow, hero, turn jump; usage-статистика исключена (нет usage в API) |
 | 4. Composer/tools/approval | ✅ composer card, Enter/Shift+Enter, model picker, approval/question; context meter исключён (нет token-usage в API) |
 | 5. Settings | ✅ overlay/nav/cards + Connection/Appearance/Models/Web search/Plugins в новом shell |
-| 6. Полировка | 🟡 `--screenshots` для ручного visual review; финальные гейты — далее |
+| 6. Полировка | ✅ visual-review screenshots, финальные гейты, `dist`; pixel-gate не вводится (динамические ID) |
 
 ## 1. Границы
 
