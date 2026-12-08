@@ -1,7 +1,22 @@
-:root { color-scheme: dark; --bg: #111; --panel: #1b1b1b; --fg: #eee; --muted: #888; --accent: #4da3ff; --border: #333; --input: #222; --assistant: #1d1d1d; --user: #1f3a5f; --error: #4a1f1f; }
-:root[data-theme="light"] { color-scheme: light; --bg: #f5f5f5; --panel: #fff; --fg: #111; --muted: #666; --accent: #0b62d6; --border: #ccc; --input: #fff; --assistant: #ececec; --user: #d6e6ff; --error: #ffd9d9; }
+/* Compatibility aliases over the DSH token layer (tokens.css). The old
+   classes keep working while the shell is migrated; later phases remove this
+   block and use --dsw-* directly. */
+:root {
+  color-scheme: light;
+  --bg: var(--dsw-alias-bg-base);
+  --panel: var(--dsw-alias-bg-layer-2);
+  --fg: var(--dsw-alias-label-primary);
+  --muted: var(--dsw-alias-label-tertiary);
+  --accent: var(--dsw-alias-state-business-primary);
+  --border: var(--dsw-alias-border-l2);
+  --input: var(--dsw-alias-bg-layer-1);
+  --assistant: var(--dsw-alias-bg-layer-1);
+  --user: var(--dsw-alias-bg-layer-2);
+  --error: var(--dsw-alias-state-error-secondary);
+}
+body[data-ds-dark-theme] { color-scheme: dark; }
 * { box-sizing: border-box; }
-body { margin: 0; font: 14px/1.5 ui-sans-serif, system-ui, sans-serif; background: var(--bg); color: var(--fg); height: 100vh; display: flex; flex-direction: column; }
+body { margin: 0; font: 14px/1.5 var(--dsw-font-family); background: var(--bg); color: var(--fg); height: 100vh; display: flex; flex-direction: column; }
 header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border); }
 header strong { color: var(--accent); }
 input, textarea, button { font: inherit; color: inherit; background: var(--input); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }

@@ -268,6 +268,7 @@ async fn serves_pwa_assets() {
     assert!(String::from_utf8_lossy(&body).contains("\"name\": \"dshr\""));
 
     let index = app
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/")
@@ -280,6 +281,36 @@ async fn serves_pwa_assets() {
         .await
         .expect("body");
     assert!(String::from_utf8_lossy(&body).contains("/manifest.webmanifest"));
+    let index = String::from_utf8_lossy(&body);
+    assert!(index.contains("/tokens.css"), "{index}");
+    assert!(index.contains("/layout.css"), "{index}");
+
+    for asset in ["/style.css", "/tokens.css", "/layout.css"] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(asset)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("css");
+        assert_eq!(response.status(), StatusCode::OK, "{asset}");
+        assert!(
+            response
+                .headers()
+                .get("content-type")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .contains("text/css"),
+            "{asset}"
+        );
+        let body = axum::body::to_bytes(response.into_body(), 256 * 1024)
+            .await
+            .expect("body");
+        assert!(!body.is_empty(), "{asset}");
+    }
 }
 
 #[tokio::test]

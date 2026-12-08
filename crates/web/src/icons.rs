@@ -1,0 +1,38 @@
+//! Small inline icon set for the shell.
+//!
+//! The plugin runtime ships 204 React `Icon*` components; a Leptos shell cannot
+//! mount those. This module carries the handful of stroke paths the shell needs
+//! and keeps them independent of React and of the official brand artwork.
+
+use leptos::prelude::*;
+
+#[component]
+pub fn Icon(name: &'static str) -> impl IntoView {
+    let path = match name {
+        "plus" => "M8 3v10M3 8h10",
+        "settings" => "M3 5h10M3 11h10M6 3v4M10 9v4",
+        "sun" => "M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5ZM8 1v2M8 13v2M1 8h2M13 8h2M3.1 3.1l1.4 1.4M11.5 11.5l1.4 1.4M3.1 12.9l1.4-1.4M11.5 4.5l1.4-1.4",
+        "moon" => "M13 9.2A5.5 5.5 0 0 1 6.8 3 5.5 5.5 0 1 0 13 9.2Z",
+        "plugins" => "M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM9 9h4v4H9z",
+        "chevron-left" => "m9 4-4 4 4 4",
+        "chevron-right" => "m7 4 4 4-4 4",
+        "send" => "M3 8h9M9 4l4 4-4 4",
+        _ => "M8 2v12M2 8h12",
+    };
+    view! {
+        <svg
+            class="icon"
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+        >
+            <path d=path></path>
+        </svg>
+    }
+}

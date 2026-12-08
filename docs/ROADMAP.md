@@ -271,9 +271,9 @@ React-переписывания и C-full.
 
 | Этап | Содержание | Статус |
 |---|---|---|
-| 0 | Референс, скриншоты, карта экранов | ⏳ план |
-| 1 | Токены, типографика, light/dark | ⏳ |
-| 2 | Shell: layout, sidebar, header | ⏳ |
+| 0 | Референс, скриншоты, карта экранов | 🟡 матрица ✅; эталонные скриншоты DSH — вручную |
+| 1 | Токены, типографика, light/dark, иконки | ✅ официальные `--dsw-*`, AppFrame-база, icons; split — в Phase 2 |
+| 2 | Shell: layout, sidebar, header | 🟡 grid/sidebar/header/collapse; drag/группировка — далее |
 | 3 | Чат: transcript, markdown, streaming | ⏳ |
 | 4 | Tool cards, approvals, composer | ⏳ |
 | 5 | Settings shell и секции | ⏳ |

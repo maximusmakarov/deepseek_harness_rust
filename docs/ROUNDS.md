@@ -2857,3 +2857,32 @@ http://127.0.0.1:4317` и не порождает дочерний `dshr serve`;
   выполняются.
 - Доки: MODELS-PORT (все R ✅, этапы 5–7 ✅), ROADMAP, TECH-DEBT, PERF-PLAN,
   CONFIG/SERVER (health и `credential_onboarding`).
+
+## Раунд 163 — UI parity A: Phase 0–2, первый срез (08.12.2026)
+
+- Phase 0: зафиксирован визуальный референс DSH `0.2.2-rc.5` (пакеты
+  `@deepseek-ai/dsh-client-ui-*`, MIT); создана
+  [UI-PARITY-MATRIX](UI-PARITY-MATRIX.md) — экран → официальный компонент →
+  текущий Leptos-компонент → разрыв → этап. Эталонные скриншоты DSH требуют
+  токена/окна установленного приложения и снимаются вручную; для dshr снят
+  baseline `docs/screenshots/ui/dshr-shell-1440-dark.png`.
+- Phase 1: в web-шелл добавлен официальный token-слой
+  `crates/web/tokens.css` (design-platform/base/focus/scrollbar из
+  ui-theme rc.5, MIT): `--dsw-static-*`, `--dsw-alias-*`, радиусы, шрифтовые
+  стеки, light/dark через `body[data-ds-dark-theme]`. Старые CSS-переменные
+  (`--bg`, `--panel`, …) стали алиасами; `apply_theme` выставляет официальный
+  маркер тёмной темы рядом с прежним `data-theme` для plugin-кадров.
+- Phase 1: добавлен `src/icons.rs` — Leptos `Icon` с нужными shell'у
+  stroke-путями вместо React `Icon*`; иконки подключены к sidebar-кнопкам.
+- Phase 2 (частично): глобальный header заменён на AppFrame-подобный
+  `app-shell` (grid 280px + center), sidebar с брендом, New session, списком
+  сессий (title/model/turns, active), footer и статусом; conversation header
+  показывает title/model; кнопка collapse (56px rail) с сохранением в
+  localStorage; token/connect перенесены в Settings → Connection.
+  `tokens.css`/`layout.css` раздаются сервером отдельными маршрутами.
+- Границы: механический split `main.rs` → `ui/*` ещё не сделан (делается вместе
+  с Phase 3/4), drag ширины sidebar и группировка сессий по датам — следующие
+  шаги Phase 2; чат/composer/settings-визуал — Phase 3–5.
+- Проверки: web 36, server `http` 28 (добавлен тест CSS-маршрутов и SRI-ссылок),
+  web-e2e **34/34** (+3: токены загружены, collapse 56px, reopen 280px),
+  fmt/clippy/wasm-check; `dist` пересобран; baseline-скриншот обновлён.

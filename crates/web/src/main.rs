@@ -1,8 +1,10 @@
 use std::cell::RefCell;
 
+mod icons;
 mod models;
 mod onboarding;
 
+use icons::Icon;
 use models::ModelsSettings;
 use onboarding::Onboarding;
 
@@ -20,6 +22,8 @@ use web_sys::{EventSource, MessageEvent};
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct SessionSummary {
     id: String,
+    #[serde(default)]
+    title: Option<String>,
     created_at: String,
     model: String,
     turns: usize,
@@ -2514,6 +2518,20 @@ fn App() -> impl IntoView {
                 .map(|_| "light".to_owned())
         })
         .unwrap_or_else(|| "dark".to_owned());
+    let initial_sidebar_collapsed = web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item("dshr-sidebar-collapsed").ok().flatten())
+        .is_some_and(|value| value == "1");
+    let sidebar_collapsed = RwSignal::new(initial_sidebar_collapsed);
+    let toggle_sidebar = move || {
+        let collapsed = !sidebar_collapsed.get_untracked();
+        sidebar_collapsed.set(collapsed);
+        if let Some(storage) =
+            web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+        {
+            let _ = storage.set_item("dshr-sidebar-collapsed", if collapsed { "1" } else { "0" });
+        }
+    };
     let settings_open = RwSignal::new(false);
     let settings_tab = RwSignal::new("connection".to_owned());
     let settings_brave = RwSignal::new(String::new());
@@ -2611,11 +2629,21 @@ fn App() -> impl IntoView {
     }
     let theme = RwSignal::new(initial_theme);
     let apply_theme = move |value: String| {
-        if let Some(root) = web_sys::window()
-            .and_then(|window| window.document())
+        let document = web_sys::window().and_then(|window| window.document());
+        if let Some(root) = document
+            .as_ref()
             .and_then(|document| document.document_element())
         {
+            // `data-theme` stays for the legacy CSS and plugin frames; the
+            // official token sheet keys its dark palette off the body marker.
             let _ = root.set_attribute("data-theme", &value);
+        }
+        if let Some(body) = document.as_ref().and_then(|document| document.body()) {
+            if value == "dark" {
+                let _ = body.set_attribute("data-ds-dark-theme", "");
+            } else {
+                let _ = body.remove_attribute("data-ds-dark-theme");
+            }
         }
         if let Some(storage) =
             web_sys::window().and_then(|window| window.local_storage().ok().flatten())
@@ -3431,34 +3459,34 @@ fn App() -> impl IntoView {
                 <button on:click=move |_| { let _ = js_sys::eval("window.__TAURI__.window.getCurrentWindow().close()"); }>"×"</button>
             </div>
         })}
-        <header>
-            <SlotRegion region="shell.leading" />
-            <strong>"dshr"</strong>
-            <input
-                placeholder="API token"
-                autocomplete="off"
-                prop:value=move || token.get()
-                on:input=move |event| token.set(event_target_value(&event))
-            />
-            <button on:click=move |_| refresh_sessions()>"Connect"</button>
-            <button on:click=move |_| new_session()>"New session"</button>
-            <button on:click=move |_| plugins_open.set(true)>"Plugins"</button>
-            <button on:click=move |_| {
-                settings_open.set(true);
-                settings_tab.set("connection".into());
-                load_search();
-            }>"Settings"</button>
-            <button on:click=move |_| {
-                let next = if theme.get_untracked() == "dark" { "light" } else { "dark" };
-                theme.set(next.to_owned());
-                apply_theme(next.to_owned());
-                broadcast_host_state();
-            }>"Theme"</button>
-            <span id="version">{move || version.get()}</span>
-            <span id="status">{move || status.get()}</span>
-        </header>
-        <main>
-            <aside id="sessions">
+        <div class="app-shell" class:sidebar-collapsed=move || sidebar_collapsed.get()>
+            <aside class="app-sidebar">
+                <header class="sidebar-head">
+                    <SlotRegion region="shell.leading" />
+                    <button
+                        class="sidebar-toggle"
+                        title="Toggle sidebar"
+                        on:click=move |_| toggle_sidebar()
+                    ><Icon name="chevron-left" /></button>
+                    <strong class="brand">"dshr"</strong>
+                    <span class="spacer"></span>
+                    <button on:click=move |_| {
+                        settings_open.set(true);
+                        settings_tab.set("connection".into());
+                        load_search();
+                    }><Icon name="settings" /><span>"Settings"</span></button>
+                    <button on:click=move |_| {
+                        let next = if theme.get_untracked() == "dark" { "light" } else { "dark" };
+                        theme.set(next.to_owned());
+                        apply_theme(next.to_owned());
+                        broadcast_host_state();
+                    }><Icon name="moon" /><span>"Theme"</span></button>
+                </header>
+                <button
+                    class="sidebar-new"
+                    on:click=move |_| new_session()
+                ><Icon name="plus" /><span>"New session"</span></button>
+                <div id="sessions" class="sidebar-sessions">
                 <SlotRegion region="sidebar.top" />
                 <For
                     each=move || sessions.get()
@@ -3466,19 +3494,23 @@ fn App() -> impl IntoView {
                     children=move |session| {
                         let id = session.id.clone();
                         let occurrence = session.id.clone();
+                        let title = session
+                            .title
+                            .clone()
+                            .filter(|title| !title.trim().is_empty())
+                            .unwrap_or_else(|| session.id[..session.id.len().min(8)].to_owned());
+                        let meta = format!("{} · {} turns", session.model, session.turns);
+                        let active = current.get().as_deref() == Some(session.id.as_str());
                         let context = serde_json::json!({ "session": session.id }).to_string();
                         view! {
                             <div class="session-row">
                                 <button
                                     class="session"
+                                    class:active=active
                                     on:click=move |_| open_session(id.clone())
                                 >
-                                    {format!(
-                                        "{} · {} turn(s) · {}",
-                                        &session.id[..session.id.len().min(12)],
-                                        session.turns,
-                                        session.model,
-                                    )}
+                                    <span class="session-title">{title}</span>
+                                    <span class="session-meta">{meta}</span>
                                 </button>
                                 <SlotRegion
                                     region="sidebar.session.action"
@@ -3490,11 +3522,49 @@ fn App() -> impl IntoView {
                         }
                     }
                 />
+                </div>
                 <SlotRegion region="sidebar.footer" />
+                <div class="sidebar-actions">
+                    <button on:click=move |_| plugins_open.set(true)><Icon name="plugins" /><span>"Plugins"</span></button>
+                    {move || token.get().trim().is_empty().then(|| view! {
+                        <button on:click=move |_| {
+                            settings_open.set(true);
+                            settings_tab.set("connection".into());
+                        }>"Connect"</button>
+                    })}
+                </div>
+                <div class="sidebar-status">
+                    <span id="status">{move || status.get()}</span>
+                    <span id="version">{move || version.get()}</span>
+                </div>
             </aside>
-            <section id="chat">
-                <SlotRegion region="conversation.header" />
-                <div id="messages">
+            <main class="app-main">
+                <section id="chat" class="conversation">
+                    <div class="conversation-head">
+                        <div class="conversation-heading">
+                            <div class="conversation-title">{move || {
+                                let session_id = current.get();
+                                sessions
+                                    .get()
+                                    .into_iter()
+                                    .find(|summary| Some(&summary.id) == session_id.as_ref())
+                                    .and_then(|summary| summary.title)
+                                    .filter(|title| !title.trim().is_empty())
+                                    .unwrap_or_else(|| "New session".to_owned())
+                            }}</div>
+                            <div class="conversation-meta">{move || {
+                                let session_id = current.get();
+                                sessions
+                                    .get()
+                                    .into_iter()
+                                    .find(|summary| Some(&summary.id) == session_id.as_ref())
+                                    .map(|summary| format!("{} · {} turns", summary.model, summary.turns))
+                                    .unwrap_or_else(|| "Select or create a session".to_owned())
+                            }}</div>
+                        </div>
+                        <SlotRegion region="conversation.header" />
+                    </div>
+                    <div id="messages">
                     <SlotRegion
                         region="chat.flow"
                         occurrence="flow".to_string()
@@ -3549,8 +3619,9 @@ fn App() -> impl IntoView {
                         }}
                     </div>
                 </form>
-            </section>
-        </main>
+                </section>
+            </main>
+        </div>
         <SlotRegion region="shell.bottom" />
         <SlotRegion region="settings.models.sign-in" />
         <Onboarding token=token lang=lang />
@@ -3583,6 +3654,19 @@ fn App() -> impl IntoView {
                     <div class="settings-body">
                         {move || (settings_tab.get() == "connection").then(|| view! {
                             <div>
+                                <div class="settings-field">
+                                    <label>"API token"</label>
+                                    <input
+                                        autocomplete="off"
+                                        placeholder="paste the token printed by dshr serve"
+                                        prop:value=move || token.get()
+                                        on:input=move |event| token.set(event_target_value(&event))
+                                    />
+                                    <button on:click=move |_| {
+                                        refresh_sessions();
+                                        load_server();
+                                    }>"Connect"</button>
+                                </div>
                                 <p class="tool" style="white-space: pre-wrap">{move || settings_server.get()}</p>
                                 <p class="tool">"API key, провайдер и сервер задаются на одном экране Settings десктопа (Sign in with DeepSeek, desktop.env / desktop-server.json). Веб-UI показывает состояние подключения."</p>
                                 <div class="row">
@@ -4002,6 +4086,7 @@ mod session_feed_tests {
     fn summary(id: &str, created_at: &str, turns: usize) -> SessionSummary {
         SessionSummary {
             id: id.to_owned(),
+            title: None,
             created_at: created_at.to_owned(),
             model: "test-model".to_owned(),
             turns,

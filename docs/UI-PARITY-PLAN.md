@@ -1,11 +1,26 @@
 # UI-паритет с DeepSeek Harness: вариант A (Leptos, без React-переписывания)
 
-**Статус:** план, не начат.
+**Статус:** выполняется. Phase 0 (матрица) и Phase 1 (DSH-токены, light/dark,
+иконки) — первый срез; Phase 2 (AppFrame/sidebar/header) начат.
 **Цель:** привести web-UI `dshr` к визуальному и поведенческому виду
 DeepSeek Harness (DSH), сохранив Leptos-шелл и текущий API `dshr`.
 
 Это **не** C-full и не перенос React-клиента. Ниже — план постепенного порта
 design tokens, shell-разметки и экранов в существующий Leptos-шелл.
+
+Текущий срез: [матрица](UI-PARITY-MATRIX.md), официальные `--dsw-*` токены в
+[tokens.css](../crates/web/tokens.css), AppFrame-сетка в
+[layout.css](../crates/web/layout.css), baseline-скриншот
+[dshr-shell-1440-dark.png](screenshots/ui/dshr-shell-1440-dark.png).
+
+### Прогресс
+
+| Phase | Статус |
+|---|---|
+| 0. Референс/матрица | 🟡 [матрица](UI-PARITY-MATRIX.md) ✅; эталонные скриншоты DSH снимаются вручную (нужен токен/окно DSH) |
+| 1. Токены/темы/иконки | ✅ `tokens.css`, `data-ds-dark-theme`, `icons.rs`; механический split `main.rs` — в Phase 2 |
+| 2. AppFrame/sidebar/header | 🟡 grid 280/56, sidebar, header, collapse, icons; drag ширины и группировка сессий — далее |
+| 3–6 | ⏳ |
 
 ## 1. Границы
 

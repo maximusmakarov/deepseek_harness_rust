@@ -7,7 +7,9 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/png" href="/icon-192.png">
   <meta name="theme-color" content="#0b0f14">
-  <link rel="stylesheet" href="/style.css" integrity="sha384-SU71bDtop9odGU7vW623dsXyB88210vwtLNCZE8DFk147ErT4jRiD5SVi9aea6T1"/>
+  <link rel="stylesheet" href="/tokens.css" integrity="sha384-eCJ0sHwQhDQqC+hlbPPWwwLPZ6kr4s8ZUuXAFbvBdYsue1lWdHfPtVQlrF/b7XjG"/>
+  <link rel="stylesheet" href="/style.css" integrity="sha384-HXo79/XTlGmmK76OZunABoRKap0LbWWFSNH1l3BVnVefx/0We9DxVUTq+9QhtqfA"/>
+  <link rel="stylesheet" href="/layout.css" integrity="sha384-Tn8Y10Yf2fq1OEz1Ma39En8ZYOIHqjrD3qPjqNiwHTxTur9INlpBUK/WmeBSeRTD"/>
   
 <script type="module">
 import init, * as bindings from '/dshr-web-ui.js';
@@ -20,6 +22,6 @@ window.wasmBindings = bindings;
 dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 </script>
-<link rel="modulepreload" href="/dshr-web-ui.js" crossorigin="anonymous" integrity="sha384-0+d05K3YtYU6p0Ey/ouFo8LEViTOLZf1PWIQIHpJIUDqswEvmNgKAHE/sEyzDMN7"><link rel="preload" href="/dshr-web-ui_bg.wasm" crossorigin="anonymous" integrity="sha384-Ho6LOzg3gTlHdgWbR+BVpiHJzU8AsRsaLLxwdXgx4tjq29EvIHJB47Q+5efoJ5hQ" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="/dshr-web-ui.js" crossorigin="anonymous" integrity="sha384-Ejp3Wfh3rbPihtUBd75AN06MUwrHyQ39bS3U1eQDyHXZkYMSyCzGwHPS8GhkkqSX"><link rel="preload" href="/dshr-web-ui_bg.wasm" crossorigin="anonymous" integrity="sha384-RRwbU4n/nVTJD1QJCwTOYa83zD9wsBG7xlvPHflr8o/GQUkVghsWurXahlV3ClOD" as="fetch" type="application/wasm"></head>
 <body></body>
 </html>

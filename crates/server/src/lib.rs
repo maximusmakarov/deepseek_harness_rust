@@ -599,6 +599,8 @@ pub fn router(state: AppState) -> Router {
         .route("/dshr-web-ui.js", get(web_js))
         .route("/dshr-web-ui_bg.wasm", get(web_wasm))
         .route("/style.css", get(style_css))
+        .route("/tokens.css", get(tokens_css))
+        .route("/layout.css", get(layout_css))
         .route("/openapi.json", get(openapi))
         .route("/manifest.webmanifest", get(manifest))
         .route("/icon-192.png", get(icon_192))
@@ -3589,11 +3591,19 @@ async fn icon_512() -> Response {
 }
 
 async fn style_css() -> Response {
-    (
-        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-        include_str!("../../web/dist/style.css"),
-    )
-        .into_response()
+    css(include_str!("../../web/dist/style.css"))
+}
+
+async fn tokens_css() -> Response {
+    css(include_str!("../../web/dist/tokens.css"))
+}
+
+async fn layout_css() -> Response {
+    css(include_str!("../../web/dist/layout.css"))
+}
+
+fn css(body: &'static str) -> Response {
+    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], body).into_response()
 }
 
 #[cfg(test)]

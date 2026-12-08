@@ -258,6 +258,10 @@ def run(args: argparse.Namespace) -> int:
         dt = smoke.DevTools(smoke.page_target(chrome_port))
         dt.call("Page.enable")
         dt.call("Runtime.enable")
+        dt.call(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False},
+        )
         url = f"http://127.0.0.1:{serve_port}/?token={TOKEN}"
         dt.call("Page.navigate", {"url": url})
 
@@ -271,6 +275,15 @@ def run(args: argparse.Namespace) -> int:
             dt.call("Page.reload", {"ignoreCache": True})
             smoke.wait_until(composer_ready, timeout=LOAD_TIMEOUT, label="web ui loaded")
         check("web ui renders the chat composer", True)
+        check(
+            "official DSH tokens are loaded",
+            evaluate(
+                smoke,
+                dt,
+                "getComputedStyle(document.body).getPropertyValue('--dsw-alias-bg-base').trim() !== ''",
+            )
+            is True,
+        )
 
         clicked_new = evaluate(
             smoke,
@@ -288,6 +301,55 @@ def run(args: argparse.Namespace) -> int:
             lambda: evaluate(smoke, dt, "!!document.querySelector('button.session')"),
             timeout=STEP_TIMEOUT,
             label="session listed in the sidebar",
+        )
+
+        # Phase 2: the sidebar collapses to the 56px rail and reopens without
+        # losing the session list.
+        evaluate(
+            smoke,
+            dt,
+            "document.querySelector('.sidebar-toggle').click()",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "document.querySelector('.app-shell')?.classList.contains('sidebar-collapsed')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="sidebar collapsed",
+        )
+        check(
+            "sidebar collapses to the 56px rail",
+            evaluate(
+                smoke,
+                dt,
+                "Math.round(document.querySelector('.app-sidebar').getBoundingClientRect().width)",
+            )
+            == 56,
+        )
+        evaluate(
+            smoke,
+            dt,
+            "document.querySelector('.sidebar-toggle').click()",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "!document.querySelector('.app-shell')?.classList.contains('sidebar-collapsed')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="sidebar reopened",
+        )
+        check(
+            "sidebar reopens at 280px",
+            evaluate(
+                smoke,
+                dt,
+                "Math.round(document.querySelector('.app-sidebar').getBoundingClientRect().width)",
+            )
+            == 280,
         )
 
         # Send the prompt through the real form path (native setter + input event
