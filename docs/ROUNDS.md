@@ -4097,3 +4097,40 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   `session_matches` и тесты.
 - Проверки: web **59**, web-e2e **100/100** против пересобранного `dist`,
   `cargo check` без предупреждений, корневой fmt зелёный.
+
+## Раунд 239 — C5.6c: сгенерированные страницы настроек плагинов
+
+- Долг «генерация страниц форм» из C5.6 закрыт вертикальным срезом:
+  - **sidecar**: control-tool `__dshr_settings` — `list` отдаёт те же
+    `describe()`-дескрипторы (schema/`value`/`secrets`/`revision`/`applies`),
+    `update` принимает `ns`, `patch` и `expectedRevision`; устаревшая ревизия
+    возвращает `{code:"revision", revision}`, неизвестное пространство имён —
+    `{code:"missing"}`. Секреты в дескриптор не попадают (redaction раунда 232),
+    поэтому пустое поле «не перетёрло» сохранённый секрет: он просто не входит
+    в патч.
+  - **manager**: `CordisManager::settings_namespaces` (обходит все запущенные
+    sidecar, сортирует plugin → ns, сломанный плагин ничего не скрывает) и
+    `update_settings` с `SettingsError` (`UnknownPlugin`/`UnknownNamespace`/
+    `Revision`/`Rejected`/`Transport`).
+  - **server**: `GET /v1/plugin-settings` и `POST /v1/plugin-settings`
+    (auth как у `/v1`, `409` с текущей ревизией, `404` на неизвестные имена,
+    `400` на отклонённое значение, `502` на сбой моста).
+  - **web**: `crates/web/src/ui/plugin_settings.rs`, вкладка Settings →
+    Built-in plugins. Разбирает schemastery `{uid, refs}` (и plain JSON schema)
+    в дерево полей (string/number/boolean/union-const; вложенное — JSON-текст),
+    рисует secret-поля write-only, отправляет только изменённые поля с
+    ревизией, показывает «Nothing to save», `409` → «refresh and retry».
+    Секрет внутри JSON-группы сопровождается предупреждением, потому что правка
+    группы заменяет его целиком.
+- Попутно исправлена идентичность плагина из подкаталога: sidecar получает
+  `DSHR_CORDIS_PACKAGE_DIR` (`CordisPluginSpec::package_dir`), поэтому
+  `Config`-namespace берётся из `package.json` самого пакета, а не из
+  basename рабочего каталога (для `entry: nested/plugin.mjs`).
+- Проверки: sidecar **14** (+2: list/update/409 и имя пакета из подкаталога),
+  `plugins_live` **20** (+1: дескриптор, update, 409, 404, auth), web **65**
+  (+6: refs-граф, plain schema, write-only secret, changed-only patch,
+  malformed number/JSON, wire-shape), web-e2e **102/102** (+2: страница
+  рисует поля схемы и сохранённое значение доезжает до `settings.json`),
+  workspace `cargo test` зелёный, fmt/clippy, `dist` пересобран
+  (`trunk build --release`).
+- Остаток C5.6: legacy-импорт `settings.yaml` и миграции схем.

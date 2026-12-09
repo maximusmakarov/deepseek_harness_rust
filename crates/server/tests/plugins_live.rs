@@ -252,6 +252,113 @@ async fn reports_plugin_status_and_hot_reloads() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+/// A plugin's `Config` namespace is served to the web shell and accepts a
+/// revision-fenced patch (C5.6b): the descriptor carries the schema and the
+/// merged value, a stale revision is a 409, and unknown names are 404.
+#[tokio::test]
+async fn serves_plugin_settings_namespaces() {
+    if !node_available() {
+        eprintln!("node is not installed; skipping server plugin test");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"name":"settings-demo"}"#,
+    )
+    .expect("manifest");
+    std::fs::write(
+        dir.path().join("plugin.mjs"),
+        r#"
+export const Config = Object.assign(
+  (value = {}) => ({ level: "info", retries: 2, ...value }),
+  {
+    type: "object",
+    toJSON: () => ({ type: "object", properties: { level: { type: "string" } } }),
+  },
+);
+
+export default {
+  apply(ctx) {},
+};
+"#,
+    )
+    .expect("plugin");
+    let (state, _registry, _manager) = state(dir.path()).await;
+    let app = router(state);
+
+    let (status, body) = call(&app, "GET", "/v1/plugin-settings", Some(TOKEN), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let namespaces = body["namespaces"].as_array().expect("namespaces");
+    assert_eq!(namespaces.len(), 1, "{body}");
+    assert_eq!(namespaces[0]["plugin"], "demo");
+    assert_eq!(namespaces[0]["namespace"]["ns"], "settings-demo");
+    assert_eq!(namespaces[0]["namespace"]["revision"], 0);
+    assert_eq!(namespaces[0]["namespace"]["autoGenerate"], true);
+    assert_eq!(namespaces[0]["namespace"]["value"]["level"], "info");
+    assert_eq!(
+        namespaces[0]["namespace"]["schema"]["properties"]["level"]["type"],
+        "string"
+    );
+
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/v1/plugin-settings",
+        Some(TOKEN),
+        json!({
+            "plugin": "demo",
+            "ns": "settings-demo",
+            "patch": {"level": "debug"},
+            "revision": 0,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["namespace"]["value"]["level"], "debug");
+    assert_eq!(body["namespace"]["revision"], 1);
+
+    // A stale page must not clobber the value another surface just wrote.
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/v1/plugin-settings",
+        Some(TOKEN),
+        json!({
+            "plugin": "demo",
+            "ns": "settings-demo",
+            "patch": {"level": "other"},
+            "revision": 0,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["revision"], 1);
+
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/v1/plugin-settings",
+        Some(TOKEN),
+        json!({"plugin": "nope", "ns": "settings-demo", "patch": {}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/v1/plugin-settings",
+        Some(TOKEN),
+        json!({"plugin": "demo", "ns": "nope", "patch": {}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // The descriptor set is authenticated like the rest of the API.
+    let (status, _) = call(&app, "GET", "/v1/plugin-settings", None, Value::Null).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
 fn write_asset_client_half(dir: &Path) {
     std::fs::write(
         dir.join("package.json"),

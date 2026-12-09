@@ -12,6 +12,7 @@ use ui::api::*;
 use ui::events::*;
 use ui::health::*;
 use ui::modes::*;
+use ui::plugin_settings::PluginSettings;
 use ui::plugins::PackageCard;
 use ui::sidebar::{session_list, sidebar_head, sidebar_tail};
 use ui::state::UiState;
@@ -2334,6 +2335,9 @@ fn App() -> impl IntoView {
                                 <div class="row">
                                     <button on:click=move |_| { settings_open.set(false); plugins_open.set(true); }>"Open Plugins"</button>
                                 </div>
+                                <h4>"Plugin settings"</h4>
+                                <p class="tool">"Generated pages for the settings namespaces plugins expose. A plugin that ships its own page opts out automatically."</p>
+                                <PluginSettings token=token />
                             </div>
                         })}
                         <SlotRegion

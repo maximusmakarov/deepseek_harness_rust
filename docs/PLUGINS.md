@@ -233,8 +233,10 @@ Windows-дистрибутивы Node поставляются `.zip` (с рау
   `settings` (раунд 122) — реестр пространств имён с послойным разрешением
   (умолчания схемы → композиционный `base` → пользовательский слой), персистом
   в `<home>/cordis/settings.json` и API `register`/`describe`/`get`/`update`/
-  `replace`/`mutate` плюс `watch` у scope; `configure()` — совместимый no-op для
-  плагинов, ждущих более новый API формы настроек. С раунда 120
+  `replace`/`mutate` плюс `watch` у scope; `configure({auto})` фиксирует политику авто-страницы (`autoGenerate` в
+  `describe()`, раунд 224), а с раунда 239 дескриптор доезжает до Web Settings:
+  control-tool `__dshr_settings` и `/v1/plugin-settings` рисуют сгенерированную
+  страницу — поля по schema, secret-поля write-only, запись с revision-fence. С раунда 120
   добавлен сервис `subagents`
   (`list`/`getProvider`/`registerProvider` + события `subagent/provider-*`):
   это реестр провайдеров, а не рантайм — дерево агентов живёт в хосте, поэтому
@@ -289,7 +291,7 @@ Cordis-sidecar больше не требует системного `node`: е�
 | `webServer` | работает | loopback-маршруты плагина, прокси сервера (C1) |
 | `slots`, `locale` | работает | реестр слотов/локаль моста (C-lite) |
 | `agents` | работает | мост к дереву агентов хоста (`/v1/internal/agents`) |
-| `settings` | работает | `register(ns, schema, {base, applies})`, слои defaults → base → user, персист `<home>/cordis/settings.json` (C5.6a, раунд 224): `Config` плагина — его namespace под именем пакета, значение уходит в `apply(ctx, config)`, `configure({auto})` задаёт `autoGenerate` в `describe()` |
+| `settings` | работает | `register(ns, schema, {base, applies})`, слои defaults → base → user, персист `<home>/cordis/settings.json` (C5.6a, раунд 224): `Config` плагина — его namespace под именем пакета, значение уходит в `apply(ctx, config)`, `configure({auto})` задаёт `autoGenerate` в `describe()`; C5.6c (раунд 239): `__dshr_settings` + `GET/POST /v1/plugin-settings` + сгенерированная страница в Settings (поля по schema, secret-поля write-only, revision-fence) |
 | `commands` | работает | реестр + инструменты `cmd__*` + `/v1/commands` + TUI `/name` |
 | `subagents` | работает (реестр) | провайдеры + события; `start`/`startActivation` нет по построению |
 | `loader` | честная заглушка | `loaded: true`, `await()` — no-op |

@@ -32,6 +32,7 @@ use dshr_agent::{
     PermissionMode, ReviewAudit, ReviewDecision, ReviewRecord, Reviewer, SubagentRunner,
     SubagentTool, ToolCallInfo, TurnPreset,
 };
+use dshr_cordis::SettingsError;
 use dshr_cordis::client::{FrameMode, FrameSpec, PageRuntime};
 use dshr_core::DshrError;
 use dshr_llm::{
@@ -891,6 +892,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/plugins/install", post(install_plugin))
         .route("/v1/plugins/installed", get(installed_plugins))
         .route("/v1/plugins/status", get(plugin_status))
+        .route(
+            "/v1/plugin-settings",
+            get(plugin_settings).post(update_plugin_settings),
+        )
         .route("/v1/plugins/reload", post(reload_plugins))
         .route("/v1/plugins/clients", get(plugin_clients))
         .route("/v1/plugins/{name}/client.js", get(plugin_client_bundle))
@@ -2322,6 +2327,74 @@ async fn plugin_status(
         .map(|manager| manager.statuses())
         .unwrap_or_default();
     Ok(Json(json!({"plugins": plugins})))
+}
+
+/// Settings namespaces exposed by running plugins (C5.6c).
+///
+/// The web shell renders one generated page per namespace from this descriptor
+/// set; secrets are already stripped by the sidecar, so the payload is safe to
+/// hand to the page. Writes go back through [`update_plugin_settings`] with the
+/// revision the page rendered.
+async fn plugin_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&state, &headers, None)?;
+    let manager = state
+        .config
+        .plugins
+        .as_ref()
+        .ok_or(StatusCode::NOT_IMPLEMENTED)?;
+    let namespaces = manager.settings_namespaces().await;
+    Ok(Json(json!({"namespaces": namespaces})))
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdatePluginSettings {
+    plugin: String,
+    ns: String,
+    #[serde(default)]
+    patch: Value,
+    /// Revision the page rendered; `None` writes without a fence (CLI/tests).
+    #[serde(default)]
+    revision: Option<u64>,
+}
+
+async fn update_plugin_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<UpdatePluginSettings>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    authorize(&state, &headers, None)
+        .map_err(|status| (status, Json(json!({"error": "unauthorized"}))))?;
+    let manager = state.config.plugins.as_ref().ok_or((
+        StatusCode::NOT_IMPLEMENTED,
+        Json(json!({"error": "no plugin supervisor is attached to this server"})),
+    ))?;
+    match manager
+        .update_settings(&body.plugin, &body.ns, body.patch, body.revision)
+        .await
+    {
+        Ok(namespace) => Ok(Json(json!({"namespace": namespace}))),
+        Err(SettingsError::UnknownPlugin(plugin)) => Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": format!("plugin '{plugin}' is not running")})),
+        )),
+        Err(SettingsError::UnknownNamespace(ns)) => Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": format!("settings namespace '{ns}' is not registered")})),
+        )),
+        Err(SettingsError::Revision(current)) => Err((
+            StatusCode::CONFLICT,
+            Json(json!({"error": "settings moved to a newer revision", "revision": current})),
+        )),
+        Err(SettingsError::Rejected(message)) => {
+            Err((StatusCode::BAD_REQUEST, Json(json!({"error": message}))))
+        }
+        Err(SettingsError::Transport(message)) => {
+            Err((StatusCode::BAD_GATEWAY, Json(json!({"error": message}))))
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Default)]

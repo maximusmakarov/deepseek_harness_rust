@@ -104,6 +104,33 @@ pub struct PluginSkill {
     pub candidate: serde_json::Value,
 }
 
+/// One settings namespace a running plugin exposes through `__dshr_settings`
+/// (C5.6c).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct PluginSettings {
+    pub plugin: String,
+    /// Sidecar descriptor: `ns`, `autoGenerate`, `schema`, `value`, `secrets`,
+    /// `base`, `user`, `revision`, `applies`. Opaque to the host: the web page
+    /// renders exactly what the sidecar declares.
+    pub namespace: serde_json::Value,
+}
+
+/// Why a settings write was refused. The server maps these to concrete HTTP
+/// statuses so the page can show "reload and retry" for a revision conflict.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SettingsError {
+    #[error("plugin '{0}' is not running")]
+    UnknownPlugin(String),
+    #[error("settings namespace '{0}' is not registered by the plugin")]
+    UnknownNamespace(String),
+    #[error("settings moved to revision {0}")]
+    Revision(u64),
+    #[error("settings update rejected: {0}")]
+    Rejected(String),
+    #[error("settings bridge: {0}")]
+    Transport(String),
+}
+
 /// Rebuilds the desired plugin list from disk; `Err` means the config could not
 /// be read right now (mid-save, invalid), not that there are no plugins.
 pub type RefreshFn = Arc<dyn Fn() -> Result<Vec<CordisPluginSpec>, String> + Send + Sync>;
@@ -323,6 +350,111 @@ impl CordisManager {
             .get("body")
             .and_then(|body| body.as_str())
             .map(str::to_owned)
+    }
+
+    /// Settings namespaces of every running plugin, with the plugin name
+    /// attached (C5.6c).
+    ///
+    /// Each sidecar answers its `__dshr_settings` control tool; a plugin that
+    /// fails to answer contributes nothing, so one broken plugin cannot blank
+    /// the settings page. Namespaces are sorted by plugin and then by name.
+    pub async fn settings_namespaces(&self) -> Vec<PluginSettings> {
+        let live: Vec<(String, dshr_mcp::McpBackend)> = {
+            let running = lock(&self.running);
+            running
+                .iter()
+                .map(|(name, live)| (name.clone(), live.backend.clone()))
+                .collect()
+        };
+        let mut namespaces = Vec::new();
+        for (plugin, backend) in live {
+            let request = serde_json::json!({"action": "list"});
+            let Ok(result) = backend.call_tool("__dshr_settings", request).await else {
+                continue;
+            };
+            if result.is_error {
+                continue;
+            }
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&result.content) else {
+                continue;
+            };
+            let Some(list) = value.get("namespaces").and_then(|list| list.as_array()) else {
+                continue;
+            };
+            for namespace in list {
+                namespaces.push(PluginSettings {
+                    plugin: plugin.clone(),
+                    namespace: namespace.clone(),
+                });
+            }
+        }
+        namespaces.sort_by(|left, right| {
+            left.plugin.cmp(&right.plugin).then_with(|| {
+                let left_ns = left
+                    .namespace
+                    .get("ns")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                let right_ns = right
+                    .namespace
+                    .get("ns")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                left_ns.cmp(right_ns)
+            })
+        });
+        namespaces
+    }
+
+    /// Applies one user-layer patch to a plugin settings namespace.
+    ///
+    /// `expected` is the revision the page rendered; a mismatch is returned as
+    /// [`SettingsError::Revision`] rather than overwriting a newer value.
+    pub async fn update_settings(
+        &self,
+        plugin: &str,
+        ns: &str,
+        patch: serde_json::Value,
+        expected: Option<u64>,
+    ) -> Result<serde_json::Value, SettingsError> {
+        let backend = {
+            let running = lock(&self.running);
+            running.get(plugin).map(|live| live.backend.clone())
+        }
+        .ok_or_else(|| SettingsError::UnknownPlugin(plugin.to_owned()))?;
+        let request = serde_json::json!({
+            "action": "update",
+            "ns": ns,
+            "patch": patch,
+            "expectedRevision": expected,
+        });
+        let result = backend
+            .call_tool("__dshr_settings", request)
+            .await
+            .map_err(|error| SettingsError::Transport(error.to_string()))?;
+        if result.is_error {
+            return Err(SettingsError::Rejected(result.content));
+        }
+        let value: serde_json::Value = serde_json::from_str(&result.content)
+            .map_err(|error| SettingsError::Transport(error.to_string()))?;
+        if let Some(error) = value.get("error").and_then(serde_json::Value::as_str) {
+            return Err(
+                match value.get("code").and_then(serde_json::Value::as_str) {
+                    Some("revision") => SettingsError::Revision(
+                        value
+                            .get("revision")
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or(0),
+                    ),
+                    Some("missing") => SettingsError::UnknownNamespace(ns.to_owned()),
+                    _ => SettingsError::Rejected(error.to_owned()),
+                },
+            );
+        }
+        value
+            .get("namespace")
+            .cloned()
+            .ok_or_else(|| SettingsError::Transport("empty settings reply".into()))
     }
 
     /// Starts (or restarts) one plugin. On failure the desired spec is kept so

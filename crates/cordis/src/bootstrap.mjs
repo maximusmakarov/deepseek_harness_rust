@@ -9,6 +9,9 @@ import { createRequire } from "node:module";
 
 const entry = process.argv[2];
 const root = path.resolve(process.env.DSHR_CORDIS_ROOT || process.cwd());
+// Identity for the settings namespace: the plugin package, not the workspace
+// that happens to contain it (a file plugin may sit in a subdirectory).
+const packageDir = path.resolve(process.env.DSHR_CORDIS_PACKAGE_DIR || root);
 // Created early because the settings document is loaded synchronously at boot.
 const require = createRequire(path.resolve(root, entry));
 const tools = new Map();
@@ -1475,6 +1478,50 @@ addTool({
   },
 });
 
+// Control tool for settings namespaces (C5.6). `list` returns the same redacted
+// descriptors a plugin's own settings page would render, and `update` applies
+// one user-layer patch with an optional revision fence. Secret values never
+// travel back: the descriptor strips them, so a field the user leaves empty is
+// simply absent from the patch and keeps its stored value.
+addTool({
+  name: "__dshr_settings",
+  description: "internal: settings namespaces",
+  inputSchema: { type: "object" },
+  handler: async (args) => {
+    const action = args && typeof args.action === "string" ? args.action : "list";
+    if (action === "list") {
+      return { namespaces: settingsService.describe() };
+    }
+    if (action === "update") {
+      const ns = args && typeof args.ns === "string" ? args.ns : "";
+      const entry = settingsNamespaces.get(ns);
+      if (!entry) {
+        return { error: `settings namespace '${ns}' is not registered`, code: "missing" };
+      }
+      const expected =
+        typeof args.expectedRevision === "number" ? args.expectedRevision : undefined;
+      if (expected !== undefined && expected !== entry.revision) {
+        return {
+          error: `settings namespace '${ns}' moved to revision ${entry.revision}`,
+          code: "revision",
+          revision: entry.revision,
+        };
+      }
+      const patch =
+        args && typeof args.patch === "object" && args.patch !== null && !Array.isArray(args.patch)
+          ? args.patch
+          : {};
+      try {
+        await settingsService.update(ns, patch, expected);
+      } catch (error) {
+        return { error: String(error && error.message ? error.message : error), code: "invalid" };
+      }
+      return { namespace: settingsDescriptor(settingsNamespaces.get(ns)) };
+    }
+    return { error: `unknown settings action '${action}'` };
+  },
+});
+
 let resolvedEntry = path.resolve(root, entry);
 try {
   resolvedEntry = require.resolve(resolvedEntry);
@@ -1501,7 +1548,7 @@ function pluginConfigSchema(candidate, namespace) {
   return namespace?.Config ?? namespace?.config ?? candidate?.Config ?? candidate?.config;
 }
 
-const pluginNamespace = await pluginNameFromPackage(root);
+const pluginNamespace = await pluginNameFromPackage(packageDir);
 {
   const schema = pluginConfigSchema(plugin, module);
   if (pluginNamespace && schema) {

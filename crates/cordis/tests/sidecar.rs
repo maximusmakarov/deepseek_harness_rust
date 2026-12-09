@@ -491,6 +491,173 @@ export default {
     assert!(stored.contains("manual"), "{stored}");
 }
 
+/// The `__dshr_settings` control tool is the host-side surface of a plugin's
+/// settings namespace (C5.6b): `list` returns the descriptor a generated page
+/// renders, `update` applies a revision-fenced patch, and a stale revision is
+/// reported instead of silently overwriting the newer value.
+#[tokio::test]
+async fn settings_control_tool_lists_and_updates() {
+    if std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("node is not installed; skipping Cordis sidecar test");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("plugin.mjs"),
+        r#"
+const Config = Object.assign(
+  (value = {}) => ({ mode: "auto", retries: 2, ...value }),
+  {
+    type: "object",
+    dict: { mode: { type: "string" }, retries: { type: "number" } },
+    toJSON: () => ({
+      type: "object",
+      properties: { mode: { type: "string" }, retries: { type: "number" } },
+    }),
+  },
+);
+
+export default {
+  apply(ctx) {
+    ctx.get("settings").register("probe-settings", Config, {
+      base: { retries: 4 },
+      applies: "live",
+    });
+  },
+};
+"#,
+    )
+    .expect("plugin");
+
+    let connection = connect(
+        CordisPluginSpec {
+            name: "settings-tool".into(),
+            entry: "plugin.mjs".into(),
+            root: dir.path().to_path_buf(),
+            env: Default::default(),
+            grants: dshr_config::CordisGrants::default(),
+        },
+        dir.path(),
+    )
+    .await
+    .expect("connect");
+
+    let listed = connection
+        .backend
+        .call_tool("__dshr_settings", json!({"action": "list"}))
+        .await
+        .expect("list");
+    assert!(!listed.is_error, "{}", listed.content);
+    let listed: serde_json::Value = serde_json::from_str(&listed.content).expect("json");
+    let namespace = &listed["namespaces"][0];
+    assert_eq!(namespace["ns"], json!("probe-settings"));
+    assert_eq!(namespace["value"]["mode"], json!("auto"));
+    assert_eq!(namespace["value"]["retries"], json!(4));
+    assert_eq!(namespace["revision"], json!(0));
+    assert_eq!(namespace["applies"], json!("live"));
+    assert_eq!(
+        namespace["schema"]["properties"]["mode"]["type"],
+        json!("string")
+    );
+
+    let updated = connection
+        .backend
+        .call_tool(
+            "__dshr_settings",
+            json!({
+                "action": "update",
+                "ns": "probe-settings",
+                "patch": {"mode": "manual"},
+                "expectedRevision": 0,
+            }),
+        )
+        .await
+        .expect("update");
+    assert!(!updated.is_error, "{}", updated.content);
+    let updated: serde_json::Value = serde_json::from_str(&updated.content).expect("json");
+    assert_eq!(updated["namespace"]["value"]["mode"], json!("manual"));
+    assert_eq!(updated["namespace"]["revision"], json!(1));
+
+    // A stale page must not clobber a value another surface just wrote.
+    let stale = connection
+        .backend
+        .call_tool(
+            "__dshr_settings",
+            json!({
+                "action": "update",
+                "ns": "probe-settings",
+                "patch": {"mode": "other"},
+                "expectedRevision": 0,
+            }),
+        )
+        .await
+        .expect("stale");
+    let stale: serde_json::Value = serde_json::from_str(&stale.content).expect("json");
+    assert_eq!(stale["code"], json!("revision"));
+    assert_eq!(stale["revision"], json!(1));
+
+    let stored =
+        std::fs::read_to_string(dir.path().join("cordis/settings.json")).expect("settings");
+    assert!(stored.contains("\"mode\": \"manual\""), "{stored}");
+}
+
+/// A file plugin that lives in a subdirectory takes its `Config` namespace
+/// from its own package name, not from the workspace root that contains it
+/// (C5.6c).
+#[tokio::test]
+async fn subdirectory_plugin_takes_its_package_name() {
+    if std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("node is not installed; skipping Cordis sidecar test");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let package = dir.path().join("nested");
+    std::fs::create_dir_all(&package).expect("package dir");
+    std::fs::write(package.join("package.json"), r#"{"name":"subdir-demo"}"#).expect("manifest");
+    std::fs::write(
+        package.join("plugin.mjs"),
+        r#"
+export const Config = Object.assign(
+  (value = {}) => ({ level: "info", ...value }),
+  { toJSON: () => ({ type: "object", properties: { level: { type: "string" } } }) },
+);
+
+export default { apply(ctx) {} };
+"#,
+    )
+    .expect("plugin");
+
+    let connection = connect(
+        CordisPluginSpec {
+            name: "nested".into(),
+            entry: "nested/plugin.mjs".into(),
+            root: dir.path().to_path_buf(),
+            env: Default::default(),
+            grants: dshr_config::CordisGrants::default(),
+        },
+        dir.path(),
+    )
+    .await
+    .expect("connect");
+
+    let listed = connection
+        .backend
+        .call_tool("__dshr_settings", json!({"action": "list"}))
+        .await
+        .expect("list");
+    assert!(!listed.is_error, "{}", listed.content);
+    let listed: serde_json::Value = serde_json::from_str(&listed.content).expect("json");
+    assert_eq!(listed["namespaces"][0]["ns"], json!("subdir-demo"));
+}
+
 /// Plugin commands are exposed to the host as `cmd__<plugin>__<name>` tools and
 /// run through the sidecar command registry.
 #[tokio::test]

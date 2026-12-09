@@ -31,6 +31,8 @@ dshr serve --bind 127.0.0.1 --port 55678
 | POST | `/v1/plugins/remove` | `{name}` | `{ok, output}` |
 | POST | `/v1/plugins/update` | `{name}` | `{ok, output, package?, version?}` — `plugin npm update <name>` (сохраняет alias; неизвестный плагин → 404) |
 | GET | `/v1/plugins/updates` | — | `{plugins: [{name, package, installed, requirement, latest, update_available, error}]}` — `latest` берётся из registry с учётом диапазона wrapper'а (`^1.0.0` не получает 2.0.0) |
+| GET | `/v1/plugin-settings` | — | `{namespaces: [{plugin, namespace: {ns, autoGenerate, schema, value, base, user, secrets, revision, applies}}]}` — дескрипторы настроек запущенных плагинов; секреты уже вырезаны sidecar'ом, `401` без токена, `501` без супервизора |
+| POST | `/v1/plugin-settings` | `{plugin, ns, patch, revision?}` | `{namespace}` — правка пользовательского слоя; `409 {error, revision}` при устаревшей ревизии, `404` неизвестный плагин/пространство имён, `400` отклонённое значение |
 | GET | `/v1/config/model` | — | `{provider, active_provider, model, base_url, routes, note}` (`active_provider` — живой адаптер) |
 | POST | `/v1/config/model` | `{provider, model, base_url?, reasoning_effort?}` | `{ok, restart_required: false, applied, active_provider, apply_error, provider, model}` (пишет user-слой `config.yaml`, 0600; ключи не принимает; reload — сразу) |
 | GET | `/v1/config/ui` | — | `{language, credential_onboarding, default_preset, enter_to_send}` (`ui.*` из user-слоя) |

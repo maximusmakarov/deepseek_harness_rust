@@ -339,7 +339,24 @@ def run(args: argparse.Namespace) -> int:
             json.dumps({"name": "demo-plugin", "version": "1.4.2"})
         )
         (workspace / "demo-plugin").mkdir()
-        (workspace / "demo-plugin" / "index.js").write_text("export function apply() {}\n")
+        # The same demo plugin exposes a settings namespace (C5.6c) so the
+        # generated page has a real schema to render and save.
+        (workspace / "demo-plugin" / "index.js").write_text(
+            "export const Config = Object.assign(\n"
+            "  (value = {}) => ({ level: 'info', retries: 2, ...value }),\n"
+            "  {\n"
+            "    type: 'object',\n"
+            "    toJSON: () => ({\n"
+            "      type: 'object',\n"
+            "      properties: {\n"
+            "        level: { type: 'string', meta: { description: 'Log level' } },\n"
+            "        retries: { type: 'number' },\n"
+            "      },\n"
+            "    }),\n"
+            "  },\n"
+            ");\n"
+            "export function apply() {}\n"
+        )
         # The harness asserts English labels across the shell and the Models
         # tab, so the smoke home pins the UI language instead of inheriting the
         # product default (`ru`).
@@ -1148,6 +1165,104 @@ def run(args: argparse.Namespace) -> int:
             label="settings dialog",
         )
         capture_screenshot(dt, args.screenshots, "03-settings")
+
+        # Generated plugin settings (C5.6c): the demo plugin's `Config` is a
+        # namespace, so the Built-in plugins tab renders its schema fields and
+        # saves through the revision-fenced endpoint.
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const tab = [...document.querySelectorAll('.settings-nav button')]
+                    .find(b => b.textContent.trim() === 'Built-in plugins');
+                if (!tab) return false;
+                tab.click();
+                return true;
+            })()""",
+        )
+
+        def plugin_settings_card() -> bool:
+            # The sidecar may still be connecting when the page mounts; each
+            # poll asks the section to reload until the namespace shows up.
+            evaluate(
+                smoke,
+                dt,
+                """(() => {
+                    const panel = document.querySelector('[data-testid="plugin-settings"]');
+                    if (!panel) return false;
+                    if (!panel.querySelector('[data-namespace="demo-plugin"]')) {
+                        panel.querySelector('[data-testid="plugin-settings-refresh"]').click();
+                    }
+                    return true;
+                })()""",
+            )
+            return evaluate(
+                smoke,
+                dt,
+                """!!document.querySelector(
+                    '[data-namespace="demo-plugin"] .plugin-settings-field',
+                )""",
+            )
+
+        smoke.wait_until(
+            plugin_settings_card,
+            timeout=STEP_TIMEOUT,
+            label="plugin settings page",
+        )
+        check(
+            "plugin settings renders schema fields",
+            evaluate(
+                smoke,
+                dt,
+                """(() => {
+                    const card = document.querySelector('[data-namespace="demo-plugin"]');
+                    return !!card && !!card.querySelector('[data-field="level"] input');
+                })()""",
+            )
+            is True,
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const input = document.querySelector(
+                    '[data-namespace="demo-plugin"] [data-field="level"] input',
+                );
+                if (!input) return false;
+                const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                setter.call(input, 'debug');
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                return true;
+            })()""",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const button = document.querySelector('[data-namespace="demo-plugin"] button.primary');
+                if (!button) return false;
+                button.click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                """document.querySelector(
+                    '[data-namespace="demo-plugin"] [data-testid="plugin-settings-status"]',
+                )?.textContent.trim() === 'Saved'""",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="plugin settings saved",
+        )
+        settings_file = home / "cordis" / "settings.json"
+        stored = settings_file.read_text() if settings_file.exists() else "missing"
+        check(
+            "plugin settings are persisted",
+            settings_file.exists() and '"level": "debug"' in stored,
+            stored,
+        )
 
         # Account shows the local identity from the health handshake, and
         # General writes ui.language through the user layer (live for Models).

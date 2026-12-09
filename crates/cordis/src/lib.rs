@@ -25,7 +25,10 @@ pub mod runtime;
 
 pub use client::{ClientHalf, ClientHalfError, discover_client_half};
 pub use dshr_config::CordisGrants;
-pub use manager::{CordisManager, PluginEvent, PluginSkill, PluginStatus, RefreshFn, WatchOptions};
+pub use manager::{
+    CordisManager, PluginEvent, PluginSettings, PluginSkill, PluginStatus, RefreshFn,
+    SettingsError, WatchOptions,
+};
 
 const BOOTSTRAP: &str = include_str!("bootstrap.mjs");
 
@@ -201,6 +204,12 @@ pub async fn connect(spec: CordisPluginSpec, home: &Path) -> Result<CordisConnec
     let entry = spec.resolved_entry();
     let mut env = spec.env.clone();
     env.insert("DSHR_CORDIS_ROOT".into(), spec.root.display().to_string());
+    // The package directory, not the workspace root: a file plugin may live in
+    // a subdirectory, and its `Config` namespace is its package name (C5.6c).
+    env.insert(
+        "DSHR_CORDIS_PACKAGE_DIR".into(),
+        spec.package_dir().display().to_string(),
+    );
     env.insert(
         "DSHR_CORDIS_GRANTS".into(),
         serde_json::to_string(&spec.grants).unwrap_or_else(|_| "{}".to_owned()),

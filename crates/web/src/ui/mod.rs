@@ -14,6 +14,7 @@ pub(crate) mod health;
 pub(crate) mod icons;
 pub(crate) mod modes;
 pub(crate) mod net;
+pub(crate) mod plugin_settings;
 pub(crate) mod plugins;
 pub(crate) mod layout;
 pub(crate) mod markdown;
