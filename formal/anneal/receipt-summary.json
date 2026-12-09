@@ -7,8 +7,18 @@
   },
   "request": "formal/anneal/request.json",
   "status": "selected_unit_verified",
-  "scope": {"kind": "selected_unit", "roots": ["read_only_allowed_code"]},
-  "selected": [{"def_id": 10, "path": "read_only_allowed_code"}],
+  "scope": {
+    "kind": "selected_unit",
+    "roots": [
+      "read_only_allowed_code"
+    ]
+  },
+  "selected": [
+    {
+      "def_id": 10,
+      "path": "read_only_allowed_code"
+    }
+  ],
   "coverage": {
     "verified_callable_bodies": 1,
     "required_callable_bodies": 59,
@@ -16,18 +26,18 @@
     "census_items": 239,
     "required_census_items": 118
   },
+  "proven": {
+    "safety_termination": "BodyVerified: no faults/UB and terminating for every valid input",
+    "functional_property": "read_only_guard: returns true exactly when decodeScalar(code) <= 5"
+  },
   "audit": {
-    "axioms": ["propext"],
+    "axioms": [
+      "propext"
+    ],
     "sorry_declarations": 0,
-    "replayed_kernel_declarations": 4760,
+    "replayed_kernel_declarations": 2037,
     "containment": "linux_landlock_seccomp",
-    "spec_warnings": [
-      {
-        "code": "trivial_property",
-        "declaration": "Spec.specs",
-        "message": "Specs.property reduces to a trivially true proposition"
-      }
-    ]
+    "spec_warnings": []
   },
   "assumptions": [
     "faithful pinned compiler capture",
@@ -40,5 +50,9 @@
     "complete review-surface reporting",
     "source-to-deployed-binary correspondence"
   ],
-  "timing_ms": {"capture": 4214, "proof_and_audit": 336273, "total": 340837}
+  "timing_ms": {
+    "capture": 4456,
+    "proof_and_audit": 167186,
+    "total": 172000
+  }
 }

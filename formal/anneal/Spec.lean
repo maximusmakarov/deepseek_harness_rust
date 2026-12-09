@@ -8,34 +8,20 @@ namespace Spec
 
 open Trusted.MirAst Trusted.MirSemantics
 
-/-! ## Approval-kernel specification
+/-- Functional contract of the read-only guard: for every in-range `u8` code
+the captured body returns `true` exactly when the code's numeric value is at
+most 5.  `decodeScalar` is the trusted scalar decoder of the MIR model, not a
+branch copied from the Rust source. -/
+def read_only_guard (program : Program) : Prop :=
+  ∃ body, program.bodies = [body] ∧
+    ∀ bits : BitVec 128,
+      truncateBits .i8 bits = bits →
+      Behavior (entryProgForBody program 0)
+        { args := [.scalar ⟨.i8, false, bits⟩] }
+        (.returned ⟨.bool (decide (decodeScalar ⟨.i8, false, bits⟩ ≤ 5)), ⟨[]⟩⟩)
 
-Anneal's `spec-preflight` requires specification modules to be independent of
-`Anneal.*` proof libraries.  This module therefore states only the boundary the
-current proof discharges:
-
-* `safety` is the caller's UB obligation.  `read_only_allowed_code` is safe Rust, so the
-  captured body is checked for fault-freedom/termination without a caller
-  precondition.
-* `property` is deliberately `True`: this first Anneal lane is a **safety and
-  termination** verification of the read-only guard, not a postcondition
-  proof.  The functional protocol contract is checked by the TLA+
-  `ApprovalGate` model, and the policy table is exhaustively cross-checked
-  against the Rust kernel by `kernel_matches_the_original_policy_matrix` in
-  `dshr-agent`.
-
-Raising the property to a real postcondition is the next proof milestone; it
-must not be silently weakened or waived.
--/
-
-/-- The only property this lane claims is that the selected guard executes
-without faults and terminates for every valid input. -/
 noncomputable def specs : Specs :=
-  {
-    safety := fun _ _ => True
-    property := fun _ => True
-  }
+  { safety := fun _ _ => True
+    property := read_only_guard }
 
 end Spec
-
-end

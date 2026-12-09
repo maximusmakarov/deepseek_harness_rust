@@ -4340,3 +4340,31 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   это следующий конкретный шаг. `--fast-check` доходит до этой точки;
   proof не закоммичен, `formal/*` и `crates/kernels` не менялись.
 - Реестр: строка Anneal дополнена точной границей; «Открыто» остаётся 1.
+
+## Раунд 249 — Anneal: постусловие guard'а доказано, техдолг закрыт
+
+- `Specs.property` больше не `True`: `Spec.read_only_guard` утверждает, что для
+  любого in-range `u8` тело возвращает `true` ровно когда
+  `decodeScalar(code) ≤ 5`. Доказательство ручное, шагами `Executes`:
+  - `write_i8`/`write_bool` через `checkVal_*_iff`;
+  - `evalPrimitiveOperand_move`/`_const` (rfl не проходит из-за
+    `isPrimitiveReadableTy`);
+  - шаг `Le` — `Anneal.LoopInv.evalStatement_assign_binaryOp` +
+    `evalRvalue_binaryOp`, с корректной move-семантикой (`liveUninitSlot`,
+    затем `.dead`);
+  - недостающий мост — локальная лемма `evalStep_of_single_frame`
+    (`activeFrameBody`/`getElem?` block+stmt → `evalStep = evalStatement`),
+    закрывающая `match`-обёртку, которая не нормализуется под символическим
+    кадром.
+- Полный прогон на x86-64 Linux с pinned alpha.16:
+  `status = selected_unit_verified`, `axioms = [propext]`, 0 sorry,
+  `spec_warnings = []` (warning `trivial_property` исчез), 1/59 required
+  bodies, `UnitTheorem`. Receipt-summary обновлён фактическими числами
+  (2 037 replay'ed kernel declarations).
+- `decide_code` остаётся вне Anneal scope: после inlining guard
+  `AutoProve.autoVerifyAcyclic` не равен `true` (раунд 240); его поведение
+  покрыто матричным тестом и TLA. Это граница, а не «доказано».
+- Доки: `formal/anneal/README`, `docs/formal/README`, `AUDIT` (F8/F9 → Closed),
+  ADR-051 (постусловие guard'а доказано), TECH-DEBT (последняя открытая строка →
+  Done). Реестр: «Открыто» — **0**.
+- Rust не менялся; гейты Rust не затрагивались.

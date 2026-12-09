@@ -8,7 +8,8 @@
    (safety) и, где осмысленно, темпоральные свойства (liveness).
 2. **Anneal / Lean 4** — скалярный read-only allowlist политики approvals
    (`dshr-kernels::read_only_allowed_code`), для которого доказываются
-   отсутствие fault'ов и завершаемость на MIR Profile v1. Anneal — alpha-инструмент:
+   отсутствие fault'ов, завершаемость и постусловие «возвращает `true` ровно
+   когда код ≤ 5» на MIR Profile v1. Anneal — alpha-инструмент:
    x86-64 Linux, выбранные функции, без ссылок/структур/зависимостей; см.
    [`formal/anneal/README.md`](../../formal/anneal/README.md).
 3. **Rust-тесты** — исполняемая проверка каждого действия моделей и
@@ -77,9 +78,9 @@ cargo anneal setup
 - Anneal: Profile v1 поддерживает только скалярные/fieldless-enum функции без
   вызовов; `read_only_allowed_code` специально сделан call-free, а полная
   `decide_code` (`u8`/`bool`) и тонкая обёртка `decide` со структурами/строками
-  покрыты тестами и TLA. Anneal-лейн
-  доказывает safety/termination, а не постусловие; это зафиксировано в
-  `Spec.lean` и receipt.
+  покрыты тестами и TLA. Anneal-лейн доказывает safety/termination **и**
+  функциональное постусловие `read_only_guard` (раунд 249); `decide_code`
+  остаётся вне scope.
 
 ## Результаты
 
@@ -88,8 +89,9 @@ checked`); `CordisSupervisor.cfg` проверяет 84 100 достижимых
 Предупреждения TLC о совпадении fingerprint'ов в больших прогонах — артефакт
 64-битных хешей, а не ошибка модели.
 
-Anneal-лейн (x86-64 Linux) проверяет `dshr-kernels::read_only_allowed_code`; receipt
-содержит scope, assumptions и digest'ы входов. На macOS lane не запускается —
+Anneal-лейн (x86-64 Linux) проверяет `dshr-kernels::read_only_allowed_code` —
+safety/termination и постусловие `read_only_guard`; receipt содержит scope,
+assumptions и digest'ы входов. На macOS lane не запускается —
 это ограничение alpha-инструмента, а не проекта.
 
 Найденные моделью дефекты формализации (исправлены в моделях, не в коде):

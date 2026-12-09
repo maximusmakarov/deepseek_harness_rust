@@ -41,7 +41,10 @@ Rust в Lean 4 (MIR Profile v1: скаляры, `bool`, fieldless-enum, без �
 - Модели TLA+ нужно поддерживать при изменении протокола (пример: переход на
   zero-downtime reload потребовал `reloading`/`ConnectReload`/`FailReload`).
 - Функциональный контракт `decide_code` пока не доказан в Lean; это
-  зафиксированный долг, а не «доказано».
+  зафиксированный долг, а не «доказано». Постусловие скалярного guard'а
+  `read_only_allowed_code` доказано в раунде 249 (receipt без
+  `trivial_property`, `axioms=[propext]`); `decide_code` остаётся
+  покрытым матричным тестом и TLA, а не Lean-теоремой.
 - Попытка 09.12.2026 (раунд 240) подтвердила границу: `decide_code` не
   проходит `AutoProve` даже call-free, а постусловие guard требует ручного
   `Executes`/`Runs`-вывода (шаблон — `annotated_id` google/anneal). Долг

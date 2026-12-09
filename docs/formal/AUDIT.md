@@ -38,8 +38,8 @@
 | **F5** | `docs/testing/test-cases.md` | AGT-08 («отмена при pending-approval очищает ожидания») был помечен ✅ без автоматического теста. | **Medium (docs)** | Добавлены два теста (F1), статус подтверждён. |
 | **F6** | `formal/ApprovalGate.tla` | Политика `never` в модели разрешает всё, а `DangerFull` в коде всё ещё спрашивает для unknown-инструментов и write вне workspace. Модель — нижняя граница «спрашиваний», а не точная трассировка. | Low | Задокументировано в разделе абстракций; safety-свойство `NoUnapprovedExecution` проверяется только для `Policy="ask"`, что и является контрактом. |
 | **F7** | `crates/cordis` | Модель имеет явную фазу `failed`/`Crash`, а реализация замечает смерть sidecar лениво (по ошибке вызова) и не выставляет фазу. Это абстракция, а не нарушение safety: инструменты остаются зарегистрированными, вызовы падают, reload восстанавливает. | Low | Задокументировано; `Retry` моделирует восстановление после такого отказа. |
-| **F8** | `formal/anneal` | Anneal alpha проверяет только `dshr-kernels::read_only_allowed_code` (Profile v1) и свойство `True` — это safety/termination предиката, не функциональный контракт всей политики. Функциональная часть покрыта TLA и матричным тестом эквивалентности. | Boundary | Явно зафиксировано в `Spec.lean` и README; receipt содержит assumptions. |
-| **F9** | `formal/anneal` | Попытка закрыть функциональный контракт (раунд 240) показала границу инструмента: `decide_code` не проходит `AutoProve` даже после inlining скалярного guard (`autoVerifyAcyclic` не равен `true`), а для `read_only_allowed_code` постусловие требует ручного `Executes`/`Runs`-вывода; наивный `unfold evalStep` не нормализует `activeFrameBody`/`mkState`. | Boundary | `Specs.property` остаётся `True`; в TECH-DEBT заведена строка, следующий шаг — ручной WP-вывод по шаблону `annotated_id` (google/anneal), с обязательным alpha.16. |
+| **F8** | `formal/anneal` | Anneal alpha проверяет только `dshr-kernels::read_only_allowed_code` (Profile v1): safety/termination **и** его функциональное постусловие `read_only_guard`; полная политика `decide_code` остаётся вне scope. Функциональная часть политики покрыта TLA и матричным тестом эквивалентности. | Boundary | `Spec.lean`/README фиксируют границу; receipt (раунд 249) без `trivial_property`. |
+| **F9** | `formal/anneal` | Попытка закрыть функциональный контракт (раунд 240) показала границу инструмента: `decide_code` не проходит `AutoProve` даже после inlining скалярного guard (`autoVerifyAcyclic` не равен `true`), а постусловие `read_only_allowed_code` требует ручного `Executes`-вывода. | Closed (раунд 249) | `Specs.property = read_only_guard` доказано (`evalStep_of_single_frame` + `Anneal.LoopInv.evalStatement_assign_binaryOp`); receipt без `trivial_property`. `decide_code` остаётся вне scope. |
 
 ## 3. Что проверено формально
 
@@ -57,12 +57,13 @@
 
 - Цель: `crates/kernels/src/lib.rs`, `selected_unit` `read_only_allowed_code`.
 - Профиль: MIR Profile v1, x86-64 Linux, без `unsafe`, без вызовов.
-- Доказано: `BodyVerified` (нет fault'ов/UB) и завершаемость предиката для всех
-  валидных входов; `Specs.property = True` — функциональный контракт всей
-  политики не заявлен. Полная `decide_code` проверяется матричным тестом и TLA.
+- Доказано: `BodyVerified` (нет fault'ов/UB), завершаемость предиката для всех
+  валидных входов **и** функциональное постусловие `read_only_guard`
+  (`true` ⇔ `decodeScalar(code) ≤ 5`). Полная `decide_code` по-прежнему
+  проверяется матричным тестом и TLA.
 - Receipt: `status = selected_unit_verified`, `scope.roots =
   ["read_only_allowed_code"]`, `axioms = [propext]`, `0 sorry`,
-  4 760 replay'ed kernel declarations. Это **не** «весь крейт»: 1 из 59
+  2 037 replay'ed kernel declarations, `spec_warnings = []`. Это **не** «весь крейт»: 1 из 59
   required bodies проверен, 117 тел/владельцев остались unverified; receipt
   содержит anti-vacuity warning `trivial_property` (свойство `True`) и
   assumptions о pinned compiler/pointer-free MIR/Tier 2 containment. Сводка —
@@ -115,10 +116,10 @@
 - **Не доказан функциональный контракт `decide_code`.** Anneal-лейн проверяет
   только скалярный предикат `read_only_allowed_code` (safety/termination);
   полная политика проверяется матричным тестом и TLA, а не Lean-теоремой о
-  возвращаемом значении. Раунд 240 проверил два обхода: `decide_code`
-  (call-free после inlining) не проходит `AutoProve`, а постусловие guard требует
-  ручного `Executes`/`Runs`-вывода; готовый шаблон — `annotated_id` из
-  `google/anneal`, и он требует именно alpha.16 (dev-сборка генерирует v2-claim). Попытка проверить саму `decide_code` через
+  возвращаемом значении. Постусловие guard'а доказано в раунде 249
+  (`true` ⇔ `decodeScalar(code) ≤ 5`), receipt `selected_unit_verified` без
+  `trivial_property`. `decide_code` (call-free после inlining) не проходит
+  `AutoProve`; попытка проверить саму `decide_code` через
   `AutoProve` возвращает `false` уже на block 1 (prefix-проверка
   `checkAllBlocksCert`; точную причину AutoProve не сообщает), поэтому в
   Anneal вынесен скалярный предикат; полная функция — зафиксированный долг,

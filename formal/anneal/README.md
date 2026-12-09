@@ -14,8 +14,8 @@ Anneal — формальный верификатор Rust от Google: он к
 | Функция | `read_only_allowed_code` — скалярный read-only allowlist политики approvals |
 | Scope | `selected_unit`, MIR Profile v1 |
 | Платформа | x86-64 Linux (glibc), Rust/Lean из закреплённого toolchain |
-| Доказано | отсутствие fault'ов/UB и завершаемость предиката для всех валидных входов (`BodyVerified`); receipt: `selected_unit_verified`, `axioms=[propext]`, 0 sorry |
-| Не доказано | функциональное постусловие всей политики: `Specs.property = True`; receipt даёт warning `trivial_property` и 1/59 required bodies |
+| Доказано | отсутствие fault'ов/UB и завершаемость (`BodyVerified`) **и** функциональное постусловие `read_only_guard`: результат `true` ровно когда `decodeScalar(code) ≤ 5`. Receipt: `selected_unit_verified`, `axioms=[propext]`, 0 sorry, без `trivial_property`, 1/59 required bodies |
+| Не покрыто | полная `decide_code` и остальные 58 required bodies; их поведение проверяют матричный тест `kernel_matches_the_original_policy_matrix` и TLA `ApprovalGate` |
 
 Сводка последнего прогона — [`receipt-summary.json`](receipt-summary.json) (полный
 receipt пишет `scripts/formal-verify.sh`/CI; в репозиторий он не коммитится из-за
@@ -31,8 +31,11 @@ Profile v1 отвергает ссылки, строки, структуры и 
 
 Функциональный контракт протокола (кто и когда может исполняться) проверяет
 TLA-модель [`formal/ApprovalGate.tla`](../ApprovalGate.tla). Anneal-лейн
-отвечает на другой вопрос: ядро политики не падает, не зацикливается и не
-имеет неопределённого поведения.
+отвечает на другой вопрос: ядро политики не падает, не зацикливается, не
+имеет неопределённого поведения **и** возвращает именно предикат
+«код ≤ 5». Постусловие доказано вручную: шаги MIR описаны `Executes`, а
+обёртка `evalStep` — локальной леммой `evalStep_of_single_frame`; шаг сравнения
+идёт через `Anneal.LoopInv.evalStatement_assign_binaryOp`.
 
 ## Запуск
 
@@ -86,34 +89,28 @@ alpha.16). Сборка `0.0.0-dev` тоже не подходит: она ге�
 ```
 formal/anneal/
 ├── request.json   # что компилировать: crates/kernels, selected_unit read_only_allowed_code
-├── Spec.lean      # Specs (safety=True, property=True) + границы
-├── Proof.lean     # AutoProve: BodyVerified для всех тел
+├── Spec.lean      # Specs (safety=True, property=read_only_guard)
+├── Proof.lean     # Executes-вывод: BodyVerified + функциональное постусловие
 └── README.md
 ```
 
-`Spec.lean` не импортирует `Anneal.*` (требование spec-preflight), а
-`Proof.lean` использует `Anneal.AiPcc.MirPcc.AutoProve`:
-`read_only_allowed_code` ациклическая и без вызовов, поэтому `autoVerifyAcyclic`
-разряжает `BodyVerified` одним проходом. Если функция перестанет быть
-call-free, доказательство сломается — это намеренный страж, а не случайность.
+`Spec.lean` не импортирует `Anneal.*` (требование spec-preflight). В
+`Proof.lean` safety по-прежнему можно закрыть через
+`Anneal.AiPcc.MirPcc.AutoProve` (`read_only_allowed_code` ациклическая и без
+вызовов), но функциональное постусловие `AutoProve` не умеет: оно доказано
+шагами `Executes` (helper'ы `write_i8`/`write_bool`,
+`evalPrimitiveOperand_move`/`_const`) и мостом `evalStep_of_single_frame`.
+Если функция перестанет быть call-free, safety-доказательство сломается —
+это намеренный страж, а не случайность.
 
 ## Что дальше
 
-1. Поднять `Specs.property` до настоящего постусловия для
-   `read_only_allowed_code` («результат — `true` ровно когда числовой код
-   ≤ 5») и доказать `Behavior`/`wpProg` **вручную** через
-   `Anneal.MirWp.Execution` (`Executes`/`Runs`) по шаблону `google/anneal`
-   `tests/corpora/scalar_specs/annotated_id`. `AutoProve` этого не умеет, а
-   `decide_code` в scope не добавляется: после инаlining guard
-   `AutoProve.autoVerifyAcyclic` всё равно не равен `true` (проверено в
-   раунде 240). Наивный `unfold evalStep` не нормализует
-   `activeFrameBody`/`mkState` – нужны inversion-леммы `Reflection.lean` или
-   явные `change`/`rw` по одному шагу, как в `multi_u32_add`. Раунд 248
-   собрал helper'ы (`write_i8`/`write_bool`, `evalPrimitiveOperand_move`/`_const`)
-   и шаг `Le` через `Anneal.LoopInv.evalStatement_assign_binaryOp`; остался
-   недостающий мост `evalStep` одного кадра (см. строку Anneal в TECH-DEBT):
-   без него `match activeFrameBody …` держит `body`/`stmt` переменными и
-   `evalStatement`-уравнение не применяется.
+1. ~~Поднять `Specs.property` до постусловия guard'а~~ — сделано в раунде 249:
+   `read_only_guard` доказан, receipt без `trivial_property`. Следующий
+   функциональный рубеж — `decide_code`: после инаlining guard
+   `AutoProve.autoVerifyAcyclic` всё равно не равен `true` (раунд 240), значит
+   нужен такой же ручной `Executes`-вывод для его ветвлений (7 исходов) либо
+   декомпозиция на более мелкие call-free юниты.
 2. Расширить профиль до v2 для функций с `&str`/структурами, если Anneal
    стабилизирует v2; пока это экспериментально.
 3. Не ослаблять `Specs.safety`/`property` ради прохождения proof'а. Любое
