@@ -109,6 +109,9 @@ fn App() -> impl IntoView {
             })
     });
     let busy = RwSignal::new(false);
+    // A first message sent from the empty shell creates a session; the flag
+    // prevents a second Enter from creating a duplicate while it is in flight.
+    let creating_session = RwSignal::new(false);
     let streaming = RwSignal::new(false);
     let at_bottom = RwSignal::new(true);
     let queue = RwSignal::new(Vec::<QueuedTurn>::new());
@@ -721,6 +724,7 @@ fn App() -> impl IntoView {
         // while the session switch is in flight.
         queue_synced.set(false);
         current.set(Some(id.clone()));
+        busy.set(false);
         queue.set(Vec::new());
         // Attachments and the draft are per session too; the draft survives a
         // switch/reload in localStorage, attachments do not (they are bytes).
@@ -828,6 +832,10 @@ fn App() -> impl IntoView {
     };
 
     let new_session = move || {
+        if creating_session.get_untracked() {
+            return;
+        }
+        creating_session.set(true);
         let value = token.get_untracked();
         let status = status;
         spawn_local(async move {
@@ -842,6 +850,7 @@ fn App() -> impl IntoView {
                     // appears after a refresh.
                     nodes.set(Vec::new());
                     streaming.set(false);
+                    busy.set(false);
                     prompt.set(String::new());
                     attachments.set(Vec::new());
                     attachment_note.set(String::new());
@@ -851,6 +860,7 @@ fn App() -> impl IntoView {
                     approval.set(None);
                     usage.set(UsageView::default());
                     current.set(Some(id.clone()));
+                    creating_session.set(false);
                     broadcast_host_state();
                     save_permission();
                     connect_events(
@@ -867,7 +877,10 @@ fn App() -> impl IntoView {
                     );
                     refresh_sessions();
                 }
-                Err(error) => status.set(format!("error: {error}")),
+                Err(error) => {
+                    creating_session.set(false);
+                    status.set(format!("error: {error}"));
+                }
             }
         });
     };
@@ -941,10 +954,6 @@ fn App() -> impl IntoView {
     };
 
     let send = move || {
-        let Some(session) = current.get_untracked() else {
-            status.set("no session".into());
-            return;
-        };
         let value = prompt.get_untracked();
         let attachment_values = attachments.get_untracked();
         if value.trim().is_empty() && attachment_values.is_empty() {
@@ -953,6 +962,81 @@ fn App() -> impl IntoView {
         let token_value = token.get_untracked();
         let preset_value = preset.get_untracked();
         let access_value = access.get_untracked();
+
+        // The empty shell has no session yet (fresh app start / after a delete).
+        // Type-and-send must work there too: create the session, adopt it, then
+        // dispatch this message instead of dropping it with "no session".
+        let Some(session) = current.get_untracked() else {
+            if creating_session.get_untracked() {
+                status.set("creating session…".into());
+                return;
+            }
+            creating_session.set(true);
+            status.set("creating session…".into());
+            spawn_local(async move {
+                match post_json::<NewSessionResponse>(
+                    "/v1/sessions",
+                    &token_value,
+                    &serde_json::json!({}),
+                )
+                .await
+                {
+                    Ok(data) => {
+                        let id = data.session.id.clone();
+                        nodes.set(Vec::new());
+                        streaming.set(false);
+                        busy.set(false);
+                        prompt.set(String::new());
+                        attachments.set(Vec::new());
+                        attachment_note.set(String::new());
+                        queue_synced.set(false);
+                        queue.set(Vec::new());
+                        queue_synced.set(true);
+                        approval.set(None);
+                        usage.set(UsageView::default());
+                        current.set(Some(id.clone()));
+                        creating_session.set(false);
+                        broadcast_host_state();
+                        save_permission();
+                        connect_events(
+                            id.clone(),
+                            token_value.clone(),
+                            nodes,
+                            streaming,
+                            busy,
+                            status,
+                            approval,
+                            question,
+                            usage,
+                            queue_version,
+                        );
+                        refresh_sessions();
+                        dispatch_turn(
+                            TurnSubmission {
+                                session: id,
+                                token: token_value,
+                                preset: preset_value,
+                                access: access_value,
+                                text: value,
+                                attachments: attachment_values,
+                            },
+                            TurnSignals {
+                                nodes,
+                                busy,
+                                streaming,
+                                status,
+                            },
+                        );
+                    }
+                    Err(error) => {
+                        creating_session.set(false);
+                        status.set(format!("error: {error}"));
+                    }
+                }
+            });
+            return;
+        };
+
         prompt.set(String::new());
         clear_draft(&session);
         attachments.set(Vec::new());

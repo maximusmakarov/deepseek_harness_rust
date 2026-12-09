@@ -396,6 +396,74 @@ def run(args: argparse.Namespace) -> int:
             dt.call("Page.reload", {"ignoreCache": True})
             smoke.wait_until(composer_ready, timeout=LOAD_TIMEOUT, label="web ui loaded")
         check("web ui renders the chat composer", True)
+
+        # Regression: a first message typed into the empty shell (no session
+        # selected after app start) must create the session and send, not stop
+        # at "no session" until the user switches sessions.
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const ta = document.querySelector('textarea');
+                const setter = Object.getOwnPropertyDescriptor(
+                    window.HTMLTextAreaElement.prototype, 'value').set;
+                setter.call(ta, 'first message from the empty shell');
+                ta.dispatchEvent(new Event('input', {bubbles: true}));
+                document.querySelector('button[type=submit]').click();
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke, dt, "document.querySelectorAll('.session').length >= 1"
+            ),
+            timeout=STEP_TIMEOUT,
+            label="session created by the first send",
+        )
+        check("first send from the empty shell creates a session", True)
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "document.querySelectorAll('.chat-node.message.user').length >= 1",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="first message shown",
+        )
+        check(
+            "first send dispatches the turn",
+            "first message from the empty shell"
+            in evaluate(
+                smoke,
+                dt,
+                "document.querySelector('.chat-node.message.user')?.innerText || ''",
+            ),
+        )
+        # Wait for the turn to finish: a running turn makes DELETE return 409.
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke,
+                dt,
+                "(document.querySelector('button[type=submit]')?.innerText || '').trim() === 'Send'",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="probe turn finished",
+        )
+        # The rest of the flow owns a single session; remove the probe one.
+        evaluate(smoke, dt, "window.confirm = () => true")
+        evaluate(smoke, dt, "document.querySelector('.session-delete')?.click()")
+        smoke.wait_until(
+            lambda: evaluate(
+                smoke, dt, "document.querySelectorAll('.session').length === 0"
+            ),
+            timeout=STEP_TIMEOUT,
+            label="probe session deleted",
+        )
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.empty-hero')"),
+            timeout=STEP_TIMEOUT,
+            label="empty shell restored",
+        )
         capture_screenshot(dt, args.screenshots, "01-empty")
         check(
             "empty conversation shows the hero",
