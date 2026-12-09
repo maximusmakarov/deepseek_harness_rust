@@ -2119,6 +2119,9 @@ fn App() -> impl IntoView {
                             access.set("danger_full".to_owned());
                             store_access("danger_full");
                             save_permission();
+                            // The server releases a parked tool approval when
+                            // access becomes Full; its dialog is stale now.
+                            approval.set(None);
                             full_access_confirm.set(false);
                             full_access_ack.set(false);
                         }

@@ -549,6 +549,7 @@ impl AcpServer {
             access: None,
             reviewer: None,
             review_audit: None,
+            live_access: None,
         };
         let config = AgentConfig {
             system_prompt: self.config.system_prompt.clone(),

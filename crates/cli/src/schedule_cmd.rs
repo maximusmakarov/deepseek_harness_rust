@@ -257,6 +257,8 @@ async fn run_due(
                 access: None,
                 reviewer: None,
                 review_audit: None,
+
+                live_access: None,
             },
             AgentConfig {
                 system_prompt,

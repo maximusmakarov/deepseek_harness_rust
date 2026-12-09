@@ -277,6 +277,10 @@ impl Approver for DenyApprover {
     }
 }
 
+/// Reads the session's current access level on every policy decision, so a
+/// switch to Full access (or back) applies to the turn that is already running.
+pub type LiveAccess = Arc<dyn Fn() -> Option<PermissionMode> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct ApprovalPolicy {
     pub mode: PermissionMode,
@@ -291,6 +295,10 @@ pub struct ApprovalPolicy {
     /// `auto_review` replaces the human approver with this reviewer; absent for
     /// every other access level.
     pub reviewer: Option<Arc<dyn Reviewer>>,
+    /// Live override of `mode`/`access`; the server installs a reader over the
+    /// session runtime so changing access mid-turn takes effect on the next
+    /// tool call instead of the next turn.
+    pub live_access: Option<LiveAccess>,
     /// Durable record of every reviewer decision.
     pub review_audit: Option<Arc<dyn ReviewAudit>>,
 }
@@ -363,7 +371,27 @@ impl ApprovalPolicy {
     fn decide(&self, tool: &str, input: &Value) -> Decision {
         let class = ToolClass::from_name(tool);
         let path = input["path"].as_str();
-        let mode = match self.mode {
+        let live = self.live_access.as_ref().and_then(|read| read());
+        let access = live.or(self.access);
+        // A live switch replaces the snapshot taken at turn start; read-only
+        // role presets stay read-only. Without a live reader the snapshot is
+        // authoritative (the matrix test compares it with the pre-kernel code).
+        let mode = match live {
+            Some(live_access) => {
+                if matches!(
+                    self.preset,
+                    Some(TurnPreset::Plan | TurnPreset::Question | TurnPreset::Orchestration)
+                ) {
+                    PermissionMode::ReadOnly
+                } else if live_access == PermissionMode::AutoReview {
+                    PermissionMode::WorkspaceWrite
+                } else {
+                    live_access
+                }
+            }
+            None => self.mode,
+        };
+        let mode = match mode {
             PermissionMode::ReadOnly => KernelMode::ReadOnly,
             PermissionMode::WorkspaceWrite => KernelMode::WorkspaceWrite,
             PermissionMode::DangerFull => KernelMode::DangerFull,
@@ -382,7 +410,7 @@ impl ApprovalPolicy {
         let decision = dshr_kernels::decide(
             PolicyInputs {
                 mode,
-                read_only_access: self.access == Some(PermissionMode::ReadOnly),
+                read_only_access: access == Some(PermissionMode::ReadOnly),
                 preset_denies: self.preset.is_some_and(|preset| !preset.allows(tool)),
                 preset_orchestration: self.preset == Some(TurnPreset::Orchestration),
             },
@@ -1122,6 +1150,7 @@ mod tests {
             access: None,
             reviewer: None,
             review_audit: None,
+            live_access: None,
         }
     }
 
@@ -1200,6 +1229,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn live_access_switches_the_policy_without_a_new_turn() {
+        use std::sync::atomic::{AtomicU8, Ordering};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let current = Arc::new(AtomicU8::new(1));
+        let reader = Arc::clone(&current);
+        let policy = ApprovalPolicy {
+            mode: PermissionMode::ReadOnly,
+            workspace: dir.path().to_path_buf(),
+            approver: Arc::new(DenyApprover),
+            preset: None,
+            access: Some(PermissionMode::ReadOnly),
+            reviewer: None,
+            review_audit: None,
+            live_access: Some(Arc::new(move || match reader.load(Ordering::SeqCst) {
+                1 => Some(PermissionMode::ReadOnly),
+                3 => Some(PermissionMode::DangerFull),
+                _ => None,
+            })),
+        };
+        let bash = json!({"command": "pwd"});
+        assert!(matches!(policy.decide("bash", &bash), Decision::Deny(_)));
+
+        // The same run, same policy: the next tool call sees Full access.
+        current.store(3, Ordering::SeqCst);
+        assert!(matches!(policy.decide("bash", &bash), Decision::Allow));
+
+        // A read-only role preset stays read-only even under live Full access.
+        let mut plan = policy.clone();
+        plan.preset = Some(TurnPreset::Plan);
+        assert!(matches!(plan.decide("bash", &json!({})), Decision::Deny(_)));
+    }
+
     /// The kernel must be observationally identical to the policy it replaced:
     /// same verdict and same user-facing reason for every finite input class.
     #[test]
@@ -1261,6 +1324,7 @@ mod tests {
                         access,
                         reviewer: None,
                         review_audit: None,
+                        live_access: None,
                     };
                     for tool in tools {
                         for input in &inputs {
@@ -1292,6 +1356,7 @@ mod tests {
             access: None,
             reviewer: None,
             review_audit: None,
+            live_access: None,
         };
         let input = json!({"path": "a.txt"});
         assert_eq!(
@@ -1755,6 +1820,7 @@ mod tests {
             access: None,
             reviewer: None,
             review_audit: None,
+            live_access: None,
         };
         let mut agent = agent(
             &dir,
@@ -1848,6 +1914,7 @@ mod tests {
             access: None,
             reviewer: None,
             review_audit: None,
+            live_access: None,
         };
         let mut agent = agent(
             &dir,
@@ -2016,6 +2083,7 @@ mod tests {
             access: None,
             reviewer: None,
             review_audit: None,
+            live_access: None,
         };
         assert!(
             policy
@@ -2047,6 +2115,7 @@ mod tests {
             access: Some(PermissionMode::ReadOnly),
             reviewer: None,
             review_audit: None,
+            live_access: None,
         };
         assert!(
             policy
@@ -2116,6 +2185,7 @@ mod auto_review_tests {
             access: Some(PermissionMode::AutoReview),
             reviewer: Some(reviewer),
             review_audit: Some(audit),
+            live_access: None,
         }
     }
 

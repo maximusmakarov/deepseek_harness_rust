@@ -408,6 +408,10 @@ struct Runtime {
     /// fields inherits them, so a reload or a second client keeps the mode.
     preset: Mutex<Option<TurnPreset>>,
     access: Mutex<Option<PermissionMode>>,
+    /// Sync mirror of `access` for the agent's per-tool-call policy reader:
+    /// changing access mid-turn must take effect without waiting for the next
+    /// `start_turn` snapshot.
+    live_access: Arc<RwLock<Option<PermissionMode>>>,
 }
 
 impl Runtime {
@@ -424,6 +428,7 @@ impl Runtime {
             draining: AtomicBool::new(false),
             preset: Mutex::new(None),
             access: Mutex::new(None),
+            live_access: Arc::new(RwLock::new(None)),
         }
     }
 }
@@ -4585,6 +4590,15 @@ async fn set_session_permission(
     };
     *runtime.preset.lock().await = preset;
     *runtime.access.lock().await = access;
+    *runtime
+        .live_access
+        .write()
+        .unwrap_or_else(|error| error.into_inner()) = access;
+    if access == Some(PermissionMode::DangerFull) {
+        // The user switched to Full access while a tool was waiting: release
+        // the pending approval instead of leaving the turn parked.
+        approve_pending(&runtime).await;
+    }
     state
         .store
         .set_permission(
@@ -4660,6 +4674,10 @@ async fn start_turn(
     }
     if access_given {
         *runtime.access.lock().await = access;
+        *runtime
+            .live_access
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = access;
     }
     if preset_given || access_given {
         state
@@ -4756,6 +4774,11 @@ async fn start_turn(
         access,
         reviewer,
         review_audit,
+        live_access: Some({
+            let live = Arc::clone(&runtime.live_access);
+            Arc::new(move || *live.read().unwrap_or_else(|error| error.into_inner()))
+                as Arc<dyn Fn() -> Option<PermissionMode> + Send + Sync>
+        }),
     };
     let system_prompt = preset.map_or_else(
         || state.config.system_prompt.clone(),
@@ -4996,6 +5019,16 @@ async fn cancel_turn(
 #[derive(Debug, Deserialize)]
 struct ApprovalDecision {
     approved: bool,
+}
+
+/// Allow every tool approval currently parked in this session. Used when the
+/// access level becomes Full mid-turn: the pending request must not keep the
+/// old policy's dialog alive.
+async fn approve_pending(runtime: &Runtime) {
+    let mut pending = runtime.approvals.lock().await;
+    for (_, sender) in pending.drain() {
+        let _ = sender.send(true);
+    }
 }
 
 async fn resolve_approval(
@@ -5398,6 +5431,22 @@ mod tests {
         assert_eq!(clear_pending_questions(&runtime).await, 1);
         assert!(receiver.await.is_err());
         assert!(runtime.questions.lock().await.is_empty());
+    }
+
+    /// Switching to Full access mid-turn releases a parked approval instead of
+    /// leaving the running turn blocked on a dialog the new policy would skip.
+    #[tokio::test]
+    async fn full_access_releases_pending_approvals() {
+        let runtime = Runtime::new();
+        let (sender, receiver) = oneshot::channel::<bool>();
+        runtime
+            .approvals
+            .lock()
+            .await
+            .insert("approval_1".into(), sender);
+        approve_pending(&runtime).await;
+        assert!(receiver.await.expect("decision"));
+        assert!(runtime.approvals.lock().await.is_empty());
     }
 
     /// A cancelled turn drops the approval future before the normal removal;

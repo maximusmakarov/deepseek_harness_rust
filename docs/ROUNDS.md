@@ -4413,3 +4413,23 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - Остаётся границей: если SSE оборвётся во время turn'а, pending approval не
   восстанавливается до перезапуска/нового события; отыгрыш состояния на
   `/events` — отдельная задача.
+
+## Раунд 252 — Full access применяется на горячую
+
+- `ApprovalPolicy` получил `live_access` reader; `decide` читает текущий
+  уровень на каждом tool call, а не только снимок `start_turn`. Сервер держит
+  sync-зеркало `Runtime.live_access`, обновляемое из `PUT /permission` и из
+  `start_turn` (read-only preset'ы остаются read-only, `auto_review` — как
+  workspace-write для sandbox-решений).
+- Переход в `danger_full` на идущем turn'е **снимает parked approval**
+  (`approve_pending`): oneshot-ы получают allow, turn продолжается, а UI по
+  локальному подтверждению закрывает устаревший диалог (`approval.set(None)`).
+- `tools_for_access` по-прежнему выбирает DangerFull-bash на старте turn'а;
+  hot-путь меняет политику approvals, а не уже созданный sandbox инструмента —
+  это зафиксировано как граница.
+- Проверки: `live_access_switches_the_policy_without_a_new_turn` (ReadOnly →
+  Full без нового turn'а; plan остаётся read-only),
+  `full_access_releases_pending_approvals`, ручной live-прогон: turn с
+  `bash` висел на approval, `PUT access=danger_full` отпустил его, turn
+  завершился (assistant + usage). Workspace tests, clippy/fmt, web 65,
+  web-e2e 104/104; desktop bundle пересобран.

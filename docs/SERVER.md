@@ -26,7 +26,9 @@ image-блоками, PDF извлекается в текст (текстовы
 инлайнятся с заголовком `Attached file: <name>`; прочие типы — 415),
 `/v1/sessions/{id}/events` (SSE; snapshot `GET /v1/sessions/{id}` несёт
 aggregate `usage`/`last_input_tokens`/`steps`/`llm_ms`), `/v1/sessions/{id}/cancel`, `/v1/sessions/{id}/permission` (GET/PUT
-`preset`/`access`), approvals, `/v1/rpc`.
+`preset`/`access`; PUT применяется к уже идущему turn'у: следующий tool call
+видит новый уровень, а переход в `danger_full` снимает ожидающий approval и
+отпускает turn), approvals, `/v1/rpc`.
 
 `/v1/config/model` (GET/POST) — активный маршрут/модель/base URL и reasoning effort (`reasoning_effort`: пустое значение убирает ключ, непустое обязано быть объявленным уровнем модели, иначе `400`). POST пишет `config.yaml` и сразу применяет его: ответ несёт `restart_required: false`, `applied`, `active_provider`, `apply_error`.
 
