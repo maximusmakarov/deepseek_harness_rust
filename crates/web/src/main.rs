@@ -27,6 +27,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::MessageEvent;
@@ -38,6 +39,36 @@ fn main() {
 
 /// `?plugin=<name>` deep link: open that plugin's panel once the client list
 /// arrives (and connect automatically, since the token came with the link).
+/// Invoke a Tauri command from the desktop webview. Returns false in a plain
+/// browser (or when `withGlobalTauri` is unavailable), so the caller can show a
+/// hint instead of silently failing.
+fn invoke_desktop(command: &str) -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let get = |object: &JsValue, key: &str| {
+        js_sys::Reflect::get(object, &JsValue::from_str(key)).ok()
+    };
+    let Some(tauri) = get(&window.into(), "__TAURI__") else {
+        return false;
+    };
+    if tauri.is_undefined() || tauri.is_null() {
+        return false;
+    }
+    let Some(core) = get(&tauri, "core") else {
+        return false;
+    };
+    let Some(invoke) = get(&core, "invoke") else {
+        return false;
+    };
+    let Ok(function) = invoke.dyn_into::<js_sys::Function>() else {
+        return false;
+    };
+    function
+        .call1(&core, &JsValue::from_str(command))
+        .is_ok()
+}
+
 #[component]
 fn App() -> impl IntoView {
     let token = RwSignal::new(initial_token());
@@ -2227,8 +2258,23 @@ fn App() -> impl IntoView {
                                 <p class="tool">"Loopback sessions authenticate automatically. For a remote server, open its URL with ?token=… or use the desktop attach settings."</p>
                                 <p class="tool" style="white-space: pre-wrap">{move || settings_server.get()}</p>
                                 <p class="tool">"API key, провайдер и сервер задаются на одном экране Settings десктопа (Sign in with DeepSeek, desktop.env / desktop-server.json). Веб-UI показывает состояние подключения."</p>
+                                <div class="settings-field">
+                                    <span class="settings-field-label">"Project folder"</span>
+                                    <code>{move || or_dash(&account.get().workspace)}</code>
+                                    <p class="tool">"New sessions run in this folder. Change it in the desktop shell; old sessions keep the folder where they were created."</p>
+                                    <div class="row">
+                                        {move || account.get().desktop.then(|| view! {
+                                            <button on:click=move |_| {
+                                                if !invoke_desktop("choose_project_folder") {
+                                                    status.set("Project folder is available in the desktop app.".into());
+                                                }
+                                            }>"Choose folder…"</button>
+                                        })}
+                                        <button on:click=move |_| load_account()>"Refresh"</button>
+                                    </div>
+                                </div>
                                 <div class="row">
-                                    <button on:click=move |_| load_server()>"Refresh"</button>
+                                    <button on:click=move |_| load_server()>"Refresh connection"</button>
                                 </div>
                             </div>
                         })}

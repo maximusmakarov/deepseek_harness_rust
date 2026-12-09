@@ -4451,8 +4451,11 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   (нативный `rfd`-диалог) сохраняет `<home>/desktop-folder` и перезапускает
   сервер; drag&drop папки работал и раньше. Та же настройка есть в окне
   Settings (трей → Settings…): строка **Project folder** с текущим путём и
-  кнопкой **Choose…** (нативный диалог, затем рестарт). Старые сессии при
-  открытии выполняются в своей папке.
+  кнопкой **Choose…** (нативный диалог, затем рестарт). В веб-UI Settings →
+  Connection добавлена строка **Project folder** с текущим workspace; в
+  desktop-оболочке рядом кнопка **Choose folder…**, вызывающая тот же
+  Tauri-команду через `window.__TAURI__` (в браузере она скрыта). Старые
+  сессии при открытии выполняются в своей папке.
 - Проверки: live-сессия с cwd `/private/tmp/desk-fresh-ws` при сервере,
   запущенном из `DeepSeekHarnessRust`, `bash pwd` вернул `/tmp/desk-fresh-ws`;
   `a_session_runs_in_its_recorded_folder`; web 65, e2e 104/104, workspace
