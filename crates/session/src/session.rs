@@ -20,6 +20,8 @@ pub struct SessionSummary {
     pub provider: String,
     pub model: String,
     pub title: Option<String>,
+    /// Project folder the session was created in.
+    pub cwd: String,
     pub turns: usize,
     pub events: usize,
 }
@@ -110,6 +112,7 @@ impl Session {
             provider: self.header.provider.clone(),
             model: self.header.model.clone(),
             title: self.header.title.clone(),
+            cwd: self.header.cwd.clone(),
             turns: self.turn_count(),
             events: self.events.len(),
         }

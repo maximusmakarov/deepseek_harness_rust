@@ -302,3 +302,43 @@ pub(crate) async fn delete_request(path: &str, token: &str) -> Result<(), String
     Ok(())
 }
 
+
+const WORKSPACES_KEY: &str = "dshr.workspaces";
+const ACTIVE_WORKSPACE_KEY: &str = "dshr.workspace";
+
+pub(crate) fn load_workspaces() -> Vec<String> {
+    web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item(WORKSPACES_KEY).ok().flatten())
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+        .unwrap_or_default()
+}
+
+pub(crate) fn store_workspaces(paths: &[String]) {
+    let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+    else {
+        return;
+    };
+    if let Ok(raw) = serde_json::to_string(paths) {
+        let _ = storage.set_item(WORKSPACES_KEY, &raw);
+    }
+}
+
+pub(crate) fn load_active_workspace() -> String {
+    web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item(ACTIVE_WORKSPACE_KEY).ok().flatten())
+        .unwrap_or_default()
+}
+
+pub(crate) fn store_active_workspace(path: &str) {
+    if let Some(storage) =
+        web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+    {
+        if path.is_empty() {
+            let _ = storage.remove_item(ACTIVE_WORKSPACE_KEY);
+        } else {
+            let _ = storage.set_item(ACTIVE_WORKSPACE_KEY, path);
+        }
+    }
+}

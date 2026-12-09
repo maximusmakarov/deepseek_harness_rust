@@ -36,6 +36,8 @@ pub struct SessionSummary {
     pub turns: u64,
     #[serde(default)]
     pub title: Option<String>,
+    #[serde(default)]
+    pub cwd: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

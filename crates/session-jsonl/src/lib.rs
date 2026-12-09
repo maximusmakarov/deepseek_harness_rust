@@ -27,7 +27,7 @@ use dshr_session::{
 const HEADER_FILE: &str = "header.json";
 const EVENTS_FILE: &str = "session.v1.jsonl";
 const SUMMARY_FILE: &str = "summary.json";
-const SUMMARY_VERSION: u32 = 2;
+const SUMMARY_VERSION: u32 = 3;
 
 #[cfg(test)]
 std::thread_local! {
@@ -59,6 +59,8 @@ struct SummaryCache {
     provider: String,
     model: String,
     title: Option<String>,
+    #[serde(default)]
+    cwd: String,
     turns: usize,
     events: usize,
     last_seq: u64,
@@ -261,6 +263,7 @@ impl SessionStore {
                     provider: summary.provider,
                     model: summary.model,
                     title: summary.title,
+                    cwd: summary.cwd,
                     turns: summary.turns,
                     events: summary.events,
                 });
@@ -521,6 +524,7 @@ fn refresh_summary(dir: &Path, session: &Session) {
         provider: session.header.provider.clone(),
         model: session.header.model.clone(),
         title: session.header.title.clone(),
+        cwd: session.header.cwd.clone(),
         turns: session.turn_count(),
         events: session.events.len(),
         last_seq: session.events.last().map_or(0, SessionEvent::seq),

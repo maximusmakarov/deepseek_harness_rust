@@ -199,8 +199,10 @@
   text-align: left;
 }
 
-.workspace-row:hover {
+.workspace-row:hover,
+.workspace-row.active {
   background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
 }
 
 .workspace-name {

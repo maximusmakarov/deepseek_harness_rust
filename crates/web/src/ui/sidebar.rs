@@ -159,7 +159,9 @@ pub(crate) fn sidebar_tail(
     resize_start_width: RwSignal<i32>,
     resizing: RwSignal<bool>,
     workspace: RwSignal<String>,
+    recent_workspaces: RwSignal<Vec<String>>,
     choose_workspace: impl Fn() + Copy + Send + Sync + 'static,
+    select_workspace: impl Fn(String) + Copy + Send + Sync + 'static,
     open_plugins: impl Fn() + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let resizing_sidebar = resizing;
@@ -173,20 +175,30 @@ pub(crate) fn sidebar_tail(
                             on:click=move |_| choose_workspace()
                         ><Icon name="plus" /></button>
                     </div>
-                    <button
-                        class="workspace-row"
-                        title=move || workspace.get()
-                        on:click=move |_| choose_workspace()
-                    >
-                        <Icon name="folder" />
-                        <span class="workspace-name">{move || {
-                            let path = workspace.get();
-                            path.rsplit('/')
+                    <For
+                        each=move || recent_workspaces.get()
+                        key=|path| path.clone()
+                        children=move |path| {
+                            let label = path
+                                .rsplit('/')
                                 .find(|part| !part.is_empty())
                                 .unwrap_or("/")
-                                .to_owned()
-                        }}</span>
-                    </button>
+                                .to_owned();
+                            let target = path.clone();
+                            let active_path = path.clone();
+                            view! {
+                                <button
+                                    class="workspace-row"
+                                    class:active=move || workspace.get() == active_path
+                                    title=path
+                                    on:click=move |_| select_workspace(target.clone())
+                                >
+                                    <Icon name="folder" />
+                                    <span class="workspace-name">{label}</span>
+                                </button>
+                            }
+                        }
+                    />
                 </div>
                 <div class="sidebar-actions">
                     <button on:click=move |_| open_plugins()><Icon name="plugins" /><span>"Plugins"</span></button>

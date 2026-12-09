@@ -71,10 +71,21 @@ fn App() -> impl IntoView {
     let status = RwSignal::new(String::from("offline"));
     let sessions = RwSignal::new(Vec::<SessionSummary>::new());
     let session_query = RwSignal::new(String::new());
-    // Client-side filter over the loaded sidebars: title, id or model.
+    let workspace = RwSignal::new(load_active_workspace());
+    let recent_workspaces = RwSignal::new(load_workspaces());
+    // Client-side filter over the loaded sidebars: workspace, title, id or model.
     let visible_sessions = Memo::new(move |_| {
         let query = session_query.get().trim().to_lowercase();
-        let all = sessions.get();
+        let active_workspace = workspace.get();
+        let all: Vec<SessionSummary> = sessions
+            .get()
+            .into_iter()
+            .filter(|session| {
+                active_workspace.is_empty()
+                    || session.cwd.is_empty()
+                    || session.cwd == active_workspace
+            })
+            .collect();
         if query.is_empty() {
             return all;
         }
@@ -141,7 +152,6 @@ fn App() -> impl IntoView {
     // Project folder picked in the sidebar/Settings; consumed by the next
     // session creation (new session or the first send).
     let next_cwd = RwSignal::new(None::<String>);
-    let workspace = RwSignal::new(String::new());
     // A first message sent from the empty shell creates a session; the flag
     // prevents a second Enter from creating a duplicate while it is in flight.
     let creating_session = RwSignal::new(false);
@@ -709,9 +719,26 @@ fn App() -> impl IntoView {
     Effect::new(move |_| {
         let value = account.get().workspace;
         if !value.is_empty() && workspace.get_untracked().is_empty() {
-            workspace.set(value);
+            workspace.set(value.clone());
+            recent_workspaces.update(|paths| {
+                if !paths.contains(&value) {
+                    paths.push(value.clone());
+                }
+            });
         }
     });
+    Effect::new(move |_| {
+        let path = workspace.get();
+        if !path.is_empty() {
+            recent_workspaces.update(|paths| {
+                if !paths.contains(&path) {
+                    paths.push(path.clone());
+                }
+            });
+        }
+    });
+    Effect::new(move |_| store_active_workspace(&workspace.get()));
+    Effect::new(move |_| store_workspaces(&recent_workspaces.get()));
     Effect::new(move |_| refresh_sessions());
     connect_session_feed(token.get_untracked(), sessions);
     Effect::new(move |_| {
@@ -805,7 +832,13 @@ fn App() -> impl IntoView {
                     if let Some(header) = data.session
                         && !header.cwd.is_empty()
                     {
-                        workspace.set(header.cwd);
+                        let cwd = header.cwd;
+                        workspace.set(cwd.clone());
+                        recent_workspaces.update(|paths| {
+                            if !paths.contains(&cwd) {
+                                paths.push(cwd);
+                            }
+                        });
                     }
                     nodes.set(build_chat_nodes(&data.messages));
                     usage.set(data.usage);
@@ -882,7 +915,9 @@ fn App() -> impl IntoView {
         }
         creating_session.set(true);
         let value = token.get_untracked();
-        let cwd = next_cwd.get_untracked();
+        let cwd = next_cwd
+            .get_untracked()
+            .or_else(|| Some(workspace.get_untracked()).filter(|path| !path.is_empty()));
         next_cwd.set(None);
         let status = status;
         spawn_local(async move {
@@ -896,7 +931,16 @@ fn App() -> impl IntoView {
                 Ok(data) => {
                     let id = data.session.id.clone();
                     if !data.session.cwd.is_empty() {
-                        workspace.set(data.session.cwd.clone());
+                        let cwd = data.session.cwd.clone();
+                        workspace.set(cwd.clone());
+                        recent_workspaces.update(|paths| {
+                            if !paths.contains(&cwd) {
+                                paths.push(cwd.clone());
+                                if paths.len() > 8 {
+                                    paths.remove(0);
+                                }
+                            }
+                        });
                     }
                     status.set(format!("session {id}"));
                     // Select the new session immediately: `send` refuses to run
@@ -946,6 +990,15 @@ fn App() -> impl IntoView {
                 if let Ok(value) = JsFuture::from(promise).await
                     && let Some(path) = value.as_string().filter(|path| !path.trim().is_empty())
                 {
+                    workspace.set(path.clone());
+                    recent_workspaces.update(|paths| {
+                        if !paths.contains(&path) {
+                            paths.push(path.clone());
+                            if paths.len() > 8 {
+                                paths.remove(0);
+                            }
+                        }
+                    });
                     next_cwd.set(Some(path));
                     new_session();
                 }
@@ -960,9 +1013,22 @@ fn App() -> impl IntoView {
             .map(|path| path.trim().to_owned())
             .filter(|path| !path.is_empty())
         {
+            workspace.set(path.clone());
+            recent_workspaces.update(|paths| {
+                if !paths.contains(&path) {
+                    paths.push(path.clone());
+                    if paths.len() > 8 {
+                        paths.remove(0);
+                    }
+                }
+            });
             next_cwd.set(Some(path));
             new_session();
         }
+    };
+
+    let select_workspace = move |path: String| {
+        workspace.set(path);
     };
 
     let rename_session = move |id: String, current: String| {
@@ -1054,10 +1120,13 @@ fn App() -> impl IntoView {
             creating_session.set(true);
             status.set("creating session…".into());
             spawn_local(async move {
+                let cwd = next_cwd.get_untracked().or_else(|| {
+                    Some(workspace.get_untracked()).filter(|path| !path.is_empty())
+                });
                 match post_json::<NewSessionResponse>(
                     "/v1/sessions",
                     &token_value,
-                    &serde_json::json!({ "cwd": next_cwd.get_untracked() }),
+                    &serde_json::json!({ "cwd": cwd }),
                 )
                 .await
                 {
@@ -1065,7 +1134,16 @@ fn App() -> impl IntoView {
                         next_cwd.set(None);
                         let id = data.session.id.clone();
                         if !data.session.cwd.is_empty() {
-                            workspace.set(data.session.cwd.clone());
+                            let cwd = data.session.cwd.clone();
+                            workspace.set(cwd.clone());
+                            recent_workspaces.update(|paths| {
+                                if !paths.contains(&cwd) {
+                                    paths.push(cwd.clone());
+                                    if paths.len() > 8 {
+                                        paths.remove(0);
+                                    }
+                                }
+                            });
                         }
                         nodes.set(Vec::new());
                         streaming.set(false);
@@ -2020,7 +2098,9 @@ fn App() -> impl IntoView {
                     resize_start_width,
                     resizing_sidebar,
                     workspace,
+                    recent_workspaces,
                     choose_workspace,
+                    select_workspace,
                     move || plugins_open.set(true),
                 )}
             </aside>
@@ -3006,6 +3086,7 @@ mod session_feed_tests {
             title: None,
             created_at: created_at.to_owned(),
             model: "test-model".to_owned(),
+            cwd: String::new(),
             turns,
         }
     }
@@ -3258,6 +3339,7 @@ mod session_search_tests {
             title: Some("Release notes".to_owned()),
             created_at: "2026-12-08T10:00:00Z".to_owned(),
             model: "deepseek-flash".to_owned(),
+            cwd: String::new(),
             turns: 2,
         };
         assert!(session_matches(&session, "release"));

@@ -10,6 +10,8 @@ use serde_json::Value;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(crate) struct SessionSummary {
+    #[serde(default)]
+    pub(crate) cwd: String,
     pub(crate) id: String,
     #[serde(default)]
     pub(crate) title: Option<String>,
