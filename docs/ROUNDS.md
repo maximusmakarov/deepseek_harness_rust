@@ -4449,8 +4449,10 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   абсолютный и существует) для policy и bash-sandbox; при другом workspace
   создаётся sandbox с этим cwd. Desktop: трей **Open project folder…**
   (нативный `rfd`-диалог) сохраняет `<home>/desktop-folder` и перезапускает
-  сервер; drag&drop папки работал и раньше. Старые сессии при открытии
-  выполняются в своей папке.
+  сервер; drag&drop папки работал и раньше. Та же настройка есть в окне
+  Settings (трей → Settings…): строка **Project folder** с текущим путём и
+  кнопкой **Choose…** (нативный диалог, затем рестарт). Старые сессии при
+  открытии выполняются в своей папке.
 - Проверки: live-сессия с cwd `/private/tmp/desk-fresh-ws` при сервере,
   запущенном из `DeepSeekHarnessRust`, `bash pwd` вернул `/tmp/desk-fresh-ws`;
   `a_session_runs_in_its_recorded_folder`; web 65, e2e 104/104, workspace

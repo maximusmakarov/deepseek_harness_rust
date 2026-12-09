@@ -137,6 +137,20 @@ body {
       <li class="rowCard">
         <div class="rowHead">
           <span class="rowIdentity">
+            <span class="credentialDot credentialDotConfigured"></span>
+            <span class="rowName">Project folder</span>
+            <span class="rowTag">workspace</span>
+          </span>
+          <span class="rowActions">
+            <button class="secondaryButton" onclick="chooseProjectFolder()">Choose…</button>
+          </span>
+        </div>
+        <p class="notice" id="project-folder">{{PROJECT_FOLDER}}</p>
+      </li>
+
+      <li class="rowCard">
+        <div class="rowHead">
+          <span class="rowIdentity">
             <span class="credentialDot {{SERVER_DOT}}"></span>
             <span class="rowName">Server</span>
             <span class="rowTag">{{SERVER_TAG}}</span>
@@ -229,6 +243,14 @@ const invoke = (command, args) => window.__TAURI__.core.invoke(command, args);
 
 function setStatus(text) {
   document.getElementById('status').textContent = text;
+}
+
+async function chooseProjectFolder() {
+  try {
+    await invoke('choose_project_folder');
+  } catch (error) {
+    setStatus(String(error));
+  }
 }
 
 function reveal(id, button) {

@@ -244,6 +244,9 @@ fn show_settings(app: &tauri::AppHandle) -> tauri::Result<()> {
     } else {
         ""
     };
+    let project_folder = load_desktop_folder(&home)
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "server folder (not chosen)".to_owned());
     let replace = |template: &str, pairs: &[(&str, String)]| {
         let mut out = template.to_owned();
         for (key, value) in pairs {
@@ -301,6 +304,7 @@ fn show_settings(app: &tauri::AppHandle) -> tauri::Result<()> {
                 "SERVER_ATTACH",
                 if local_mode { "" } else { " selected" }.to_owned(),
             ),
+            ("PROJECT_FOLDER", escape_html(&project_folder)),
             ("UPDATE_DOT", update_dot.to_owned()),
             ("UPDATE_CHANNEL", escape_html(&update_channel)),
             ("UPDATE_STATUS", escape_html(&update_status)),
@@ -456,6 +460,23 @@ fn open_browser(url: &str, _redirect: &str, _state: &str) -> Result<(), String> 
 }
 
 /// Stops a pending browser sign-in; the waiting loop polls the flag.
+#[tauri::command]
+async fn choose_project_folder(app: AppHandle) -> Result<(), String> {
+    let Some(handle) = rfd::AsyncFileDialog::new()
+        .set_title("Choose project folder")
+        .pick_folder()
+        .await
+    else {
+        return Ok(());
+    };
+    let home = home_dir();
+    save_desktop_folder(&home, Some(handle.path()))?;
+    stop_server(&app);
+    app.restart();
+    #[allow(unreachable_code)]
+    Ok(())
+}
+
 #[tauri::command]
 fn cancel_sign_in() -> Result<(), String> {
     SIGN_IN_CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -744,6 +765,7 @@ fn main() {
             sign_in_deepseek,
             plugins_list,
             plugin_toggle,
+            choose_project_folder,
             open_app_settings,
             cancel_sign_in
         ])
