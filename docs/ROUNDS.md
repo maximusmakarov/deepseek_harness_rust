@@ -4282,3 +4282,20 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   (+`config_forms_adopt_external_writes_and_share_the_lock`: stale fence,
   adopt внешнего значения, общий lock), web 65, workspace/clippy/fmt.
 - Реестр: строка C5.6b закрыта; «Открыто» — 3 (Anneal, CSP, PDF).
+
+## Раунд 246 — CSP `unsafe-eval` как opt-in, не по умолчанию
+
+- `ServerConfig.allow_unsafe_eval` + CLI `--allow-unsafe-eval` (default
+  `false`): флаг добавляет `'unsafe-eval'` только в `script-src` **plugin-кадра**
+  (`client_host_csp` для inline и `asset_host_csp` для assets), shell не
+  затрагивается. При включении `serve` печатает предупреждение; публичный
+  `/v1/health` отдаёт `unsafe_eval`, чтобы ослабление было видно в аудите.
+- Регистр флага — явный: 20 литералов `ServerConfig` в тестах/CLI обновлены;
+  `--allow-unsafe-eval` без значения не влияет на поведение.
+- Проверки: `plugin_frame_unsafe_eval_is_opt_in` — default CSP без
+  `unsafe-eval` и `health=false`; с флагом — `script-src 'unsafe-inline' blob:
+  'unsafe-eval'` и `health=true`; server unit-тест asset CSP обновлён.
+- `@michengai/dsh-archive-manager` теперь можно запустить флагом (в conformance
+  n=11 не входит); `docs/PLUGINS`, `LIMITATIONS`, `COMPATIBILITY`, `PARITY`,
+  `API`, `SERVER` больше не говорят «сознательно не включён».
+- Реестр: строка CSP закрыта; «Открыто» — 2 (Anneal-постусловие, PDF).

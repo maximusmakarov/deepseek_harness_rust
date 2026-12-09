@@ -73,12 +73,18 @@ async fn state(dir: &Path) -> (AppState, Arc<ToolRegistry>, Arc<dshr_cordis::Cor
     state_with(dir, "127.0.0.1:0", false).await
 }
 
+async fn state_with_unsafe_eval(
+    dir: &Path,
+) -> (AppState, Arc<ToolRegistry>, Arc<dshr_cordis::CordisManager>) {
+    state_with_internal(dir, "127.0.0.1:0", false, None, true).await
+}
+
 async fn state_with(
     dir: &Path,
     bind: &str,
     allow_plugin_routes_lan: bool,
 ) -> (AppState, Arc<ToolRegistry>, Arc<dshr_cordis::CordisManager>) {
-    state_with_internal(dir, bind, allow_plugin_routes_lan, None).await
+    state_with_internal(dir, bind, allow_plugin_routes_lan, None, false).await
 }
 
 async fn state_with_internal(
@@ -86,6 +92,7 @@ async fn state_with_internal(
     bind: &str,
     allow_plugin_routes_lan: bool,
     internal_token: Option<&str>,
+    allow_unsafe_eval: bool,
 ) -> (AppState, Arc<ToolRegistry>, Arc<dshr_cordis::CordisManager>) {
     let registry = Arc::new(ToolRegistry::new());
     let home = dir.join("home");
@@ -136,6 +143,7 @@ async fn state_with_internal(
             cordis_plugins: vec![("demo".into(), true)],
             plugins: Some(Arc::clone(&manager)),
             allow_plugin_routes_lan,
+            allow_unsafe_eval,
             internal_token: internal_token.map(ToOwned::to_owned),
             wasm: None,
             language: "ru".into(),
@@ -357,6 +365,47 @@ export default {
     // The descriptor set is authenticated like the rest of the API.
     let (status, _) = call(&app, "GET", "/v1/plugin-settings", None, Value::Null).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// `--allow-unsafe-eval` is opt-in and touches only the plugin frame CSP: the
+/// default frame stays without `'unsafe-eval'`, and `/v1/health` reports the
+/// flag so the relaxation is auditable.
+#[tokio::test]
+async fn plugin_frame_unsafe_eval_is_opt_in() {
+    if !node_available() {
+        eprintln!("node is not installed; skipping server plugin test");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_plugin(dir.path(), "v1");
+    write_client_half(dir.path());
+    let (state, _registry, _manager) = state(dir.path()).await;
+    let app = router(state);
+    let (status, headers, _bytes) = raw(&app, "/v1/plugins/demo/host?token=test-token", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let csp = headers[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .expect("csp");
+    assert!(!csp.contains("unsafe-eval"), "{csp}");
+    let (_status, health) = call(&app, "GET", "/v1/health", Some(TOKEN), Value::Null).await;
+    assert_eq!(health["unsafe_eval"], json!(false), "{health}");
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_plugin(dir.path(), "v1");
+    write_client_half(dir.path());
+    let (state, _registry, _manager) = state_with_unsafe_eval(dir.path()).await;
+    let app = router(state);
+    let (status, headers, _bytes) = raw(&app, "/v1/plugins/demo/host?token=test-token", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let csp = headers[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .expect("csp");
+    assert!(
+        csp.contains("script-src 'unsafe-inline' blob: 'unsafe-eval'"),
+        "{csp}"
+    );
+    let (_status, health) = call(&app, "GET", "/v1/health", Some(TOKEN), Value::Null).await;
+    assert_eq!(health["unsafe_eval"], json!(true), "{health}");
 }
 
 fn write_asset_client_half(dir: &Path) {
@@ -1432,8 +1481,14 @@ async fn internal_session_snapshot_feeds_the_host_bridge() {
         )
         .expect("append");
     std::fs::write(dir.path().join("plugin.mjs"), WEB_ROUTE_PLUGIN).expect("plugin");
-    let (app_state, _registry, _manager) =
-        state_with_internal(dir.path(), "127.0.0.1:0", false, Some("test-internal")).await;
+    let (app_state, _registry, _manager) = state_with_internal(
+        dir.path(),
+        "127.0.0.1:0",
+        false,
+        Some("test-internal"),
+        false,
+    )
+    .await;
     let app = router(app_state);
 
     let request = Request::builder()

@@ -77,6 +77,11 @@ pub struct ServerConfig {
     /// address. Off by default: those routes are unauthenticated (like DSH), so
     /// a LAN-exposed server would publish them to the network.
     pub allow_plugin_routes_lan: bool,
+    /// Allow `eval`/`new Function` in plugin host frames (`--allow-unsafe-eval`).
+    /// Off by default: the CSP keeps `script-src` without `'unsafe-eval'`, so a
+    /// bundle that needs it fails closed. Enabling it weakens only the sandboxed
+    /// plugin frame, never the shell; the flag is logged at startup.
+    pub allow_unsafe_eval: bool,
     /// Per-run secret for the C1.1 internal session-snapshot bridge. `None`
     /// disables the endpoint (tests/embeddings); `serve` generates one and
     /// publishes it to Cordis sidecars through `<home>/cordis/host.json`.
@@ -3519,6 +3524,7 @@ async fn plugin_client_host(
                     &request_origin(&headers),
                     shared_runtime.is_some(),
                     !half.host_modules.is_empty(),
+                    state.config.allow_unsafe_eval,
                 ),
             )
         }
@@ -3539,7 +3545,7 @@ async fn plugin_client_host(
                         plugin: runtime.as_deref(),
                     },
                 ),
-                asset_host_csp(&origin),
+                asset_host_csp(&origin, state.config.allow_unsafe_eval),
             )
         }
     };
@@ -3566,15 +3572,25 @@ const CLIENT_HOST_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' bl
 /// only new permission is loading classic scripts from this server origin (the
 /// versioned `/v1/runtime/react-<ver>.js` artifact); connect/img/style stay as
 /// locked down as the network-free page, so no token or plugin data can leave.
-fn client_host_csp(origin: &str, shared_runtime: bool, allow_connect: bool) -> String {
-    if !shared_runtime && !allow_connect {
+fn client_host_csp(
+    origin: &str,
+    shared_runtime: bool,
+    allow_connect: bool,
+    allow_unsafe_eval: bool,
+) -> String {
+    if !shared_runtime && !allow_connect && !allow_unsafe_eval {
         return CLIENT_HOST_CSP.to_owned();
     }
-    let script = if shared_runtime {
-        format!("'unsafe-inline' blob: {origin}")
-    } else {
-        "'unsafe-inline' blob:".to_owned()
-    };
+    let mut script = String::from("'unsafe-inline' blob:");
+    if shared_runtime {
+        script.push(' ');
+        script.push_str(origin);
+    }
+    if allow_unsafe_eval {
+        // Opt-in only (`--allow-unsafe-eval`): eval-based legacy bundles. The
+        // shell never gets this; only the sandboxed plugin frame.
+        script.push_str(" 'unsafe-eval'");
+    }
     // Real plugins fetch their own host-half routes (`ctx.inject(['webServer'])`).
     // Opening connect-src to the server origin is the C1 trade-off: no external
     // network, but the frame may reach same-origin plugin routes (like DSH does).
@@ -3649,9 +3665,14 @@ fn request_origin(headers: &HeaderMap) -> String {
     }
 }
 
-fn asset_host_csp(origin: &str) -> String {
+fn asset_host_csp(origin: &str, allow_unsafe_eval: bool) -> String {
+    let eval = if allow_unsafe_eval {
+        " 'unsafe-eval'"
+    } else {
+        ""
+    };
     format!(
-        "default-src 'none'; script-src 'unsafe-inline' {origin}; style-src 'unsafe-inline' {origin}; \
+        "default-src 'none'; script-src 'unsafe-inline' {origin}{eval}; style-src 'unsafe-inline' {origin}; \
          img-src {origin} data: blob:; font-src {origin}; connect-src {origin}; \
          media-src {origin}; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
     )
@@ -3827,6 +3848,8 @@ async fn health(State(state): State<AppState>, headers: HeaderMap) -> impl IntoR
         "default_preset": config["ui"]["default_preset"].as_str().unwrap_or("coding"),
         "enter_to_send": config["ui"]["enter_to_send"].as_bool().unwrap_or(true),
         "permission_mode": state.config.mode.key(),
+        // Opt-in frame CSP relaxation; the shell never gets it.
+        "unsafe_eval": state.config.allow_unsafe_eval,
     });
     if authorized {
         // The Account section is the local identity of this dshr home; dshr has
@@ -5301,6 +5324,7 @@ mod tests {
                 cordis_plugins: Vec::new(),
                 plugins: None,
                 allow_plugin_routes_lan: false,
+                allow_unsafe_eval: false,
                 internal_token: None,
                 wasm: None,
                 language: "ru".into(),
@@ -5342,7 +5366,7 @@ mod tests {
         );
         let origin = request_origin(&headers);
         assert_eq!(origin, "http://127.0.0.1");
-        let csp = asset_host_csp(&origin);
+        let csp = asset_host_csp(&origin, false);
         assert!(!csp.contains("script-src *"), "{csp}");
         assert!(
             csp.contains("script-src 'unsafe-inline' http://127.0.0.1"),

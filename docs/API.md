@@ -15,7 +15,7 @@ dshr serve --bind 127.0.0.1 --port 55678
 
 | Метод | Путь | Тело / параметры | Ответ |
 |---|---|---|---|
-| GET | `/v1/health` | — | `{status, version, language, desktop, credential_onboarding, default_preset, enter_to_send, permission_mode}`; `home`/`workspace`/`profile`/`license` добавляются только с валидным токеном/cookie |
+| GET | `/v1/health` | — | `{status, version, language, desktop, credential_onboarding, default_preset, enter_to_send, permission_mode, unsafe_eval}`; `home`/`workspace`/`profile`/`license` добавляются только с валидным токеном/cookie |
 | GET | `/v1/tools` | — | `{tools: [{name, description, input_schema}]}` |
 | GET | `/v1/plugins/search` | `?q=` | `{packages: [{name, version, description}]}` (npm registry) |
 | GET | `/v1/plugins/info` | `?name=` | npm metadata (version/description/homepage/repository) |

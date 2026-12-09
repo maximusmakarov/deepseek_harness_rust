@@ -66,10 +66,19 @@ pub struct ServeArgs {
     /// Allow plugin host routes (C1) when binding a non-loopback address
     #[arg(long)]
     pub allow_lan_plugin_routes: bool,
+
+    /// Allow eval/new Function in plugin host frames (weakens only the frame CSP)
+    #[arg(long)]
+    pub allow_unsafe_eval: bool,
 }
 
 pub async fn execute(loader: &ConfigLoader, args: &ServeArgs) -> Result<u8> {
     let config = loader.load()?.config;
+    if args.allow_unsafe_eval {
+        eprintln!(
+            "dshr: warning: --allow-unsafe-eval weakens plugin-frame CSP (script-src 'unsafe-eval'); the shell stays strict"
+        );
+    }
     let provider = build_provider(args, &config, loader.home())?;
     let session_dir = config
         .session
@@ -222,6 +231,7 @@ pub async fn execute(loader: &ConfigLoader, args: &ServeArgs) -> Result<u8> {
                 .collect(),
             plugins: manager,
             allow_plugin_routes_lan: args.allow_lan_plugin_routes,
+            allow_unsafe_eval: args.allow_unsafe_eval,
             internal_token: None,
             wasm: Some(wasm),
             language: config.ui.language.clone(),
@@ -331,6 +341,7 @@ mod tests {
             rate_limit: 0,
             no_watch_plugins: true,
             allow_lan_plugin_routes: false,
+            allow_unsafe_eval: false,
         }
     }
 

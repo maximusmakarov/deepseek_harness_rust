@@ -873,6 +873,11 @@ design-system, см. ниже). Незнакомый id отклоняется �
   `script-src ... <origin>` для рантайма и `connect-src <origin>`, иначе
   браузерный fetch плагина к его же C1-маршруту блокировался бы. Кадры без
   `host_modules` по-прежнему полностью network-free (`connect-src 'none'`).
+  Для eval-based бандлов есть opt-in `--allow-unsafe-eval`
+  (`ServerConfig.allow_unsafe_eval`, default off): он добавляет
+  `'unsafe-eval'` только в `script-src` кадра плагина (inline и assets CSP),
+  shell не затрагивается, при старте печатается предупреждение, а
+  `/v1/health.unsafe_eval` отражает флаг для аудита.
 
 Ограничения тира B: это React-рантайм и модульная таблица, но **не** полный
 design-system `@deepseek-ai/dsh-client-ui-*`, не React-контекст шелла, не
@@ -971,7 +976,8 @@ CSS-переменных темы (шиму 30+ экспортов, C2). Это�
 
 Все одиннадцать fixture лежат в `crates/cordis/tests/fixtures/` (sha256 в
 `package.json`). Известные ограничения conformance-набора:
-`@michengai/dsh-archive-manager` требует `unsafe-eval` в CSP (не включён),
+`@michengai/dsh-archive-manager` требует `unsafe-eval` в CSP (запускается
+opt-in `--allow-unsafe-eval`, по умолчанию выключен; в n=11 не входит),
 `@michengai/dsh-skills-manager` падает на инициализации бандла (`Object.assign`
 над undefined) — оба записаны в TECH-DEBT и не входят в n=11.
 
