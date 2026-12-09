@@ -1204,7 +1204,7 @@ fn App() -> impl IntoView {
                     let value = token.get_untracked();
                     let source = source.clone();
                     spawn_local(async move {
-                        let path = format!("/v1/config-forms/{entry}");
+                        let path = format!("/v1/config-forms/{}", encode_path_segment(&entry));
                         match get_json::<Value>(&path, &value).await {
                             Ok(snapshot) => {
                                 post_config_snapshot(source, &id, Some(&snapshot.to_string()), "")
@@ -1237,7 +1237,7 @@ fn App() -> impl IntoView {
                         "expected_revision": expected,
                     });
                     spawn_local(async move {
-                        let path = format!("/v1/config-forms/{entry}");
+                        let path = format!("/v1/config-forms/{}", encode_path_segment(&entry));
                         match post_json::<Value>(&path, &value, &body).await {
                             Ok(snapshot) => {
                                 post_config_snapshot(source, &id, Some(&snapshot.to_string()), "")

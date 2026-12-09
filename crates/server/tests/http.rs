@@ -1507,6 +1507,45 @@ async fn config_forms_persist_with_a_revision_fence() {
     assert!(removed["value"].get("temperature").is_none());
 }
 
+/// Scoped plugin ids (`@scope/name`) address one percent-encoded document on
+/// both sides: the web relay encodes the id, the server names the file with
+/// the same `encodeURIComponent` rule the sidecar uses (C5.6b fix).
+#[tokio::test]
+async fn config_forms_address_scoped_entries() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+
+    let (status, initial) = call(
+        &app,
+        "GET",
+        "/v1/config-forms/%40scope%2Fname",
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{initial}");
+
+    let (status, mutated) = call(
+        &app,
+        "POST",
+        "/v1/config-forms/%40scope%2Fname",
+        Some("test-token"),
+        Body::from(r#"{"ops":[{"op":"set","path":["level"],"value":"debug"}]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{mutated}");
+    assert_eq!(mutated["value"]["level"], json!("debug"));
+
+    let path = dir
+        .path()
+        .join("cordis")
+        .join("config-forms")
+        .join("%40scope%2Fname.json");
+    assert!(path.exists(), "{}", path.display());
+    let stored = std::fs::read_to_string(&path).expect("form document");
+    assert!(stored.contains("debug"), "{stored}");
+}
+
 #[tokio::test]
 async fn config_forms_reject_bad_entries_and_accept_the_internal_token() {
     let dir = tempfile::tempdir().expect("tempdir");

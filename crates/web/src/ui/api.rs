@@ -54,6 +54,17 @@ impl UsageView {
     }
 }
 
+/// Percent-encode one path segment exactly as `encodeURIComponent` does.
+///
+/// Config-form entry ids are plugin ids and may be scoped (`@scope/name`);
+/// the server names the file with the same encoding, so raw interpolation
+/// would address a different (or invalid) route.
+pub(crate) fn encode_path_segment(value: &str) -> String {
+    js_sys::encode_uri_component(value)
+        .as_string()
+        .unwrap_or_else(|| value.to_owned())
+}
+
 pub(crate) fn format_tokens(value: u64) -> String {
     if value >= 1_000_000 {
         format!("{:.1}m", value as f64 / 1_000_000.0)

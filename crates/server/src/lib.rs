@@ -2143,25 +2143,46 @@ async fn remove_plugin(
 /// One JSON document per entry under `<home>/cordis/config-forms/<entry>.json`
 /// (the directory plugin host halves already use), served with a numeric
 /// revision so a stale form cannot overwrite a newer one.
-fn config_form_entry(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 128
-        && name
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || "._:-".contains(ch))
+/// Percent-encode one config-form entry the way `encodeURIComponent` does in
+/// the sidecar and the web shell, so every writer addresses the same file.
+///
+/// Entry ids are plugin ids and may be scoped (`@scope/name`); the old
+/// `[A-Za-z0-9._:-]` allowlist rejected them while the sidecar stored them under
+/// an encoded name, so the browser relay could never reach the host half's
+/// document. Encoding the whole id keeps `/` and `@` inside one safe filename
+/// and makes traversal impossible without rejecting legitimate ids.
+fn config_form_file_name(name: &str) -> Option<String> {
+    if name.is_empty()
+        || name.len() > 256
+        || name.chars().any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return None;
+    }
+    let mut encoded = String::with_capacity(name.len());
+    for byte in name.bytes() {
+        let keep = byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')'
+            );
+        if keep {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Some(format!("{encoded}.json"))
 }
 
 fn config_form_path(state: &AppState, entry: &str) -> Option<std::path::PathBuf> {
-    if !config_form_entry(entry) {
-        return None;
-    }
+    let file = config_form_file_name(entry)?;
     Some(
         state
             .config
             .home
             .join("cordis")
             .join("config-forms")
-            .join(format!("{entry}.json")),
+            .join(file),
     )
 }
 

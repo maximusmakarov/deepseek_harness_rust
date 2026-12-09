@@ -766,8 +766,13 @@ conversation-слоты на узел. Оставшееся reference-расхо
 Browser-половины живут на этом store через host-relay (C5.6b): кадр не имеет
 ни токена, ни сети, поэтому `configForms` шлёт `config-form-read`/`-mutate`
 шеллу, а шелл отвечает `config-form-snapshot` после запроса к
-`/v1/config-forms/{entry}`. Правки переживают reload кадра, локальный snapshot
-обновляется только из ответа, устаревшая ревизия отклоняется.
+`/v1/config-forms/{entry}`. Имя файла — percent-encoding entry по правилу
+`encodeURIComponent` (scoped id `@scope/name` → `%40scope%2Fname.json`), поэтому
+сервер, sidecar и web-relay адресуют один документ; whitespace/control в entry
+отклоняются (`404`). Правки переживают reload кадра, локальный snapshot
+обновляется только из ответа, устаревшая ревизия отклоняется. Host-половина
+пишет файл напрямую, поэтому два писателя (sidecar и server relay) пока не
+сериализуются общим lock — этот остаток записан в TECH-DEBT.
 
 ### Host-сервис `pluginManager` (C5.5)
 

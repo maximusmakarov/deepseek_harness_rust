@@ -4217,3 +4217,29 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   плагина, `settings.json` создан, `settings.yaml.imported` на месте),
   `cargo test -p dshr-cordis` 49+1+11+15, clippy/fmt, `cargo deny check`.
 - Реестр: C5.6d — Done; открытый C5.6-остаток теперь только миграции схем.
+
+## Раунд 243 — C5.6 закрыт, configForms scoped-entry исправлен
+
+- **Reference-проверка «миграций схем».** Сверился с DSH-пакетами:
+  `@deepseek-ai/dsh-settings` 0.0.1-rc.1 (seam `register/describe/update/
+  replace/mutate`, без версии/миграций), `dsh-settings-file` 0.0.1-rc.3
+  (raw-секции в одном YAML/JSON, комментарии, atomic write, **без** API
+  миграций) и `dsh-config-editor` 0.1.7-alpha.1 (profile patches, миграций
+  нет). `grep -i migrat` по всем трём — пусто. ADR-042 при этом прямо
+  относит «семантику конфигурационного движка DSH (схемы, слои, миграции)» к
+  сознательно вынесенному за C5 и помечает **не долгом**. Поэтому строка
+  C5.6/`pluginManager` закрыта как Done: C5.6a/c/d плюс C5.5 — сделано;
+  оставшаяся parity-часть переоформлена в C-full (ADR-042), а не оставлена
+  «вечным P2».
+- **Найден и исправлен реальный дефект configForms (C5.6b):** sidecar писал
+  файл под `encodeURIComponent(entry)`, а сервер принимал только
+  `[A-Za-z0-9._:-]`, поэтому scoped id (`@scope/name`) не адресовался из
+  web-relay. Теперь обе стороны используют один percent-encoder
+  (`config_form_file_name`, `encode_path_segment` в web), whitespace/control
+  отклоняются, `@scope/name` → `%40scope%2Fname.json`; тест
+  `config_forms_address_scoped_entries` проверяет GET/POST и файл на диске.
+  Остаток строки C5.6b — два писателя (sidecar напрямую и server relay) без
+  общего lock; записан в TECH-DEBT.
+- Проверки: server `http` config-form тесты 3/3 (+1), web 65, `cargo check`
+  server/web, dist пересобран; полный workspace/clippy/fmt — перед коммитом.
+
