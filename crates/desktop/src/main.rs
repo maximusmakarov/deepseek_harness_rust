@@ -461,6 +461,15 @@ fn open_browser(url: &str, _redirect: &str, _state: &str) -> Result<(), String> 
 
 /// Stops a pending browser sign-in; the waiting loop polls the flag.
 #[tauri::command]
+async fn pick_project_folder() -> Result<Option<String>, String> {
+    Ok(rfd::AsyncFileDialog::new()
+        .set_title("Choose project folder")
+        .pick_folder()
+        .await
+        .map(|handle| handle.path().display().to_string()))
+}
+
+#[tauri::command]
 async fn choose_project_folder(app: AppHandle) -> Result<(), String> {
     let Some(handle) = rfd::AsyncFileDialog::new()
         .set_title("Choose project folder")
@@ -765,6 +774,7 @@ fn main() {
             sign_in_deepseek,
             plugins_list,
             plugin_toggle,
+            pick_project_folder,
             choose_project_folder,
             open_app_settings,
             cancel_sign_in

@@ -43,7 +43,7 @@ dshr serve --bind 127.0.0.1 --port 55678
 | PUT/DELETE | `/v1/config/providers/{id}` | профиль / `?expected_revision=` | `{ok, revision, applied, active_provider, apply_error}` (`409` при устаревшей ревизии) |
 | PUT/DELETE | `/v1/credentials/{reference}` | `{value, expected_revision?}` / ревизия | write-only ключ; та же тройка `applied`/`active_provider`/`apply_error` |
 | GET | `/v1/sessions` | — | `{sessions: SessionSummary[]}` |
-| POST | `/v1/sessions` | `{title?}` | `{session: SessionHeader}` |
+| POST | `/v1/sessions` | `{title?, cwd?}` — `cwd` — абсолютный существующий путь проекта; без него workspace сервера | `{session: SessionHeader}` |
 | GET | `/v1/sessions/{id}` | — | `{session, messages}` |
 | PATCH | `/v1/sessions/{id}` | `{title}` (1–200 chars, без control) | `{session}` — заголовок пишется в journal header и уходит в SSE-фид сессий |
 | DELETE | `/v1/sessions/{id}` | — | `204` — удаляет каталог сессии (занятая сессия → `409`); строка уходит из кэша списка и SSE-фида (`{"removed": id}`) |

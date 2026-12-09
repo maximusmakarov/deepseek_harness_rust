@@ -158,11 +158,36 @@ pub(crate) fn sidebar_tail(
     resize_start_x: RwSignal<i32>,
     resize_start_width: RwSignal<i32>,
     resizing: RwSignal<bool>,
+    workspace: RwSignal<String>,
+    choose_workspace: impl Fn() + Copy + Send + Sync + 'static,
     open_plugins: impl Fn() + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let resizing_sidebar = resizing;
     view! {
                 <SlotRegion region="sidebar.footer" />
+                <div class="sidebar-workspaces">
+                    <div class="sidebar-workspaces-head">
+                        <span>"Workspaces"</span>
+                        <button
+                            title="Add project folder"
+                            on:click=move |_| choose_workspace()
+                        ><Icon name="plus" /></button>
+                    </div>
+                    <button
+                        class="workspace-row"
+                        title=move || workspace.get()
+                        on:click=move |_| choose_workspace()
+                    >
+                        <Icon name="folder" />
+                        <span class="workspace-name">{move || {
+                            let path = workspace.get();
+                            path.rsplit('/')
+                                .find(|part| !part.is_empty())
+                                .unwrap_or("/")
+                                .to_owned()
+                        }}</span>
+                    </button>
+                </div>
                 <div class="sidebar-actions">
                     <button on:click=move |_| open_plugins()><Icon name="plugins" /><span>"Plugins"</span></button>
                     {move || current.get().map(|id| {
@@ -183,6 +208,11 @@ pub(crate) fn sidebar_tail(
                 <div class="sidebar-status">
                     <span id="status">{move || status.get()}</span>
                     <span id="version">{move || version.get()}</span>
+                    <button
+                        class="sidebar-folder"
+                        title="Open project folder"
+                        on:click=move |_| choose_workspace()
+                    ><Icon name="folder" /></button>
                 </div>
                 <div
                     class="sidebar-resize"

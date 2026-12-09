@@ -3870,6 +3870,9 @@ async fn health(State(state): State<AppState>, headers: HeaderMap) -> impl IntoR
 #[derive(Debug, Deserialize, Default)]
 struct CreateSessionRequest {
     title: Option<String>,
+    /// Project folder for the new session; defaults to the server workspace.
+    #[serde(default)]
+    cwd: Option<String>,
 }
 
 async fn create_session(
@@ -3878,7 +3881,21 @@ async fn create_session(
     Json(body): Json<CreateSessionRequest>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&state, &headers, None)?;
-    let cwd = state.config.workspace.display().to_string();
+    let cwd = match body
+        .cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    {
+        Some(path) => {
+            let folder = std::path::PathBuf::from(path);
+            if !folder.is_absolute() || !folder.is_dir() {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            folder.display().to_string()
+        }
+        None => state.config.workspace.display().to_string(),
+    };
     let provider = state.provider();
     let mut session = state
         .store

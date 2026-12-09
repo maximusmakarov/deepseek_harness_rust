@@ -25,6 +25,8 @@ pub(crate) struct SessionsResponse {
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct SessionResponse {
+    #[serde(default)]
+    pub(crate) session: Option<SessionHeader>,
     pub(crate) messages: Vec<Message>,
     #[serde(default)]
     pub(crate) usage: UsageView,
@@ -388,6 +390,8 @@ pub(crate) struct NewSessionResponse {
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct SessionHeader {
     pub(crate) id: String,
+    #[serde(default)]
+    pub(crate) cwd: String,
 }
 
 /// File opened through an owner callback (`openFile`) in the shell inspector.

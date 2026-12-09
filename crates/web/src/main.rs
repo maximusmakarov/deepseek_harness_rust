@@ -29,7 +29,7 @@ use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
-use wasm_bindgen_futures::spawn_local;
+use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::MessageEvent;
 
 fn main() {
@@ -42,31 +42,27 @@ fn main() {
 /// Invoke a Tauri command from the desktop webview. Returns false in a plain
 /// browser (or when `withGlobalTauri` is unavailable), so the caller can show a
 /// hint instead of silently failing.
-fn invoke_desktop(command: &str) -> bool {
-    let Some(window) = web_sys::window() else {
-        return false;
-    };
+fn tauri_invoke(command: &str) -> Option<js_sys::Promise> {
+    let window = web_sys::window()?;
     let get = |object: &JsValue, key: &str| {
         js_sys::Reflect::get(object, &JsValue::from_str(key)).ok()
     };
-    let Some(tauri) = get(&window.into(), "__TAURI__") else {
-        return false;
-    };
+    let tauri = get(&window.into(), "__TAURI__")?;
     if tauri.is_undefined() || tauri.is_null() {
-        return false;
+        return None;
     }
-    let Some(core) = get(&tauri, "core") else {
-        return false;
-    };
-    let Some(invoke) = get(&core, "invoke") else {
-        return false;
-    };
-    let Ok(function) = invoke.dyn_into::<js_sys::Function>() else {
-        return false;
-    };
+    let core = get(&tauri, "core")?;
+    let invoke = get(&core, "invoke")?;
+    let function = invoke.dyn_into::<js_sys::Function>().ok()?;
     function
         .call1(&core, &JsValue::from_str(command))
-        .is_ok()
+        .ok()?
+        .dyn_into::<js_sys::Promise>()
+        .ok()
+}
+
+fn invoke_desktop(command: &str) -> bool {
+    tauri_invoke(command).is_some()
 }
 
 #[component]
@@ -142,6 +138,10 @@ fn App() -> impl IntoView {
             })
     });
     let busy = RwSignal::new(false);
+    // Project folder picked in the sidebar/Settings; consumed by the next
+    // session creation (new session or the first send).
+    let next_cwd = RwSignal::new(None::<String>);
+    let workspace = RwSignal::new(String::new());
     // A first message sent from the empty shell creates a session; the flag
     // prevents a second Enter from creating a duplicate while it is in flight.
     let creating_session = RwSignal::new(false);
@@ -706,6 +706,12 @@ fn App() -> impl IntoView {
     // A token from the URL or localStorage connects without requiring a click:
     // every client half is mounted eagerly, so the shell needs the plugin list
     // before the first paint.
+    Effect::new(move |_| {
+        let value = account.get().workspace;
+        if !value.is_empty() && workspace.get_untracked().is_empty() {
+            workspace.set(value);
+        }
+    });
     Effect::new(move |_| refresh_sessions());
     connect_session_feed(token.get_untracked(), sessions);
     Effect::new(move |_| {
@@ -796,6 +802,11 @@ fn App() -> impl IntoView {
             .await
             {
                 Ok(data) => {
+                    if let Some(header) = data.session
+                        && !header.cwd.is_empty()
+                    {
+                        workspace.set(header.cwd);
+                    }
                     nodes.set(build_chat_nodes(&data.messages));
                     usage.set(data.usage);
                     status.set(id_for_load.clone());
@@ -871,13 +882,22 @@ fn App() -> impl IntoView {
         }
         creating_session.set(true);
         let value = token.get_untracked();
+        let cwd = next_cwd.get_untracked();
+        next_cwd.set(None);
         let status = status;
         spawn_local(async move {
-            match post_json::<NewSessionResponse>("/v1/sessions", &value, &serde_json::json!({}))
-                .await
+            match post_json::<NewSessionResponse>(
+                "/v1/sessions",
+                &value,
+                &serde_json::json!({ "cwd": cwd }),
+            )
+            .await
             {
                 Ok(data) => {
                     let id = data.session.id.clone();
+                    if !data.session.cwd.is_empty() {
+                        workspace.set(data.session.cwd.clone());
+                    }
                     status.set(format!("session {id}"));
                     // Select the new session immediately: `send` refuses to run
                     // without an active session, and the sidebar entry only
@@ -918,6 +938,31 @@ fn App() -> impl IntoView {
                 }
             }
         });
+    };
+
+    let choose_workspace = move || {
+        if let Some(promise) = tauri_invoke("pick_project_folder") {
+            spawn_local(async move {
+                if let Ok(value) = JsFuture::from(promise).await
+                    && let Some(path) = value.as_string().filter(|path| !path.trim().is_empty())
+                {
+                    next_cwd.set(Some(path));
+                    new_session();
+                }
+            });
+        } else if let Some(path) = web_sys::window()
+            .and_then(|window| {
+                window
+                    .prompt_with_message("Project folder (absolute path)")
+                    .ok()
+                    .flatten()
+            })
+            .map(|path| path.trim().to_owned())
+            .filter(|path| !path.is_empty())
+        {
+            next_cwd.set(Some(path));
+            new_session();
+        }
     };
 
     let rename_session = move |id: String, current: String| {
@@ -1012,12 +1057,16 @@ fn App() -> impl IntoView {
                 match post_json::<NewSessionResponse>(
                     "/v1/sessions",
                     &token_value,
-                    &serde_json::json!({}),
+                    &serde_json::json!({ "cwd": next_cwd.get_untracked() }),
                 )
                 .await
                 {
                     Ok(data) => {
+                        next_cwd.set(None);
                         let id = data.session.id.clone();
+                        if !data.session.cwd.is_empty() {
+                            workspace.set(data.session.cwd.clone());
+                        }
                         nodes.set(Vec::new());
                         streaming.set(false);
                         busy.set(false);
@@ -1970,6 +2019,8 @@ fn App() -> impl IntoView {
                     resize_start_x,
                     resize_start_width,
                     resizing_sidebar,
+                    workspace,
+                    choose_workspace,
                     move || plugins_open.set(true),
                 )}
             </aside>
