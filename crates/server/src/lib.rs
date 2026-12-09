@@ -2195,7 +2195,16 @@ fn read_config_form_document(path: &std::path::Path) -> (Value, u64) {
     };
     // Host halves write `{value, revision}`; a bare object is a legacy form.
     if value.get("value").is_some() {
-        let revision = value["revision"].as_u64().unwrap_or(0);
+        // Older sidecars persisted the revision as a string; accept both so an
+        // existing document keeps its fence instead of resetting to zero.
+        let revision = value["revision"]
+            .as_u64()
+            .or_else(|| {
+                value["revision"]
+                    .as_str()
+                    .and_then(|text| text.parse().ok())
+            })
+            .unwrap_or(0);
         (value["value"].clone(), revision)
     } else {
         (value, 0)
@@ -2308,6 +2317,52 @@ fn apply_config_form_ops(value: &mut Value, ops: &[ConfigFormOp]) -> bool {
     true
 }
 
+/// Guard for the cross-process config-form writer lock (`<file>.lock`).
+///
+/// The sidecar host half and the server relay are two writers of one document;
+/// without a shared lock a read-modify-write pair can lose an update even with
+/// the revision field. The lock is a `create_new` sentinel: a contender waits,
+/// then gives up with `503` rather than overwriting. A crashed writer leaves a
+/// stale lock, which is an operator concern — age cannot distinguish a crash
+/// from a paused writer, so the file is never removed automatically.
+struct ConfigFormLock {
+    path: std::path::PathBuf,
+}
+
+impl Drop for ConfigFormLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+async fn acquire_config_form_lock(path: &std::path::Path) -> Result<ConfigFormLock, StatusCode> {
+    let lock_path = path.with_extension("json.lock");
+    if let Some(parent) = lock_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock_path)
+        {
+            Ok(mut file) => {
+                use std::io::Write as _;
+                let _ = write!(file, "{}", std::process::id());
+                return Ok(ConfigFormLock { path: lock_path });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if Instant::now() >= deadline {
+                    return Err(StatusCode::SERVICE_UNAVAILABLE);
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
+        }
+    }
+}
+
 async fn mutate_config_form(
     State(state): State<AppState>,
     Path(entry): Path<String>,
@@ -2316,6 +2371,8 @@ async fn mutate_config_form(
 ) -> Result<Json<Value>, StatusCode> {
     authorize_service(&state, &headers)?;
     let path = config_form_path(&state, &entry).ok_or(StatusCode::NOT_FOUND)?;
+    // Read-modify-write must be serialized against the sidecar's direct write.
+    let _lock = acquire_config_form_lock(&path).await?;
     let (mut value, revision) = read_config_form_document(&path);
     if let Some(expected) = body.expected_revision
         && expected != revision

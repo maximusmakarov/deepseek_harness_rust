@@ -583,25 +583,104 @@ const configFormsDir = hostBridgeFile
   : "";
 const configForms = new Map();
 const configFormListeners = new Map();
+// Cross-process writer-lock budget; tests shorten it through this variable.
+const configFormLockTimeoutMs = (() => {
+  const raw = Number(process.env.DSHR_CONFIG_FORM_LOCK_MS);
+  return Number.isFinite(raw) && raw >= 0 ? Math.min(raw, 60000) : 2000;
+})();
 
 function configFormPath(entryId) {
   if (!configFormsDir) return "";
   return path.join(configFormsDir, encodeURIComponent(entryId) + ".json");
 }
 
+/** Read the on-disk `{value, revision}` document (or a legacy bare value). */
+function readConfigFormDocument(entryId) {
+  const file = configFormPath(entryId);
+  if (!file) return null;
+  try {
+    const raw = JSON.parse(require("node:fs").readFileSync(file, "utf8"));
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (raw.value && typeof raw.value === "object" && !Array.isArray(raw.value)) {
+      return { value: raw.value, revision: Number(raw.revision) || 0 };
+    }
+    return { value: raw, revision: 0 };
+  } catch {
+    return null;
+  }
+}
+
+function sleepSync(milliseconds) {
+  if (milliseconds <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+}
+
+/// `<file>.lock` sentinel shared with the server relay. A held lock makes the
+/// caller wait up to DSHR_CONFIG_FORM_LOCK_MS and then fail, never race.
+function acquireConfigFormLock(file) {
+  if (!file) return { ok: true, release: () => {} };
+  const lock = `${file}.lock`;
+  const deadline = Date.now() + configFormLockTimeoutMs;
+  for (;;) {
+    let descriptor;
+    try {
+      require("node:fs").mkdirSync(path.dirname(lock), { recursive: true });
+      descriptor = require("node:fs").openSync(lock, "wx");
+    } catch (error) {
+      if (error && error.code === "EEXIST") {
+        if (Date.now() >= deadline) return { ok: false, release: () => {} };
+        sleepSync(10);
+        continue;
+      }
+      return { ok: false, release: () => {} };
+    }
+    try {
+      require("node:fs").writeSync(descriptor, String(process.pid));
+    } catch {
+      // The sentinel itself is the lock; the pid is diagnostic.
+    }
+    return {
+      ok: true,
+      release: () => {
+        try {
+          require("node:fs").closeSync(descriptor);
+        } catch {}
+        try {
+          require("node:fs").unlinkSync(lock);
+        } catch {}
+      },
+    };
+  }
+}
+
+function applyConfigFormOps(value, operations) {
+  let next;
+  try {
+    next = JSON.parse(JSON.stringify(value));
+  } catch {
+    next = {};
+  }
+  for (const operation of operations) {
+    if (!operation || (operation.op !== "set" && operation.op !== "unset")) return null;
+    const pathSegments = Array.isArray(operation.path) ? operation.path : [operation.path];
+    if (pathSegments.length === 0) return null;
+    let cursor = next;
+    for (let index = 0; index < pathSegments.length - 1; index += 1) {
+      const segment = String(pathSegments[index]);
+      if (typeof cursor[segment] !== "object" || cursor[segment] === null) cursor[segment] = {};
+      cursor = cursor[segment];
+    }
+    const last = String(pathSegments[pathSegments.length - 1]);
+    if (operation.op === "unset") delete cursor[last];
+    else cursor[last] = operation.value;
+  }
+  return next;
+}
+
 function loadConfigForm(entryId) {
   if (configForms.has(entryId)) return configForms.get(entryId);
-  let value = {};
-  let revision = "0";
-  try {
-    const raw = JSON.parse(require("node:fs").readFileSync(configFormPath(entryId), "utf8"));
-    if (raw && typeof raw === "object") {
-      value = raw.value && typeof raw.value === "object" ? raw.value : value;
-      revision = String(raw.revision ?? revision);
-    }
-  } catch {
-    // No file yet: start from an empty writable form.
-  }
+  const document = readConfigFormDocument(entryId);
+  const value = document?.value ?? {};
   const state = {
     entryId,
     status: "ready",
@@ -609,7 +688,7 @@ function loadConfigForm(entryId) {
     value,
     base: {},
     user: value,
-    revision,
+    revision: String(document?.revision ?? 0),
     listeners: new Set(),
     snapshot: null,
     getSnapshot: () => {
@@ -632,55 +711,55 @@ function loadConfigForm(entryId) {
     },
     mutate: async (operations, expectedRevision) => {
       if (!Array.isArray(operations)) return false;
-      if (
-        expectedRevision !== undefined &&
-        Number(expectedRevision) !== (Number(state.revision) || 0)
-      ) {
-        return false;
-      }
-      let next;
+      const file = configFormPath(entryId);
+      const lock = acquireConfigFormLock(file);
+      if (!lock.ok) return false;
       try {
-        next = JSON.parse(JSON.stringify(state.value));
-      } catch {
-        next = {};
-      }
-      for (const operation of operations) {
-        if (!operation || (operation.op !== "set" && operation.op !== "unset")) return false;
-        const pathSegments = Array.isArray(operation.path) ? operation.path : [operation.path];
-        if (pathSegments.length === 0) return false;
-        let cursor = next;
-        for (let index = 0; index < pathSegments.length - 1; index += 1) {
-          const segment = String(pathSegments[index]);
-          if (typeof cursor[segment] !== "object" || cursor[segment] === null) cursor[segment] = {};
-          cursor = cursor[segment];
+        // The host half may have written since this form was loaded; adopt the
+        // disk document so the revision fence compares against the real one.
+        const document = readConfigFormDocument(entryId);
+        if (document) {
+          state.value = document.value;
+          state.user = document.value;
+          state.revision = String(document.revision);
+          state.snapshot = null;
         }
-        const last = String(pathSegments[pathSegments.length - 1]);
-        if (operation.op === "unset") delete cursor[last];
-        else cursor[last] = operation.value;
-      }
-      state.value = next;
-      state.user = next;
-      state.revision = (Number(state.revision) || 0) + 1;
-      state.snapshot = null;
-      try {
-        if (configFormPath(entryId)) {
-          require("node:fs").mkdirSync(configFormsDir, { recursive: true });
-          require("node:fs").writeFileSync(
-            configFormPath(entryId),
-            JSON.stringify({ value: state.value, revision: state.revision }, null, 2),
-          );
+        if (
+          expectedRevision !== undefined &&
+          Number(expectedRevision) !== (Number(state.revision) || 0)
+        ) {
+          return false;
         }
-      } catch (error) {
-        console.error("[cordis] configForms persist failed:", error);
-      }
-      state.listeners.forEach((listener) => {
+        const next = applyConfigFormOps(state.value, operations);
+        if (next === null) return false;
+        state.value = next;
+        state.user = next;
+        state.revision = String((Number(state.revision) || 0) + 1);
+        state.snapshot = null;
         try {
-          listener();
+          if (file) {
+            require("node:fs").mkdirSync(configFormsDir, { recursive: true });
+            const temporary = `${file}.tmp-${process.pid}`;
+            require("node:fs").writeFileSync(
+              temporary,
+              JSON.stringify({ value: state.value, revision: Number(state.revision) || 0 }, null, 2),
+            );
+            require("node:fs").renameSync(temporary, file);
+          }
         } catch (error) {
-          console.error("[cordis] configForms listener failed:", error);
+          console.error("[cordis] configForms persist failed:", error);
         }
-      });
-      return true;
+        state.listeners.forEach((listener) => {
+          try {
+            listener();
+          } catch (error) {
+            console.error("[cordis] configForms listener failed:", error);
+          }
+        });
+        return true;
+      } finally {
+        lock.release();
+      }
     },
     set: (field, value) =>
       state.mutate([{ op: "set", path: [field], value: value }]),

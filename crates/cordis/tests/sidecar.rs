@@ -1064,6 +1064,124 @@ export default {
     );
 }
 
+/// Config-form mutations adopt an external writer's document and honor its
+/// revision; a held `<file>.lock` (the server relay uses the same sentinel)
+/// makes the sidecar fail instead of racing it (C5.6b fix).
+#[tokio::test]
+async fn config_forms_adopt_external_writes_and_share_the_lock() {
+    if std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("node is not installed; skipping Cordis sidecar test");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let forms = dir.path().join("cordis/config-forms");
+    std::fs::create_dir_all(&forms).expect("forms dir");
+    let document = forms.join("%40scope%2Fforms.json");
+    std::fs::write(&document, r#"{"value":{"external":"kept"},"revision":7}"#)
+        .expect("external document");
+    std::fs::write(dir.path().join("package.json"), r#"{"name": "forms-demo"}"#).expect("manifest");
+    std::fs::write(
+        dir.path().join("plugin.mjs"),
+        r#"
+export default {
+  apply(ctx) {
+    ctx.tool({
+      name: "form_mutate",
+      description: "mutate a config form",
+      inputSchema: { type: "object" },
+      handler: async (args) => {
+        const form = ctx.get("configForms").get(args.entry);
+        const ok = await form.mutate(args.ops, args.expected);
+        return JSON.stringify({ ok, snapshot: form.getSnapshot() });
+      },
+    });
+  },
+};
+"#,
+    )
+    .expect("plugin");
+
+    let mut env = std::collections::BTreeMap::new();
+    env.insert("DSHR_CONFIG_FORM_LOCK_MS".to_owned(), "50".to_owned());
+    let connection = connect(
+        CordisPluginSpec {
+            name: "forms".into(),
+            entry: "plugin.mjs".into(),
+            root: dir.path().to_path_buf(),
+            env,
+            grants: dshr_config::CordisGrants::default(),
+        },
+        dir.path(),
+    )
+    .await
+    .expect("connect");
+    let tool = connection
+        .tools
+        .iter()
+        .find(|tool| tool.name() == "cordis__forms__form_mutate")
+        .expect("mutate tool");
+    let ctx = ToolCtx {
+        cwd: dir.path().to_path_buf(),
+        session_id: SessionId::new(),
+        output_limit: 10_000,
+        spill_dir: dir.path().join("spills"),
+        cancel: CancellationToken::new(),
+        prompt: None,
+    };
+    let ops = json!([{"op": "set", "path": ["level"], "value": "debug"}]);
+
+    // The on-disk revision (7) wins over the caller's stale expectation (3).
+    let stale = tool
+        .execute(
+            &ctx,
+            json!({"entry": "@scope/forms", "ops": ops, "expected": 3}),
+        )
+        .await
+        .expect("stale")
+        .content;
+    let stale: serde_json::Value = serde_json::from_str(&stale).expect("json");
+    assert_eq!(stale["ok"], json!(false), "{stale}");
+
+    // A fresh expectation keeps the external value and bumps the revision.
+    let applied = tool
+        .execute(
+            &ctx,
+            json!({"entry": "@scope/forms", "ops": ops, "expected": 7}),
+        )
+        .await
+        .expect("applied")
+        .content;
+    let applied: serde_json::Value = serde_json::from_str(&applied).expect("json");
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert_eq!(applied["snapshot"]["revision"], json!(8));
+    assert_eq!(applied["snapshot"]["value"]["external"], json!("kept"));
+    assert_eq!(applied["snapshot"]["value"]["level"], json!("debug"));
+    let stored = std::fs::read_to_string(&document).expect("stored");
+    assert!(stored.contains("\"revision\": 8"), "{stored}");
+
+    // The server relay holds the same `<file>.lock`; a held sentinel wins.
+    let lock = document.with_extension("json.lock");
+    std::fs::write(&lock, "server").expect("lock");
+    let busy = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        tool.execute(
+            &ctx,
+            json!({"entry": "@scope/forms", "ops": ops, "expected": 8}),
+        ),
+    )
+    .await
+    .expect("lock timeout is bounded")
+    .expect("busy")
+    .content;
+    let busy: serde_json::Value = serde_json::from_str(&busy).expect("json");
+    assert_eq!(busy["ok"], json!(false), "{busy}");
+    std::fs::remove_file(&lock).expect("release");
+}
+
 /// A legacy `settings.yaml` is imported before the sidecar boots: the plugin's
 /// `Config` sees the YAML user layer, and the source is moved aside so the JSON
 /// document becomes authoritative (C5.6d).

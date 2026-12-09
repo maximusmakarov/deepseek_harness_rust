@@ -4260,3 +4260,25 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   Anneal-постусловие, configForms-два-писателя, CSP `unsafe-eval` opt-in, PDF.
 - Кода не касались; проверка — повторный парсинг реестра (4 открытых строки,
   C-full 11, дублей нет).
+
+## Раунд 245 — C5.6b: один lock на два писателя configForms
+
+- Server (`mutate_config_form`) и sidecar host-половина пишут один документ,
+  поэтому read-modify-write сериализован общим `<file>.lock`:
+  - сервер: `ConfigFormLock` через `create_new` + pid, ожидание до 2 с, затем
+    `503`; каталог создаётся до захвата (иначе первый POST падал `500`);
+  - sidecar: тот же sentinel, бюджет `DSHR_CONFIG_FORM_LOCK_MS` (по умолчанию
+    2 с, в тестах 50 мс), при занятом lock mutate возвращает `false`, а не
+    пишет поверх;
+  - sidecar перед mutate **перечитывает** документ с диска и сверяет
+    `expectedRevision` с реальной ревизией, поэтому внешняя запись
+    host-половины не теряется; запись атомарная (`tmp-<pid>` + rename).
+- Починен тип ревизии: sidecar писал `revision` строкой, а сервер читал только
+  `u64` (после sidecar-записи fence сбрасывался в 0). Теперь sidecar пишет
+  число, сервер принимает и число, и старую строку — существующие документы
+  сохраняют ревизию.
+- Проверки: server `config_forms_*` **4** (+`config_forms_wait_for_the_writer_lock`:
+  мутация ждёт lock и завершается после освобождения), sidecar **16**
+  (+`config_forms_adopt_external_writes_and_share_the_lock`: stale fence,
+  adopt внешнего значения, общий lock), web 65, workspace/clippy/fmt.
+- Реестр: строка C5.6b закрыта; «Открыто» — 3 (Anneal, CSP, PDF).

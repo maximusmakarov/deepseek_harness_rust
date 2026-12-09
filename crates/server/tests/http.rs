@@ -1507,6 +1507,36 @@ async fn config_forms_persist_with_a_revision_fence() {
     assert!(removed["value"].get("temperature").is_none());
 }
 
+/// The server relay and the sidecar host half share one `<file>.lock`; a
+/// mutation waits for a held lock instead of racing the other writer.
+#[tokio::test]
+async fn config_forms_wait_for_the_writer_lock() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = router(state(dir.path()));
+    let forms = dir.path().join("cordis").join("config-forms");
+    std::fs::create_dir_all(&forms).expect("forms dir");
+    let lock = forms.join("demo.card.json.lock");
+    std::fs::write(&lock, "other writer").expect("lock");
+
+    let waiting_app = app.clone();
+    let task = tokio::spawn(async move {
+        call(
+            &waiting_app,
+            "POST",
+            "/v1/config-forms/demo.card",
+            Some("test-token"),
+            Body::from(r#"{"ops":[{"op":"set","path":["level"],"value":"debug"}]}"#),
+        )
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert!(!task.is_finished(), "the mutation must wait for the lock");
+    std::fs::remove_file(&lock).expect("release lock");
+    let (status, body) = task.await.expect("join");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["value"]["level"], json!("debug"));
+}
+
 /// Scoped plugin ids (`@scope/name`) address one percent-encoded document on
 /// both sides: the web relay encodes the id, the server names the file with
 /// the same `encodeURIComponent` rule the sidecar uses (C5.6b fix).
