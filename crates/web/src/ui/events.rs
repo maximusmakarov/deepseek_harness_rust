@@ -133,15 +133,25 @@ pub(crate) fn connect_events(
     question: RwSignal<Option<QuestionInfo>>,
     usage: RwSignal<UsageView>,
     queue_version: RwSignal<u32>,
-) {
+    on_open: Option<Box<dyn Fn() + 'static>>,
+) -> bool {
     let url = events_url(
         &format!("/v1/sessions/{session}/events"),
         &token,
     );
     let Ok(source) = EventSource::new(&url) else {
         status.set("events: error".into());
-        return;
+        return false;
     };
+    if let Some(on_open) = on_open {
+        // Until the SSE response is open the server has not subscribed us, so
+        // a turn dispatched earlier could emit its first events (text,
+        // approval) into the void. The new-session path gates its first turn
+        // on this callback.
+        let on_open = Closure::<dyn FnMut()>::new(on_open);
+        source.set_onopen(Some(on_open.as_ref().unchecked_ref()));
+        on_open.forget();
+    }
     let event_session = session.clone();
     let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
         let Some(data) = event.data().as_string() else {
@@ -306,6 +316,7 @@ pub(crate) fn connect_events(
         }
         *slot.borrow_mut() = Some((source, on_message));
     });
+    true
 }
 
 /// Owner share of one chat node (reference `ChatNodeOwnerProps`): the node

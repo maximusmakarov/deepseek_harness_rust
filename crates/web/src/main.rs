@@ -23,7 +23,9 @@ use ui::layout::scroll_messages_to_bottom;
 
 use leptos::prelude::*;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::spawn_local;
@@ -827,6 +829,7 @@ fn App() -> impl IntoView {
             question,
             usage,
             queue_version,
+            None,
         );
         broadcast_host_state();
     };
@@ -874,6 +877,7 @@ fn App() -> impl IntoView {
                         question,
                         usage,
                         queue_version,
+                        None,
                     );
                     refresh_sessions();
                 }
@@ -998,23 +1002,10 @@ fn App() -> impl IntoView {
                         creating_session.set(false);
                         broadcast_host_state();
                         save_permission();
-                        connect_events(
-                            id.clone(),
-                            token_value.clone(),
-                            nodes,
-                            streaming,
-                            busy,
-                            status,
-                            approval,
-                            question,
-                            usage,
-                            queue_version,
-                        );
-                        refresh_sessions();
-                        dispatch_turn(
+                        let pending = Rc::new(RefCell::new(Some((
                             TurnSubmission {
-                                session: id,
-                                token: token_value,
+                                session: id.clone(),
+                                token: token_value.clone(),
                                 preset: preset_value,
                                 access: access_value,
                                 text: value,
@@ -1026,7 +1017,35 @@ fn App() -> impl IntoView {
                                 streaming,
                                 status,
                             },
+                        ))));
+                        let fire: Rc<dyn Fn()> = Rc::new(move || {
+                            if let Some((submission, signals)) =
+                                pending.borrow_mut().take()
+                            {
+                                dispatch_turn(submission, signals);
+                            }
+                        });
+                        let callback = Rc::clone(&fire);
+                        let connected = connect_events(
+                            id,
+                            token_value,
+                            nodes,
+                            streaming,
+                            busy,
+                            status,
+                            approval,
+                            question,
+                            usage,
+                            queue_version,
+                            Some(Box::new(move || callback())),
                         );
+                        refresh_sessions();
+                        // The turn's first events must not race the SSE
+                        // subscription: dispatch once the stream is open. If
+                        // EventSource itself failed, fall back to sending now.
+                        if !connected {
+                            fire();
+                        }
                     }
                     Err(error) => {
                         creating_session.set(false);

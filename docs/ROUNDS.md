@@ -4386,3 +4386,30 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - `crates/web`: 65 unit, clippy/fmt — зелёные. `crates/web/dist` пересобран
   (trunk release), поэтому сервер/desktop-бандл получают фикс после
   пересборки; текущий `dist/dshr.app` пересобран отдельно.
+
+## Раунд 251 — первый ход в новой сессии не теряет approval-события
+
+- После авто-создания сессии (раунд 250) запрос отправлялся, но ответа не
+  было: сервер принимал turn, модель просила approval на инструмент, а
+  диалог «Approval required» не появлялся, и turn навсегда оставался busy
+  (повторный POST — 409). Переключение сессий перечитывало сообщения, но не
+  pending approval.
+- Причина: `connect_events` создаёт `EventSource` асинхронно, а
+  `dispatch_turn` шёл сразу же. Серверный `/v1/sessions/{id}/events` не
+  отыгрывает прошлые события (только `broadcast::Receiver::recv`), поэтому
+  первый `approval`/`text`, отправленный до подписки, терялся навсегда.
+- `connect_events` теперь принимает `on_open` и возвращает `bool`; в
+  new-session пути первый ход хранится в `Rc<RefCell<Option<…>>>` и
+  отправляется из `EventSource::onopen`, то есть после того, как сервер уже
+  подписал receiver. Если `EventSource` не создался — fallback на немедленную
+  отправку. Остальные вызовы передают `None`.
+- Проверено на живом провайдере (Chrome, реальный DeepSeek key):
+  «live ui ping» → диалог **Approval required** (`bash: pwd && ls -la`) →
+  Allow → tool output отрисован; обычный «Reply with the single word: pong» →
+  ответ в UI за ~1 с. Серверный журнал подтверждает assistant-сообщение.
+- `web-e2e` **104/104**: probe авто-создания перенесён в конец сценария, чтобы
+  не расходовать cassette-последовательность основного flow; web unit 65,
+  clippy/fmt зелёные. `dist/dshr.app` пересобран, `--check` — ok.
+- Остаётся границей: если SSE оборвётся во время turn'а, pending approval не
+  восстанавливается до перезапуска/нового события; отыгрыш состояния на
+  `/events` — отдельная задача.
