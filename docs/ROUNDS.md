@@ -4243,3 +4243,20 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - Проверки: server `http` config-form тесты 3/3 (+1), web 65, `cargo check`
   server/web, dist пересобран; полный workspace/clippy/fmt — перед коммитом.
 
+
+## Раунд 244 — projections/thread-модель переоформлены в C-full
+
+- Строка «Мост `sessions`/`sessionProjections` — проекции упрощены, истории
+  тредов нет» проверена по reference, а не по памяти:
+  - ADR-042 прямо выносит thread-модель DSH за C5: «thread-модель DSH —
+    субагентские сессии самостоятельны»; это сознательная граница, не долг;
+  - `@deepseek-ai/dsh-session-turn-outline` 0.1.2-alpha.3 — projection unit
+    (`turnOutline`) над реестром `sessionProjections` DSH; у dshr мост отдаёт
+    синтетические `sessionStats`/`tokenUsage` из метаданных и usage-событий,
+    а содержимое сообщений/промпты намеренно не покидают сервер;
+  - живой RPC/стриминг проекций — часть C1-остатков (C-full).
+- Итог: строка ушла из «Открыто» в C-full с обоснованием и ссылкой на
+  reference-пакет; локального P2 в ней не осталось. «Открыто» теперь 4:
+  Anneal-постусловие, configForms-два-писателя, CSP `unsafe-eval` opt-in, PDF.
+- Кода не касались; проверка — повторный парсинг реестра (4 открытых строки,
+  C-full 11, дублей нет).
