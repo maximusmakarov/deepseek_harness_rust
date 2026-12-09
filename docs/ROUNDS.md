@@ -4299,3 +4299,22 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   n=11 не входит); `docs/PLUGINS`, `LIMITATIONS`, `COMPATIBILITY`, `PARITY`,
   `API`, `SERVER` больше не говорят «сознательно не включён».
 - Реестр: строка CSP закрыта; «Открыто» — 2 (Anneal-постусловие, PDF).
+
+## Раунд 247 — PDF: ttf-parser убран через lopdf 0.48/skrifa
+
+- `pdf-extract 0.12.1` пинит `lopdf = "0.42"`, а `lopdf 0.48` уже перешёл с
+  unmaintained `ttf-parser` на `skrifa` (RUSTSEC-2026-0192). Upstream
+  `pdf-extract` (master, 09.12.2026) всё ещё на 0.42, поэтому крейт
+  вендорен в `vendor/pdf-extract` как есть (MIT, `LICENSE`) и исправлен
+  единственный `Cargo.toml` (`lopdf = "0.48"`).
+- Один code-fix под 0.48: `Document::get_page_content` больше не возвращает
+  `Result`, поэтому `.unwrap()` в `src/lib.rs` убран. Остальные изменения —
+  только механика зависимости; `README.dshr.md` фиксирует происхождение и
+  процедуру обновления.
+- `crates/server` использует path-зависимость; `cargo tree -i ttf-parser`
+  пуст, `deny.toml` больше не игнорирует RUSTSEC-2026-0192, `cargo deny check`
+  зелёный без адвизори-исключения.
+- Проверки: `text_and_pdf_attachments_reach_the_session` (PDF → текст в
+  транскрипте) проходит на lopdf 0.48; workspace-тесты/clippy/fmt — перед
+  коммитом.
+- Реестр: строка PDF закрыта; «Открыто» — 1 (Anneal-постусловие).

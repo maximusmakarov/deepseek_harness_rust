@@ -39,7 +39,7 @@ tokio-util.workspace = true
 tower-http = { version = "0.7", features = ["cors", "trace"] }
 tracing.workspace = true
 uuid.workspace = true
-pdf-extract = { version = "0.12.1", default-features = false }
+pdf-extract = { path = "../../vendor/pdf-extract", default-features = false }
 
 [dev-dependencies]
 dshr-llm-mock.workspace = true

@@ -2,7 +2,6 @@
 yanked = "deny"
 ignore = [
   { id = "RUSTSEC-2026-0441", reason = "pin-utils is pulled only by the dev-only expectrl/nix TUI test harness; it is not linked into the shipped dshr binary" },
-  { id = "RUSTSEC-2026-0192", reason = "ttf-parser (via lopdf/pdf-extract) is unmaintained but not vulnerable; PDF text extraction is the only consumer, tracked in docs/TECH-DEBT.md" },
 ]
 
 [licenses]
