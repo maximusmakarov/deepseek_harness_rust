@@ -4318,3 +4318,25 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   транскрипте) проходит на lopdf 0.48; workspace-тесты/clippy/fmt — перед
   коммитом.
 - Реестр: строка PDF закрыта; «Открыто» — 1 (Anneal-постусловие).
+
+## Раунд 248 — Anneal: шаг к постусловию guard'а и точная граница
+
+- Собран ручной `Executes`-вывод для `read_only_allowed_code` по шаблону
+  `annotated_id`, с учётом символических шагов:
+  - `write_i8`/`write_bool` через `checkVal_int_iff`/`checkVal_bool_iff`;
+  - `evalPrimitiveOperand_move`/`_const` (иначе `evalPrimitiveOperand` не
+    сводится `rfl` из-за `isPrimitiveReadableTy`);
+  - шаг `Le` — через `Anneal.LoopInv.evalStatement_assign_binaryOp` и
+    `evalRvalue_binaryOp`, а не `change`/`unfold evalRvalue`;
+  - move-семантика исправлена: `_2 = Le(move _2, 5)` даёт `liveUninitSlot`
+    (`immediate none`), а не прежнее значение; `storageDead` затем даёт
+    `.dead`.
+- Оставшаяся граница: шаг `evalStep` не нормализуется. После
+  `unfold mkState; simp [evalStep, bodyProg, activeFrameBody]` цель всё ещё
+  содержит `match activeFrameBody … with | some body => … | some stmt => …`,
+  где `body`/`stmt` — переменные, поэтому уравнение `evalStatement` не
+  применяется `rw`. В бандле нет леммы «evalStep одного кадра»
+  (`activeFrameBody = some body` + `getElem?` block/stmt → `evalStep`);
+  это следующий конкретный шаг. `--fast-check` доходит до этой точки;
+  proof не закоммичен, `formal/*` и `crates/kernels` не менялись.
+- Реестр: строка Anneal дополнена точной границей; «Открыто» остаётся 1.

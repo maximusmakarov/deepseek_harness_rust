@@ -108,7 +108,12 @@ call-free, доказательство сломается — это намер
    `AutoProve.autoVerifyAcyclic` всё равно не равен `true` (проверено в
    раунде 240). Наивный `unfold evalStep` не нормализует
    `activeFrameBody`/`mkState` – нужны inversion-леммы `Reflection.lean` или
-   явные `change`/`rw` по одному шагу, как в `multi_u32_add`.
+   явные `change`/`rw` по одному шагу, как в `multi_u32_add`. Раунд 248
+   собрал helper'ы (`write_i8`/`write_bool`, `evalPrimitiveOperand_move`/`_const`)
+   и шаг `Le` через `Anneal.LoopInv.evalStatement_assign_binaryOp`; остался
+   недостающий мост `evalStep` одного кадра (см. строку Anneal в TECH-DEBT):
+   без него `match activeFrameBody …` держит `body`/`stmt` переменными и
+   `evalStatement`-уравнение не применяется.
 2. Расширить профиль до v2 для функций с `&str`/структурами, если Anneal
    стабилизирует v2; пока это экспериментально.
 3. Не ослаблять `Specs.safety`/`property` ради прохождения proof'а. Любое
