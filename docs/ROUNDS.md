@@ -4134,3 +4134,39 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   workspace `cargo test` зелёный, fmt/clippy, `dist` пересобран
   (`trunk build --release`).
 - Остаток C5.6: legacy-импорт `settings.yaml` и миграции схем.
+
+## Раунд 240 — Anneal: граница функционального контракта
+
+- Прогнан закреплённый Anneal-lane на x86-64 Linux VM
+  (`cargo-anneal 0.2.0-alpha.16`, toolchain `19cba5…`): receipt снова
+  `selected: 1/59 required crate bodies`, теорема
+  `Trusted.MirSemantics.UnitTheorem`, `axioms=[propext]`, 0 `sorry`,
+  warning `[anti-vacuity: trivial_property]`. То есть baseline воспроизводится,
+  а долг `Specs.property = True` остаётся.
+- Попытка закрыть этот долг упёрлась в две реальные границы, обе зафиксированы
+  вместо ослабления спеки:
+  1. **`decide_code` не становится Anneal-юнитом.** Inlining скалярного guard
+     (`tool > TOOL_ASK_USER` вместо вызова) убирает call-препятствие, но
+     `AutoProve.autoVerifyAcyclic` для `decide_code` не сводится к `true`
+     (`rfl` в `Proof.lean` падает на `autoVerifyAcyclic … = true`). Правка
+     откатана, `read_only_allowed_code` остаётся единственным юнитом.
+  2. **Постусловие guard требует ручного вывода.** По шаблону
+     `tests/corpora/scalar_specs/annotated_id` (google/anneal) собран
+     `Executes`-вывод по шагам (storage-live, copy аргумента, `Le`, return);
+     запись `u8`/`bool` идёт через `write_i8`/`write_bool` с
+     `checkVal_int_iff`/`checkVal_bool_iff`, но шаг сравнения не нормализуется
+     наивным `unfold evalStep`/`change` — в цели остаётся большой `match` на
+     `activeFrameBody`/`mkState`, который `rfl` не сводит. Нужны
+     inversion-леммы `Reflection.lean` или явные `change`/`rw` на каждый шаг
+     (`multi_u32_add`), а не `AutoProve`. Эксперимент откатан; `formal/*` и
+     `crates/kernels` не изменились.
+- Попутная операционная находка: dev-сборка `cargo-anneal 0.0.0-dev`
+  генерирует `Expected.claim` в терминах `UnitTheoremV2`/`CrateV2` и отклоняет
+  v1-`Spec.lean` на spec-preflight; для этого репозитория обязателен pinned
+  alpha.16.
+- Документация: `TECH-DEBT` (P2-строка с границей и следующим шагом),
+  `docs/formal/AUDIT.md` (F9 и уточнение раздела 5), ADR-051 (попытка и
+  сохранение долга), `formal/anneal/README.md` (конкретный следующий шаг +
+  предупреждение о dev-сборке).
+- Проверки: Anneal-receipt воспроизведён; код и формальные файлы не менялись;
+  Rust-гейты не затронуты.

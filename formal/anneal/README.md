@@ -76,7 +76,10 @@ fail-closed.
 Не подменяйте `cargo-anneal` более новой версией из `main`: CLI и capture
 binary должны быть из одного релиза, иначе capture падает на несовпадении
 флагов (проверено: `main` передаёт `--allow-foreign-exports`, которого нет в
-alpha.16).
+alpha.16). Сборка `0.0.0-dev` тоже не подходит: она генерирует
+`Expected.claim` в терминах `UnitTheoremV2`/`CrateV2` и отклоняет v1-
+`Spec.lean` на spec-preflight. Проверяйте `cargo anneal --version` перед
+прогоном.
 
 ## Структура
 
@@ -96,9 +99,16 @@ call-free, доказательство сломается — это намер
 
 ## Что дальше
 
-1. Поднять `Specs.property` до настоящего постусловия (например, «при
-   `read_only_access` и мутирующем инструменте результат — `DenyReadOnly`») и
-   доказать `Behavior`/`wpProg` вручную либо через `Anneal.MirWp`.
+1. Поднять `Specs.property` до настоящего постусловия для
+   `read_only_allowed_code` («результат — `true` ровно когда числовой код
+   ≤ 5») и доказать `Behavior`/`wpProg` **вручную** через
+   `Anneal.MirWp.Execution` (`Executes`/`Runs`) по шаблону `google/anneal`
+   `tests/corpora/scalar_specs/annotated_id`. `AutoProve` этого не умеет, а
+   `decide_code` в scope не добавляется: после инаlining guard
+   `AutoProve.autoVerifyAcyclic` всё равно не равен `true` (проверено в
+   раунде 240). Наивный `unfold evalStep` не нормализует
+   `activeFrameBody`/`mkState` – нужны inversion-леммы `Reflection.lean` или
+   явные `change`/`rw` по одному шагу, как в `multi_u32_add`.
 2. Расширить профиль до v2 для функций с `&str`/структурами, если Anneal
    стабилизирует v2; пока это экспериментально.
 3. Не ослаблять `Specs.safety`/`property` ради прохождения proof'а. Любое

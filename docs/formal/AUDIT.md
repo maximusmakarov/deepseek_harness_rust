@@ -39,6 +39,7 @@
 | **F6** | `formal/ApprovalGate.tla` | Политика `never` в модели разрешает всё, а `DangerFull` в коде всё ещё спрашивает для unknown-инструментов и write вне workspace. Модель — нижняя граница «спрашиваний», а не точная трассировка. | Low | Задокументировано в разделе абстракций; safety-свойство `NoUnapprovedExecution` проверяется только для `Policy="ask"`, что и является контрактом. |
 | **F7** | `crates/cordis` | Модель имеет явную фазу `failed`/`Crash`, а реализация замечает смерть sidecar лениво (по ошибке вызова) и не выставляет фазу. Это абстракция, а не нарушение safety: инструменты остаются зарегистрированными, вызовы падают, reload восстанавливает. | Low | Задокументировано; `Retry` моделирует восстановление после такого отказа. |
 | **F8** | `formal/anneal` | Anneal alpha проверяет только `dshr-kernels::read_only_allowed_code` (Profile v1) и свойство `True` — это safety/termination предиката, не функциональный контракт всей политики. Функциональная часть покрыта TLA и матричным тестом эквивалентности. | Boundary | Явно зафиксировано в `Spec.lean` и README; receipt содержит assumptions. |
+| **F9** | `formal/anneal` | Попытка закрыть функциональный контракт (раунд 240) показала границу инструмента: `decide_code` не проходит `AutoProve` даже после inlining скалярного guard (`autoVerifyAcyclic` не равен `true`), а для `read_only_allowed_code` постусловие требует ручного `Executes`/`Runs`-вывода; наивный `unfold evalStep` не нормализует `activeFrameBody`/`mkState`. | Boundary | `Specs.property` остаётся `True`; в TECH-DEBT заведена строка, следующий шаг — ручной WP-вывод по шаблону `annotated_id` (google/anneal), с обязательным alpha.16. |
 
 ## 3. Что проверено формально
 
@@ -114,7 +115,10 @@
 - **Не доказан функциональный контракт `decide_code`.** Anneal-лейн проверяет
   только скалярный предикат `read_only_allowed_code` (safety/termination);
   полная политика проверяется матричным тестом и TLA, а не Lean-теоремой о
-  возвращаемом значении. Попытка проверить саму `decide_code` через
+  возвращаемом значении. Раунд 240 проверил два обхода: `decide_code`
+  (call-free после inlining) не проходит `AutoProve`, а постусловие guard требует
+  ручного `Executes`/`Runs`-вывода; готовый шаблон — `annotated_id` из
+  `google/anneal`, и он требует именно alpha.16 (dev-сборка генерирует v2-claim). Попытка проверить саму `decide_code` через
   `AutoProve` возвращает `false` уже на block 1 (prefix-проверка
   `checkAllBlocksCert`; точную причину AutoProve не сообщает), поэтому в
   Anneal вынесен скалярный предикат; полная функция — зафиксированный долг,

@@ -42,3 +42,7 @@ Rust в Lean 4 (MIR Profile v1: скаляры, `bool`, fieldless-enum, без �
   zero-downtime reload потребовал `reloading`/`ConnectReload`/`FailReload`).
 - Функциональный контракт `decide_code` пока не доказан в Lean; это
   зафиксированный долг, а не «доказано».
+- Попытка 09.12.2026 (раунд 240) подтвердила границу: `decide_code` не
+  проходит `AutoProve` даже call-free, а постусловие guard требует ручного
+  `Executes`/`Runs`-вывода (шаблон — `annotated_id` google/anneal). Долг
+  остаётся; `Specs.property` не ослаблялся.
