@@ -2261,12 +2261,12 @@ fn App() -> impl IntoView {
                                 <div class="settings-field">
                                     <span class="settings-field-label">"Project folder"</span>
                                     <code>{move || or_dash(&account.get().workspace)}</code>
-                                    <p class="tool">"New sessions run in this folder. Change it in the desktop shell; old sessions keep the folder where they were created."</p>
+                                    <p class="tool">"New sessions run in this folder; old sessions keep the folder where they were created. Change it from the tray → Settings… → Project folder, or with the button below in the desktop app."</p>
                                     <div class="row">
                                         {move || account.get().desktop.then(|| view! {
                                             <button on:click=move |_| {
                                                 if !invoke_desktop("choose_project_folder") {
-                                                    status.set("Project folder is available in the desktop app.".into());
+                                                    status.set("Use the tray → Settings… → Project folder to change it.".into());
                                                 }
                                             }>"Choose folder…"</button>
                                         })}
