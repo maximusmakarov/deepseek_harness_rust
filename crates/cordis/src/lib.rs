@@ -22,6 +22,7 @@ use thiserror::Error;
 pub mod client;
 pub mod manager;
 pub mod runtime;
+pub mod settings_import;
 
 pub use client::{ClientHalf, ClientHalfError, discover_client_half};
 pub use dshr_config::CordisGrants;
@@ -42,6 +43,9 @@ pub enum CordisError {
 
     #[error("plugin '{0}' is not configured")]
     NotConfigured(String),
+
+    #[error("cordis settings: {0}")]
+    Settings(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -189,6 +193,17 @@ pub async fn sidecar_http(connection: &CordisConnection) -> Option<SidecarHttp> 
 /// Connects a Cordis plugin sidecar and returns its tools, named
 /// `cordis__<plugin>__<tool>`.
 pub async fn connect(spec: CordisPluginSpec, home: &Path) -> Result<CordisConnection, CordisError> {
+    // The sidecar reads settings.json during boot, so a legacy YAML document
+    // must be converted before the process starts (C5.6d).
+    match crate::settings_import::import_legacy_settings(home) {
+        Ok(crate::settings_import::LegacyImport::Imported { namespaces }) => {
+            tracing::info!(namespaces, "imported legacy cordis settings.yaml");
+        }
+        Ok(crate::settings_import::LegacyImport::Nothing) => {}
+        Err(error) => {
+            tracing::warn!(%error, "cordis legacy settings import skipped");
+        }
+    }
     let bootstrap = bootstrap_path(home);
     if let Some(parent) = bootstrap.parent() {
         std::fs::create_dir_all(parent).map_err(|error| CordisError::Io(error.to_string()))?;

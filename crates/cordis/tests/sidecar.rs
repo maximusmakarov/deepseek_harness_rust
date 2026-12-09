@@ -1064,6 +1064,88 @@ export default {
     );
 }
 
+/// A legacy `settings.yaml` is imported before the sidecar boots: the plugin's
+/// `Config` sees the YAML user layer, and the source is moved aside so the JSON
+/// document becomes authoritative (C5.6d).
+#[tokio::test]
+async fn legacy_settings_yaml_reaches_the_plugin() {
+    if std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("node is not installed; skipping Cordis sidecar test");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(dir.path().join("cordis")).expect("cordis dir");
+    std::fs::write(
+        dir.path().join("cordis/settings.yaml"),
+        "legacy-settings-demo:\n  level: debug\n",
+    )
+    .expect("settings.yaml");
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"name": "legacy-settings-demo"}"#,
+    )
+    .expect("manifest");
+    std::fs::write(
+        dir.path().join("plugin.mjs"),
+        r#"
+export const Config = Object.assign(
+  (value = {}) => ({ level: "info", ...value }),
+  { toJSON: () => ({ type: "object", properties: { level: { type: "string" } } }) },
+);
+
+export default {
+  apply(ctx, config) {
+    ctx.tool({
+      name: "config_probe",
+      description: "config",
+      handler: async () => JSON.stringify({ config }),
+    });
+  },
+};
+"#,
+    )
+    .expect("plugin");
+
+    let connection = connect(
+        CordisPluginSpec {
+            name: "legacy".into(),
+            entry: "plugin.mjs".into(),
+            root: dir.path().to_path_buf(),
+            env: Default::default(),
+            grants: dshr_config::CordisGrants::default(),
+        },
+        dir.path(),
+    )
+    .await
+    .expect("connect");
+    let tool = connection
+        .tools
+        .iter()
+        .find(|tool| tool.name() == "cordis__legacy__config_probe")
+        .expect("probe tool");
+    let ctx = ToolCtx {
+        cwd: dir.path().to_path_buf(),
+        session_id: SessionId::new(),
+        output_limit: 10_000,
+        spill_dir: dir.path().join("spills"),
+        cancel: CancellationToken::new(),
+        prompt: None,
+    };
+    let content = tool.execute(&ctx, json!({})).await.expect("call").content;
+    let value: serde_json::Value = serde_json::from_str(&content).expect("json");
+    assert_eq!(value["config"]["level"], json!("debug"), "{value}");
+
+    let stored =
+        std::fs::read_to_string(dir.path().join("cordis/settings.json")).expect("settings.json");
+    assert!(stored.contains("\"level\": \"debug\""), "{stored}");
+    assert!(dir.path().join("cordis/settings.yaml.imported").exists());
+    assert!(!dir.path().join("cordis/settings.yaml").exists());
+}
+
 /// `role('secret')` fields are stripped from a descriptor and reported as
 /// positions with their set/unset state (C5.6b, port of the reference redact).
 #[tokio::test]

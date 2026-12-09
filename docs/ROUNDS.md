@@ -4194,3 +4194,26 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - Кода не касались; проверка — повторный парсинг реестра: все 40 строк
   прежнего «Открыто» присутствуют ровно по одному разу, таблицы валидны,
   в «Открыто» не осталось Done/Deferred/C-full.
+
+## Раунд 242 — C5.6d: legacy-импорт `settings.yaml`
+
+- Новый модуль `crates/cordis/src/settings_import.rs` конвертирует
+  `<home>/cordis/settings.yaml` в `settings.json` **до** старта sidecar
+  (`connect` вызывается и `CordisManager`, и one-shot командами, поэтому одного
+  хука достаточно):
+  - YAML 1.2 через `yaml-rust2`; вложенные scalars/arrays/null/real,
+    якоря разрешаются лоадером; нестроковые ключи и неразрешённые `Alias` —
+    явная ошибка;
+  - запись атомарная (`.part` + rename), на Unix 0600; исходный YAML
+    переименовывается в `settings.yaml.imported` (с уникальным суффиксом, если
+    имя занято), поэтому повторный старт видит `Nothing`;
+  - существующий `settings.json` всегда выигрывает и YAML не трогается;
+  - битый YAML логируется (`tracing::warn`) и не блокирует плагины.
+- Зависимость `yaml-rust2 0.13.2` (pure Rust, MIT/Apache-2.0). `cargo deny`
+  попутно поймал yanked `serde 1.0.229` (был в lock до раунда): обновлён до
+  `1.0.230`, advisories снова зелёные.
+- Проверки: cordis lib **49** (+4: nested/arrays/null, JSON-wins, broken YAML,
+  anchors/sequence), sidecar **15** (+1: YAML-слой доезжает до `Config`
+  плагина, `settings.json` создан, `settings.yaml.imported` на месте),
+  `cargo test -p dshr-cordis` 49+1+11+15, clippy/fmt, `cargo deny check`.
+- Реестр: C5.6d — Done; открытый C5.6-остаток теперь только миграции схем.
