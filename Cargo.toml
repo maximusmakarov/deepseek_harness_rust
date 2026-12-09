@@ -9,6 +9,7 @@ members = [
     "crates/llm-deepseek",
     "crates/llm-openai",
     "crates/llm-mock",
+    "crates/kernels",
     "crates/session",
     "crates/session-jsonl",
     "crates/tools",
@@ -52,6 +53,7 @@ dshr-llm = { path = "crates/llm" }
 dshr-llm-deepseek = { path = "crates/llm-deepseek" }
 dshr-llm-openai = { path = "crates/llm-openai" }
 dshr-llm-mock = { path = "crates/llm-mock" }
+dshr-kernels = { path = "crates/kernels" }
 dshr-session = { path = "crates/session" }
 dshr-session-jsonl = { path = "crates/session-jsonl" }
 dshr-tools = { path = "crates/tools" }

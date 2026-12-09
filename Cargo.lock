@@ -1225,6 +1225,7 @@ dependencies = [
  "async-trait",
  "dshr-compaction",
  "dshr-core",
+ "dshr-kernels",
  "dshr-llm",
  "dshr-llm-mock",
  "dshr-session",
@@ -1416,6 +1417,10 @@ dependencies = [
  "tokio",
  "tokio-util",
 ]
+
+[[package]]
+name = "dshr-kernels"
+version = "0.1.0"
 
 [[package]]
 name = "dshr-llm"

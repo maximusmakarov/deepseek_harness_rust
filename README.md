@@ -113,9 +113,10 @@ DSH — это **не модель**, а обвязка вокруг модел�
 | [docs/DESKTOP.md](docs/DESKTOP.md) | Tauri, трей, профили, PWA, диагностика | Для desktop |
 | [docs/PARITY.md](docs/PARITY.md) | Матрица паритета с DSH Desktop | Для планирования паритета |
 | [docs/LSP.md](docs/LSP.md) | Конфиг LSP, инструменты, ограничения | Для навигации по коду |
+| [docs/formal/](docs/formal/README.md) | TLA+ модели и Anneal/Lean-верификация решающего ядра approvals | Перед изменением протоколов/политики |
 | [docs/TECH-DEBT.md](docs/TECH-DEBT.md) | Реестр техдолга и приоритеты | Для планирования |
 | [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | Честные ограничения: что могу, чего не могу, что нужно от пользователя | Перед принятием решения |
-| [docs/adr/](docs/adr/README.md) | Architecture Decision Records 001–043 | При изменении контрактов |
+| [docs/adr/](docs/adr/README.md) | Architecture Decision Records 001–051 | При изменении контрактов |
 
 ---
 

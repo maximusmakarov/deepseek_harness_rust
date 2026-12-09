@@ -1,0 +1,9 @@
+[package]
+name = "dshr-kernels"
+description = "Dependency-free decision kernels shared by the agent, server and formal specs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]

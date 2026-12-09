@@ -2,6 +2,36 @@
 
 ## 0.1.0 — current
 
+- Formal verification is now part of the repository. `dshr-kernels` is a
+  dependency-free, `no_std` crate holding the approval-decision core
+  (`decide_code`) and the scalar `read_only_allowed_code` guard, and
+  `formal/anneal/` carries the Anneal/Lean 4 request and proof for the guard's
+  MIR Profile v1 safety/termination lane. `scripts/formal-verify.sh` runs TLA+
+  always and Anneal on x86-64 Linux; `.github/workflows/formal.yml` schedules
+  the heavy lane. The policy is checked against the previous implementation
+  over the documented finite matrix (6 800 cases) plus a non-normalized
+  workspace case.
+- Cancelling a turn while an approval is pending now really clears it:
+  `ApprovalPolicy::check` selects the approver/reviewer against the turn's
+  cancellation token, `POST /v1/sessions/{id}/cancel` drains and denies pending
+  approvals and questions, `HttpApprover` removes its slot with an RAII guard,
+  `ask_user` waits through a cancel-aware `select!`, and the turn
+  records a synthetic `ToolResult{cancelled}` plus `TurnEnd{Cancelled}` instead
+  of hanging until the UI answers or leaving a dangling `tool_use` (TLA
+  `ApprovalGate!Cancel` / `FinishedTurnClean`). New tests:
+  `cancellation_clears_a_pending_approval`,
+  `cancellation_wins_a_race_with_a_ready_approval`,
+  `cancellation_clears_a_pending_question`,
+  `cancel_denies_every_pending_approval`,
+  `dropping_a_pending_http_approval_removes_its_slot`,
+  `cancel_clears_every_pending_question`.
+- The Cordis supervisor TLA model now matches the zero-downtime reload:
+  `reloading`, `ConnectReload`/`FailReload`, `ReloadPreservesService`; a stale
+  `UNCHANGED inflight` made `Call`/`FinishCall` unsatisfiable and
+  `InflightSound` vacuous, which is fixed. `ClientAssets` uses the same strict
+  TTL boundary as the code (`now < expires`). A failed reload that keeps the old
+  generation serving is covered by
+  `a_failed_reload_keeps_the_old_generation_serving`.
 - Session listing is metadata-only now. Each session carries a `summary.json`
   sidecar with turn/event counts and the journal/header revision it describes;
   `list` reads only that sidecar, falling back to a full scan (and rewriting the

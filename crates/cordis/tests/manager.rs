@@ -132,6 +132,44 @@ async fn reload_swaps_tools_without_restarting_the_registry() {
     assert!(status.tools.is_empty());
 }
 
+/// SUP-13 / TLA `CordisSupervisor!FailReload`: a replacement that cannot
+/// connect must not take the working plugin offline.  The old generation's
+/// tools stay registered and callable while the error is reported.
+#[tokio::test]
+async fn a_failed_reload_keeps_the_old_generation_serving() {
+    if !node_available() {
+        eprintln!("node is not installed; skipping Cordis manager test");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_plugin(dir.path(), "v1");
+    let registry = Arc::new(ToolRegistry::new());
+    let manager = CordisManager::new(
+        Arc::clone(&registry),
+        dir.path().to_path_buf(),
+        dir.path().to_path_buf(),
+        ToolFilter::default(),
+    );
+    manager
+        .start(spec(dir.path(), "demo"))
+        .await
+        .expect("start");
+    let tool = format!("{TOOL_PREFIX}demo__echo");
+    assert_eq!(call(&registry, &tool).await, "v1");
+
+    let mut broken = spec(dir.path(), "demo");
+    broken.entry = PathBuf::from("missing.mjs");
+    manager.start(broken).await.expect_err("missing entry");
+
+    // The failed replacement left the previous generation in place.
+    assert_eq!(call(&registry, &tool).await, "v1");
+    let status = &manager.statuses()[0];
+    assert!(status.running, "{status:?}");
+    assert!(status.error.is_some(), "{status:?}");
+    assert!(status.tools.iter().any(|name| name == &tool), "{status:?}");
+    manager.stop("demo").await;
+}
+
 #[tokio::test]
 async fn sync_adds_removes_and_restarts_plugins() {
     if !node_available() {

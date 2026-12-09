@@ -42,13 +42,14 @@ pairs=(
   "ApprovalGateLive.cfg:ApprovalGate.tla"
 )
 
+# Per-run directory: concurrent local runs must not share TLC logs/metadirs.
+work="$(mktemp -d "${TMPDIR:-/tmp}/tlc-run.XXXXXX")"
 failures=0
 for pair in "${pairs[@]}"; do
   cfg="${pair%%:*}"; tla="${pair##*:}"
   echo "=== $cfg"
-  log="/tmp/tlc-${cfg%.cfg}.log"
-  meta="/tmp/tlc-meta-${cfg%.cfg}"
-  rm -rf "$meta"
+  log="$work/${cfg%.cfg}.log"
+  meta="$work/meta-${cfg%.cfg}"
   "$java" -cp "$jar" tlc2.TLC -workers auto -metadir "$meta" \
       -config "$root/$cfg" "$root/$tla" >"$log" 2>&1 || true
   if grep -qE "No error has been found" "$log"; then
@@ -60,7 +61,8 @@ for pair in "${pairs[@]}"; do
 done
 
 if [ "$failures" -gt 0 ]; then
-  echo "$failures model(s) failed" >&2
+  echo "$failures model(s) failed; logs: $work" >&2
   exit 1
 fi
+rm -rf "$work"
 echo "all models checked"

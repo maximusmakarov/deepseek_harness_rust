@@ -27,7 +27,8 @@ S1 — блокер, S2 — функциональный пробел, S3 — к
 |---|---|---|
 | `CordisSupervisor!Start/Connect/Register` | `RegisteredImpliesStarted` | SUP-01, SUP-02, REG-01 |
 | `CordisSupervisor!Stop` | `StoppedHasNoTools` | SUP-03, REG-02 |
-| `CordisSupervisor!Reload` | `RunningGenerationMatches`, `GenerationSound` | SUP-04, SUP-05 |
+| `CordisSupervisor!Reload/ConnectReload/FailReload` | `RunningGenerationMatches`, `GenerationSound`, `ReloadPreservesService` | SUP-04, SUP-05, SUP-13 |
+| `CordisSupervisor!Call/FinishCall` | `InflightSound` | REG-03, REG-04 |
 | `CordisSupervisor!Crash` | `InflightSound` (окно stale-инструментов) | SUP-06, REG-03 |
 | `CordisSupervisor!Disable/Enable` | liveness `<>[] disabled ~> <>[] stopped` | SUP-07, SUP-08 |
 | `ClientAssets!Issue` | `OneTicketPerCapability`, `IssuedExactness` | CLI-10, CLI-11 |
@@ -105,10 +106,11 @@ S1 — блокер, S2 — функциональный пробел, S3 — к
 | AGT-05 | Политика `ask`: инструмент не исполняется до approval | I | ✅ (TLA `NoUnapprovedExecution`) |
 | AGT-06 | Политика `never`: исполняется без ожидания | I | ✅ |
 | AGT-07 | Отказ окончателен: повторной попытки нет, модель получает отказ | I | ✅ |
-| AGT-08 | Отмена при pending-approval очищает ожидания | I | ✅ (TLA `FinishedTurnClean`) |
+| AGT-08 | Отмена при pending-approval очищает ожидания | I | ✅ `crates/agent` (`cancellation_clears_a_pending_approval`, `cancellation_wins_a_race_with_a_ready_approval`), `crates/server` (`cancel_denies_every_pending_approval`, `dropping_a_pending_http_approval_removes_its_slot`) (TLA `FinishedTurnClean`) |
 | AGT-09 | Каждое pending-решение рано или поздно принято (UI живой) | T | ✅ `ApprovalGateLive.cfg` |
 | AGT-10 | Бюджет дерева субагентов, рекурсивный вызов tools | I | ✅ |
 | AGT-11 | Prompt injection через tool result не меняет политику approvals | I | 📋 S2 |
+| AGT-12 | Отмена во время `ask_user` освобождает turn и вопрос | I | ✅ `crates/agent` (`cancellation_clears_a_pending_question`), `crates/server` (`cancel_clears_every_pending_question`) |
 
 ## mcp
 
@@ -138,6 +140,7 @@ S1 — блокер, S2 — функциональный пробел, S3 — к
 | SUP-10 | Ошибка старта запоминается в статусе и повторяется при reload | I | ✅ |
 | SUP-11 | Стоимость watcher'а: пакет > 4000 файлов не сканируется целиком | U | 📋 S3 |
 | SUP-12 | Параллельные `reload` и `sync` не интерливают (ops-mutex) | I | 📋 S2 |
+| SUP-13 | Неудачный reload сохраняет старую генерацию и её инструменты (zero-downtime) | I | ✅ `crates/cordis/tests/manager.rs` (`a_failed_reload_keeps_the_old_generation_serving`) |
 
 ## Клиентская половина (TLA `ClientAssets`)
 

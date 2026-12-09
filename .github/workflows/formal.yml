@@ -1,0 +1,91 @@
+name: Formal verification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "formal/**"
+      - "crates/kernels/**"
+      - "crates/agent/src/**"
+      - "crates/server/src/**"
+      - "crates/cordis/src/**"
+      - "scripts/formal-verify.sh"
+      - ".github/workflows/formal.yml"
+  schedule:
+    # Weekly: the Anneal toolchain archive is large and pinned; a scheduled
+    # lane catches bit-rot without putting a 900 MB download on every PR.
+    - cron: "17 4 * * 1"
+  push:
+    branches: [main]
+    paths:
+      - "formal/**"
+      - "crates/kernels/**"
+      - "crates/agent/src/**"
+      - "crates/server/src/**"
+      - "crates/cordis/src/**"
+      - "scripts/formal-verify.sh"
+      - ".github/workflows/formal.yml"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  tla:
+    name: TLA+ models
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Fetch tla2tools.jar
+        run: curl -fsSL -o /tmp/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+      - name: Run TLC
+        run: TLA2TOOLS_JAR=/tmp/tla2tools.jar ./formal/run_tlc.sh
+
+  anneal:
+    name: Anneal (Lean 4, x86-64 Linux)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install and enable bwrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap apparmor
+          # Ubuntu 24.04 restricts unprivileged user namespaces via AppArmor.
+          # Anneal fails closed when bwrap cannot unshare; mirror upstream CI.
+          sudo tee /etc/apparmor.d/bwrap >/dev/null <<'EOF'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+            include if exists <local/bwrap>
+          }
+          EOF
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap || true
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --unshare-all --die-with-parent --ro-bind / / /usr/bin/true || echo "bwrap smoke failed; Anneal may fall back to Landlock+seccomp"
+      - name: Cache the pinned Anneal toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/anneal
+          key: anneal-0.2.0-alpha.16-linux-x86_64-a9789be44093a2e1
+      - name: Install cargo-anneal
+        run: cargo install cargo-anneal --version 0.2.0-alpha.16 --locked
+      - name: Install the pinned toolchain
+        run: cargo anneal setup
+      - name: Verify the approval kernel
+        env:
+          ANNEAL_RECEIPT: ${{ runner.temp }}/anneal-receipt.json
+        run: ./scripts/formal-verify.sh --anneal --require-anneal
+      - name: Upload receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: anneal-receipt
+          path: ${{ runner.temp }}/anneal-receipt.json
+          if-no-files-found: error

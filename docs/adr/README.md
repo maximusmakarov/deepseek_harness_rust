@@ -54,5 +54,6 @@
 | [048](048-server-executed-queue.md) | Persisted очередь follow-up'ов исполняет сервер через self-POST | Accepted |
 | [049](049-slot-store-persistence.md) | `persist` slot-store хранится в page-storage шелла, а не в кадре | Accepted |
 | [050](050-plugin-skill-providers.md) | Плагинные skill-провайдеры через control tool sidecar | Accepted |
+| [051](051-formal-verification.md) | Формальная верификация: TLA+ для протоколов, Anneal для чистого ядра approvals | Accepted |
 
 Шаблон: [000-template.md](000-template.md).

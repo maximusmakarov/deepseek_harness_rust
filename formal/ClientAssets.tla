@@ -44,7 +44,7 @@ Attempt(c, path) ==
     /\ Len(history) < MaxRequests
     /\ c \in Caps
     /\ path \in Paths
-    /\ LET valid == c \in IssuedCaps /\ path \in InsidePaths /\ now <= Expiry(c)
+    /\ LET valid == c \in IssuedCaps /\ path \in InsidePaths /\ now < Expiry(c)
        IN history' = Append(history,
             [cap |-> c, path |-> path, at |-> now, allowed |-> valid])
     /\ UNCHANGED <<now, issued>>
@@ -72,7 +72,8 @@ IssuedExactness ==
     \A r \in issued: r.expires = r.at + TTL
 
 \* Served bytes always come from an issued capability, inside the package,
-\* and before the capability expired.
+\* and strictly before the capability expires (`expires > now`, as in
+\* `capability_granted`; equality is already expired).
 ServedIssued ==
     \A a \in Served: a.cap \in IssuedCaps
 
@@ -80,10 +81,10 @@ ServedConfined ==
     \A a \in Served: a.path \in InsidePaths
 
 ServedWithinTTL ==
-    \A a \in Served: a.at <= Expiry(a.cap)
+    \A a \in Served: a.at < Expiry(a.cap)
 
-\* Negative boundaries: outside paths, unknown capabilities and late requests
-\* are never allowed.
+\* Negative boundaries: outside paths, unknown capabilities and requests at
+\* or after expiry are never allowed.
 OutsideNeverAllowed ==
     \A a \in Requests: a.path \in OutsidePaths => ~a.allowed
 
@@ -91,7 +92,7 @@ UnissuedNeverAllowed ==
     \A a \in Requests: a.cap \notin IssuedCaps => ~a.allowed
 
 LateNeverAllowed ==
-    \A a \in Requests: a.at > Expiry(a.cap) => ~a.allowed
+    \A a \in Requests: a.at >= Expiry(a.cap) => ~a.allowed
 
 Safety ==
     /\ TypeInvariant

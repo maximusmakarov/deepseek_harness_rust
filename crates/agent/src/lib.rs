@@ -11,6 +11,8 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use dshr_core::{DshrError, TurnId};
+use dshr_kernels::Mode as KernelMode;
+use dshr_kernels::{PathState, PolicyInputs, Reason, ToolClass};
 use dshr_llm::{BlockAssembler, ContentBlock, LlmError, LlmProvider, Request, StreamChunk, Usage};
 use dshr_session::{Session, SessionEvent, TurnEndReason, now_rfc3339};
 use dshr_session_jsonl::SessionStore;
@@ -294,7 +296,18 @@ pub struct ApprovalPolicy {
 }
 
 impl ApprovalPolicy {
-    async fn check(&self, tool: &str, input: &Value) -> Result<(), AgentError> {
+    async fn check(
+        &self,
+        tool: &str,
+        input: &Value,
+        cancel: &CancellationToken,
+    ) -> Result<(), AgentError> {
+        // Do not even announce a pending approval for a turn that is already
+        // cancelled: `select!` would otherwise race the approver's side effects
+        // against an already-fired token.
+        if cancel.is_cancelled() {
+            return Err(AgentError::Cancelled);
+        }
         match self.decide(tool, input) {
             Decision::Allow => Ok(()),
             Decision::Deny(reason) => Err(AgentError::Denied(reason)),
@@ -306,7 +319,11 @@ impl ApprovalPolicy {
                     reason,
                 };
                 if let Some(reviewer) = &self.reviewer {
-                    let decision = reviewer.review(&request).await;
+                    let decision = tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => return Err(AgentError::Cancelled),
+                        decision = reviewer.review(&request) => decision,
+                    };
                     if let Some(audit) = &self.review_audit {
                         audit.record(&ReviewRecord {
                             tool: request.tool.clone(),
@@ -324,7 +341,12 @@ impl ApprovalPolicy {
                         )))
                     };
                 }
-                if self.approver.approve(request).await {
+                let approved = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return Err(AgentError::Cancelled),
+                    approved = self.approver.approve(request) => approved,
+                };
+                if approved {
                     Ok(())
                 } else {
                     Err(AgentError::Denied("user denied the request".into()))
@@ -339,79 +361,62 @@ impl ApprovalPolicy {
     }
 
     fn decide(&self, tool: &str, input: &Value) -> Decision {
-        if self.access == Some(PermissionMode::ReadOnly)
-            && !matches!(
-                tool,
-                "read" | "glob" | "grep" | "todo" | "present" | "ask_user"
-            )
-        {
-            return Decision::Deny(format!("read-only access does not allow {} tools", tool));
-        }
-        if let Some(preset) = self.preset
-            && !preset.allows(tool)
-        {
-            return Decision::Deny(format!(
-                "{} mode does not allow {} tools",
-                preset.label(),
-                tool
-            ));
-        }
-        match tool {
-            "read" => {
-                let Some(path) = input["path"].as_str() else {
-                    return Decision::Deny("path is required".into());
-                };
-                if self.inside_workspace(path) {
-                    Decision::Allow
-                } else {
-                    Decision::Ask("path is outside the workspace".into())
-                }
+        let class = ToolClass::from_name(tool);
+        let path = input["path"].as_str();
+        let mode = match self.mode {
+            PermissionMode::ReadOnly => KernelMode::ReadOnly,
+            PermissionMode::WorkspaceWrite => KernelMode::WorkspaceWrite,
+            PermissionMode::DangerFull => KernelMode::DangerFull,
+            PermissionMode::AutoReview => KernelMode::AutoReview,
+        };
+        let inside = path.is_some_and(|path| {
+            if matches!(class, ToolClass::Write | ToolClass::Edit) {
+                // Preserve the pre-kernel write/edit semantics exactly: the
+                // normalized candidate is compared against the *raw* workspace
+                // (read/glob/grep compare against a normalized workspace).
+                normalize(&resolve_path(&self.workspace, path)).starts_with(&self.workspace)
+            } else {
+                self.inside_workspace(path)
             }
-            "glob" | "grep" => match input["path"].as_str() {
-                Some(path) if !self.inside_workspace(path) => {
-                    Decision::Ask("search path is outside the workspace".into())
-                }
-                _ => Decision::Allow,
+        });
+        let decision = dshr_kernels::decide(
+            PolicyInputs {
+                mode,
+                read_only_access: self.access == Some(PermissionMode::ReadOnly),
+                preset_denies: self.preset.is_some_and(|preset| !preset.allows(tool)),
+                preset_orchestration: self.preset == Some(TurnPreset::Orchestration),
             },
-            "todo" | "present" | "ask_user" => Decision::Allow,
-            "apply_patch" => {
-                if self.mode == PermissionMode::ReadOnly {
-                    Decision::Ask("file modifications are disabled".into())
-                } else {
-                    Decision::Allow
-                }
+            class,
+            PathState {
+                present: path.is_some(),
+                inside,
+            },
+        );
+        match decision.reason {
+            Reason::None => Decision::Allow,
+            Reason::ReadOnlyAccess => {
+                Decision::Deny(format!("read-only access does not allow {tool} tools"))
             }
-            "write" | "edit" => {
-                let Some(path) = input["path"].as_str() else {
-                    return Decision::Deny("path is required".into());
-                };
-                let path = normalize(&resolve_path(&self.workspace, path));
-                if self.mode == PermissionMode::ReadOnly {
-                    return Decision::Ask("file modifications are disabled".into());
-                }
-                if path.starts_with(&self.workspace) {
-                    Decision::Allow
-                } else {
-                    Decision::Ask("path is outside the workspace".into())
-                }
+            Reason::PresetDenied => Decision::Deny(format!(
+                "{} mode does not allow {} tools",
+                self.preset.map_or("unknown", TurnPreset::label),
+                tool
+            )),
+            Reason::PathRequired => Decision::Deny("path is required".into()),
+            Reason::OutsideWorkspace if matches!(class, ToolClass::Glob | ToolClass::Grep) => {
+                Decision::Ask("search path is outside the workspace".into())
             }
-            "bash" => {
-                if self.mode == PermissionMode::DangerFull {
-                    Decision::Allow
-                } else {
-                    Decision::Ask("shell commands require approval".into())
-                }
+            Reason::OutsideWorkspace => Decision::Ask("path is outside the workspace".into()),
+            Reason::ModificationsDisabled => {
+                Decision::Ask("file modifications are disabled".into())
             }
-            "subagent" | "workflow" | "team" | "schedule"
-                if self.preset == Some(TurnPreset::Orchestration) =>
-            {
-                Decision::Allow
-            }
-            _ => Decision::Ask("unknown tool".into()),
+            Reason::ShellApproval => Decision::Ask("shell commands require approval".into()),
+            Reason::UnknownTool => Decision::Ask("unknown tool".into()),
         }
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum Decision {
     Allow,
     Ask(String),
@@ -817,22 +822,36 @@ impl Agent {
             }
 
             let mut step_events = vec![assistant];
-            for call in calls {
+            for (index, call) in calls.iter().enumerate() {
                 tool_calls += 1;
                 if cancel.is_cancelled() {
-                    step_events.push(SessionEvent::TurnEnd {
-                        seq: self.session.next_seq() + step_events.len() as u64,
-                        at: now_rfc3339(),
-                        turn: turn.clone(),
-                        reason: TurnEndReason::Cancelled,
-                    });
-                    self.append_batch(std::mem::take(&mut step_events))?;
+                    self.append_cancelled_tool_results(&calls, index, &mut step_events, &turn)?;
                     return Err(AgentError::Cancelled);
                 }
 
-                let outcome = match self.policy.check(&call.name, &call.input).await {
+                let outcome = match self.policy.check(&call.name, &call.input, &cancel).await {
                     Ok(()) => {
-                        observer.on_tool_start(&call).await;
+                        // The approval/review may have won a race with cancel;
+                        // never start a tool after the turn is cancelled.
+                        if cancel.is_cancelled() {
+                            self.append_cancelled_tool_results(
+                                &calls,
+                                index,
+                                &mut step_events,
+                                &turn,
+                            )?;
+                            return Err(AgentError::Cancelled);
+                        }
+                        observer.on_tool_start(call).await;
+                        if cancel.is_cancelled() {
+                            self.append_cancelled_tool_results(
+                                &calls,
+                                index,
+                                &mut step_events,
+                                &turn,
+                            )?;
+                            return Err(AgentError::Cancelled);
+                        }
                         let ctx = ToolCtx {
                             cwd: self.policy.workspace.clone(),
                             session_id: self.session.header.id.clone(),
@@ -851,7 +870,20 @@ impl Agent {
                                 .flatten()
                                 .filter_map(|value| value.as_str().map(ToOwned::to_owned))
                                 .collect();
-                            match observer.on_question(question, &options).await {
+                            let answer = tokio::select! {
+                                biased;
+                                _ = cancel.cancelled() => {
+                                    self.append_cancelled_tool_results(
+                                        &calls,
+                                        index,
+                                        &mut step_events,
+                                        &turn,
+                                    )?;
+                                    return Err(AgentError::Cancelled);
+                                }
+                                answer = observer.on_question(question, &options) => answer,
+                            };
+                            match answer {
                                 Some(answer) => ToolOutcome::text(answer),
                                 None => {
                                     ToolOutcome::error("ask_user is unavailable in this interface")
@@ -865,13 +897,12 @@ impl Agent {
                             {
                                 Ok(outcome) => outcome,
                                 Err(dshr_tools::ToolError::Cancelled) => {
-                                    step_events.push(SessionEvent::TurnEnd {
-                                        seq: self.session.next_seq() + step_events.len() as u64,
-                                        at: now_rfc3339(),
-                                        turn: turn.clone(),
-                                        reason: TurnEndReason::Cancelled,
-                                    });
-                                    self.append_batch(std::mem::take(&mut step_events))?;
+                                    self.append_cancelled_tool_results(
+                                        &calls,
+                                        index,
+                                        &mut step_events,
+                                        &turn,
+                                    )?;
                                     return Err(AgentError::Cancelled);
                                 }
                                 Err(error) => ToolOutcome::error(error.to_string()),
@@ -880,6 +911,10 @@ impl Agent {
                     }
                     Err(AgentError::Denied(reason)) => {
                         ToolOutcome::error(format!("denied: {reason}"))
+                    }
+                    Err(AgentError::Cancelled) => {
+                        self.append_cancelled_tool_results(&calls, index, &mut step_events, &turn)?;
+                        return Err(AgentError::Cancelled);
                     }
                     Err(error) => {
                         self.append_batch(std::mem::take(&mut step_events))?;
@@ -897,7 +932,7 @@ impl Agent {
                     content: outcome.content.clone(),
                     is_error: outcome.is_error,
                 });
-                observer.on_tool_end(&call, &outcome).await;
+                observer.on_tool_end(call, &outcome).await;
             }
             self.append_batch(step_events)?;
         }
@@ -941,6 +976,38 @@ impl Agent {
         ])
     }
 
+    /// A cancelled turn must not leave an assistant `tool_use` without a
+    /// matching `tool_result`: strict OpenAI-compatible providers reject the
+    /// next request.  Fill every call from `from` onward with a synthetic
+    /// cancellation result, then close the turn.
+    fn append_cancelled_tool_results(
+        &mut self,
+        calls: &[ToolCallInfo],
+        from: usize,
+        step_events: &mut Vec<SessionEvent>,
+        turn: &TurnId,
+    ) -> Result<(), AgentError> {
+        for call in &calls[from..] {
+            step_events.push(SessionEvent::ToolResult {
+                seq: self.session.next_seq() + step_events.len() as u64,
+                at: now_rfc3339(),
+                turn: turn.clone(),
+                tool_call_id: call.id.clone(),
+                name: call.name.clone(),
+                content: "turn cancelled before a tool result".into(),
+                is_error: true,
+            });
+        }
+        step_events.push(SessionEvent::TurnEnd {
+            seq: self.session.next_seq() + step_events.len() as u64,
+            at: now_rfc3339(),
+            turn: turn.clone(),
+            reason: TurnEndReason::Cancelled,
+        });
+        self.append_batch(std::mem::take(step_events))?;
+        Ok(())
+    }
+
     fn end_turn(&mut self, turn: &TurnId, reason: TurnEndReason) -> Result<(), AgentError> {
         self.append(SessionEvent::TurnEnd {
             seq: self.session.next_seq(),
@@ -963,6 +1030,14 @@ fn tool_calls_of(content: &[ContentBlock]) -> Vec<ToolCallInfo> {
             _ => None,
         })
         .collect()
+}
+
+#[cfg(test)]
+impl ApprovalPolicy {
+    /// Test shim: approvals in these tests are not cancellable.
+    pub(crate) async fn check_test(&self, tool: &str, input: &Value) -> Result<(), AgentError> {
+        self.check(tool, input, &CancellationToken::new()).await
+    }
 }
 
 #[cfg(test)]
@@ -1048,6 +1123,189 @@ mod tests {
             reviewer: None,
             review_audit: None,
         }
+    }
+
+    /// The pre-kernel policy, kept verbatim so the extraction into
+    /// `dshr-kernels` is checked over every enum/boolean/input combination.
+    fn reference_decide(policy: &ApprovalPolicy, tool: &str, input: &Value) -> Decision {
+        if policy.access == Some(PermissionMode::ReadOnly)
+            && !matches!(
+                tool,
+                "read" | "glob" | "grep" | "todo" | "present" | "ask_user"
+            )
+        {
+            return Decision::Deny(format!("read-only access does not allow {tool} tools"));
+        }
+        if let Some(preset) = policy.preset
+            && !preset.allows(tool)
+        {
+            return Decision::Deny(format!(
+                "{} mode does not allow {} tools",
+                preset.label(),
+                tool
+            ));
+        }
+        match tool {
+            "read" => {
+                let Some(path) = input["path"].as_str() else {
+                    return Decision::Deny("path is required".into());
+                };
+                if policy.inside_workspace(path) {
+                    Decision::Allow
+                } else {
+                    Decision::Ask("path is outside the workspace".into())
+                }
+            }
+            "glob" | "grep" => match input["path"].as_str() {
+                Some(path) if !policy.inside_workspace(path) => {
+                    Decision::Ask("search path is outside the workspace".into())
+                }
+                _ => Decision::Allow,
+            },
+            "todo" | "present" | "ask_user" => Decision::Allow,
+            "apply_patch" => {
+                if policy.mode == PermissionMode::ReadOnly {
+                    Decision::Ask("file modifications are disabled".into())
+                } else {
+                    Decision::Allow
+                }
+            }
+            "write" | "edit" => {
+                let Some(path) = input["path"].as_str() else {
+                    return Decision::Deny("path is required".into());
+                };
+                let path = normalize(&resolve_path(&policy.workspace, path));
+                if policy.mode == PermissionMode::ReadOnly {
+                    return Decision::Ask("file modifications are disabled".into());
+                }
+                if path.starts_with(&policy.workspace) {
+                    Decision::Allow
+                } else {
+                    Decision::Ask("path is outside the workspace".into())
+                }
+            }
+            "bash" => {
+                if policy.mode == PermissionMode::DangerFull {
+                    Decision::Allow
+                } else {
+                    Decision::Ask("shell commands require approval".into())
+                }
+            }
+            "subagent" | "workflow" | "team" | "schedule"
+                if policy.preset == Some(TurnPreset::Orchestration) =>
+            {
+                Decision::Allow
+            }
+            _ => Decision::Ask("unknown tool".into()),
+        }
+    }
+
+    /// The kernel must be observationally identical to the policy it replaced:
+    /// same verdict and same user-facing reason for every finite input class.
+    #[test]
+    fn kernel_matches_the_original_policy_matrix() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let modes = [
+            PermissionMode::ReadOnly,
+            PermissionMode::WorkspaceWrite,
+            PermissionMode::DangerFull,
+            PermissionMode::AutoReview,
+        ];
+        let accesses = [
+            None,
+            Some(PermissionMode::ReadOnly),
+            Some(PermissionMode::WorkspaceWrite),
+            Some(PermissionMode::DangerFull),
+            Some(PermissionMode::AutoReview),
+        ];
+        let presets = [
+            None,
+            Some(TurnPreset::Plan),
+            Some(TurnPreset::Coding),
+            Some(TurnPreset::Question),
+            Some(TurnPreset::Orchestration),
+        ];
+        let tools = [
+            "read",
+            "glob",
+            "grep",
+            "todo",
+            "present",
+            "ask_user",
+            "apply_patch",
+            "write",
+            "edit",
+            "bash",
+            "subagent",
+            "workflow",
+            "team",
+            "schedule",
+            "unknown",
+            "Bash",
+            "",
+        ];
+        let inputs = [
+            json!({}),
+            json!({"path": "a.txt"}),
+            json!({"path": "../escape.txt"}),
+            json!({"path": 7}),
+        ];
+        for mode in modes {
+            for access in accesses {
+                for preset in presets {
+                    let policy = ApprovalPolicy {
+                        mode,
+                        workspace: dir.path().to_path_buf(),
+                        approver: Arc::new(DenyApprover),
+                        preset,
+                        access,
+                        reviewer: None,
+                        review_audit: None,
+                    };
+                    for tool in tools {
+                        for input in &inputs {
+                            assert_eq!(
+                                policy.decide(tool, input),
+                                reference_decide(&policy, tool, input),
+                                "mode={mode:?} access={access:?} preset={preset:?} \
+                                 tool={tool:?} input={input}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The pre-kernel write/edit branch compared the normalized candidate
+    /// against the *raw* workspace while read compared normalized vs
+    /// normalized.  Keep that difference for non-normalized workspaces.
+    #[test]
+    fn a_non_normalized_workspace_keeps_write_asking() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let raw = dir.path().join("nested").join("..");
+        let policy = ApprovalPolicy {
+            mode: PermissionMode::WorkspaceWrite,
+            workspace: raw,
+            approver: Arc::new(DenyApprover),
+            preset: None,
+            access: None,
+            reviewer: None,
+            review_audit: None,
+        };
+        let input = json!({"path": "a.txt"});
+        assert_eq!(
+            policy.decide("write", &input),
+            reference_decide(&policy, "write", &input)
+        );
+        assert!(
+            matches!(policy.decide("write", &input), Decision::Ask(_)),
+            "write must keep asking for a non-normalized workspace"
+        );
+        assert!(
+            matches!(policy.decide("read", &input), Decision::Allow),
+            "read keeps the normalized-workspace comparison"
+        );
     }
 
     #[tokio::test]
@@ -1227,7 +1485,7 @@ mod tests {
         ] {
             let policy = policy(&dir, mode, Arc::new(DenyApprover));
             policy
-                .check("read", &json!({"path": "a.txt"}))
+                .check_test("read", &json!({"path": "a.txt"}))
                 .await
                 .expect("read");
         }
@@ -1238,7 +1496,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let policy = policy(&dir, PermissionMode::ReadOnly, Arc::new(DenyApprover));
         let error = policy
-            .check("read", &json!({"path": "/etc/hosts"}))
+            .check_test("read", &json!({"path": "/etc/hosts"}))
             .await
             .expect_err("outside read");
         assert!(matches!(error, AgentError::Denied(_)));
@@ -1250,7 +1508,7 @@ mod tests {
         let policy = policy(&dir, PermissionMode::ReadOnly, Arc::new(DenyApprover));
         for tool in ["glob", "grep", "todo", "present"] {
             policy
-                .check(tool, &json!({"pattern": "x", "items": [], "paths": ["a"]}))
+                .check_test(tool, &json!({"pattern": "x", "items": [], "paths": ["a"]}))
                 .await
                 .expect(tool);
         }
@@ -1261,7 +1519,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let policy = policy(&dir, PermissionMode::WorkspaceWrite, Arc::new(DenyApprover));
         policy
-            .check("write", &json!({"path": "src/main.rs", "content": "x"}))
+            .check_test("write", &json!({"path": "src/main.rs", "content": "x"}))
             .await
             .expect("write");
     }
@@ -1271,7 +1529,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let policy = policy(&dir, PermissionMode::WorkspaceWrite, Arc::new(DenyApprover));
         let error = policy
-            .check(
+            .check_test(
                 "write",
                 &json!({"path": "/tmp/outside.txt", "content": "x"}),
             )
@@ -1285,7 +1543,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let policy = policy(&dir, PermissionMode::WorkspaceWrite, Arc::new(AutoApprover));
         policy
-            .check(
+            .check_test(
                 "write",
                 &json!({"path": "/tmp/outside.txt", "content": "x"}),
             )
@@ -1298,7 +1556,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let policy = policy(&dir, PermissionMode::ReadOnly, Arc::new(DenyApprover));
         let error = policy
-            .check(
+            .check_test(
                 "edit",
                 &json!({"path": "a.txt", "old_string": "a", "new_string": "b"}),
             )
@@ -1313,7 +1571,7 @@ mod tests {
         for mode in [PermissionMode::ReadOnly, PermissionMode::WorkspaceWrite] {
             let policy = policy(&dir, mode, Arc::new(DenyApprover));
             let error = policy
-                .check("bash", &json!({"command": "echo hi"}))
+                .check_test("bash", &json!({"command": "echo hi"}))
                 .await
                 .expect_err("bash");
             assert!(matches!(error, AgentError::Denied(_)));
@@ -1325,7 +1583,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let policy = policy(&dir, PermissionMode::DangerFull, Arc::new(DenyApprover));
         policy
-            .check("bash", &json!({"command": "echo hi"}))
+            .check_test("bash", &json!({"command": "echo hi"}))
             .await
             .expect("bash");
     }
@@ -1340,7 +1598,7 @@ mod tests {
         ] {
             let policy = policy(&dir, mode, Arc::new(DenyApprover));
             policy
-                .check("ask_user", &json!({"question": "Color?"}))
+                .check_test("ask_user", &json!({"question": "Color?"}))
                 .await
                 .expect("ask_user");
         }
@@ -1351,7 +1609,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let read_only = policy(&dir, PermissionMode::ReadOnly, Arc::new(DenyApprover));
         let error = read_only
-            .check(
+            .check_test(
                 "apply_patch",
                 &json!({"patch": "*** Begin Patch\n*** End Patch"}),
             )
@@ -1360,7 +1618,7 @@ mod tests {
         assert!(matches!(error, AgentError::Denied(_)));
         let workspace_write = policy(&dir, PermissionMode::WorkspaceWrite, Arc::new(DenyApprover));
         workspace_write
-            .check(
+            .check_test(
                 "apply_patch",
                 &json!({"patch": "*** Begin Patch\n*** End Patch"}),
             )
@@ -1373,7 +1631,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let policy = policy(&dir, PermissionMode::DangerFull, Arc::new(DenyApprover));
         let error = policy
-            .check("unknown", &json!({}))
+            .check_test("unknown", &json!({}))
             .await
             .expect_err("unknown");
         assert!(matches!(error, AgentError::Denied(_)));
@@ -1384,7 +1642,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let policy = policy(&dir, PermissionMode::WorkspaceWrite, Arc::new(DenyApprover));
         let error = policy
-            .check("write", &json!({"path": "../escape.txt", "content": "x"}))
+            .check_test("write", &json!({"path": "../escape.txt", "content": "x"}))
             .await
             .expect_err("escape");
         assert!(matches!(error, AgentError::Denied(_)));
@@ -1394,7 +1652,10 @@ mod tests {
     async fn missing_path_is_rejected() {
         let dir = tempfile::tempdir().expect("tempdir");
         let policy = policy(&dir, PermissionMode::DangerFull, Arc::new(DenyApprover));
-        let error = policy.check("write", &json!({})).await.expect_err("path");
+        let error = policy
+            .check_test("write", &json!({}))
+            .await
+            .expect_err("path");
         assert!(matches!(error, AgentError::Denied(_)));
     }
 
@@ -1403,7 +1664,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let policy = policy(&dir, PermissionMode::WorkspaceWrite, Arc::new(DenyApprover));
         let error = policy
-            .check("bash", &json!({"command": "echo hi"}))
+            .check_test("bash", &json!({"command": "echo hi"}))
             .await
             .expect_err("denied");
         let AgentError::Denied(reason) = error else {
@@ -1466,6 +1727,208 @@ mod tests {
             }
         )));
     }
+    struct BlockingApprover {
+        started: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl Approver for BlockingApprover {
+        async fn approve(&self, _request: ApprovalRequest) -> bool {
+            self.started.notify_one();
+            std::future::pending::<bool>().await
+        }
+    }
+
+    /// AGT-08: cancelling while an approval is pending must release the turn
+    /// instead of waiting for the UI forever (TLA `ApprovalGate!Cancel`).
+    #[tokio::test]
+    async fn cancellation_clears_a_pending_approval() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let started = Arc::new(tokio::sync::Notify::new());
+        let policy = ApprovalPolicy {
+            mode: PermissionMode::WorkspaceWrite,
+            workspace: dir.path().to_path_buf(),
+            approver: Arc::new(BlockingApprover {
+                started: Arc::clone(&started),
+            }),
+            preset: None,
+            access: None,
+            reviewer: None,
+            review_audit: None,
+        };
+        let mut agent = agent(
+            &dir,
+            vec![tool_response("bash", json!({"command": "echo hi"}))],
+            policy,
+            2,
+        );
+        let cancel = CancellationToken::new();
+        let mut turn = Box::pin(agent.run_turn("run", cancel.clone(), &NullObserver));
+        tokio::select! {
+            _ = started.notified() => {}
+            result = &mut turn => panic!("turn finished before the approval was requested: {result:?}"),
+        }
+        cancel.cancel();
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), &mut turn)
+            .await
+            .expect("cancellation must unblock the pending approval");
+        assert!(matches!(result, Err(AgentError::Cancelled)), "{result:?}");
+        drop(turn);
+        let results: Vec<_> = agent
+            .session()
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                SessionEvent::ToolResult {
+                    content, is_error, ..
+                } => Some((content.clone(), *is_error)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            results.len(),
+            1,
+            "one synthetic result keeps tool_use paired"
+        );
+        assert!(results[0].1, "the synthetic result must be an error");
+        assert!(
+            results[0].0.contains("cancelled"),
+            "unexpected result: {}",
+            results[0].0
+        );
+        assert!(agent.session().events.iter().any(|event| matches!(
+            event,
+            SessionEvent::TurnEnd {
+                reason: TurnEndReason::Cancelled,
+                ..
+            }
+        )));
+        // The journal must still derive a valid assistant-tool_use →
+        // user-tool_result pair; strict OpenAI-compatible providers reject a
+        // dangling tool_use on the next turn.
+        let messages = agent.session().derive_messages();
+        assert!(
+            messages
+                .iter()
+                .flat_map(|message| &message.content)
+                .any(|block| matches!(
+                    block,
+                    ContentBlock::ToolResult { content, is_error: true, .. }
+                        if content.contains("cancelled")
+                ))
+        );
+    }
+
+    struct CancelThenApprove {
+        token: CancellationToken,
+    }
+
+    #[async_trait]
+    impl Approver for CancelThenApprove {
+        async fn approve(&self, _request: ApprovalRequest) -> bool {
+            self.token.cancel();
+            true
+        }
+    }
+
+    /// A ready approval must not outrun a simultaneous cancel: the token
+    /// checks around `on_tool_start` and before `tools.execute` are the last
+    /// line of defence.
+    #[tokio::test]
+    async fn cancellation_wins_a_race_with_a_ready_approval() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cancel = CancellationToken::new();
+        let policy = ApprovalPolicy {
+            mode: PermissionMode::WorkspaceWrite,
+            workspace: dir.path().to_path_buf(),
+            approver: Arc::new(CancelThenApprove {
+                token: cancel.clone(),
+            }),
+            preset: None,
+            access: None,
+            reviewer: None,
+            review_audit: None,
+        };
+        let mut agent = agent(
+            &dir,
+            vec![tool_response("bash", json!({"command": "touch raced.txt"}))],
+            policy,
+            2,
+        );
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            agent.run_turn("write", cancel, &NullObserver),
+        )
+        .await
+        .expect("cancel must break the approval race");
+        assert!(matches!(result, Err(AgentError::Cancelled)), "{result:?}");
+        assert!(
+            !dir.path().join("raced.txt").exists(),
+            "the tool must not execute after cancellation"
+        );
+        assert!(agent.session().events.iter().any(|event| matches!(
+            event,
+            SessionEvent::ToolResult { is_error: true, content, .. }
+                if content.contains("cancelled")
+        )));
+    }
+
+    struct PendingQuestion {
+        started: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl AgentObserver for PendingQuestion {
+        async fn on_question(&self, _question: &str, _options: &[String]) -> Option<String> {
+            self.started.notify_one();
+            std::future::pending().await
+        }
+    }
+
+    /// `ask_user` is an observer await like approval: cancellation must not
+    /// leave the turn blocked on a question slot.
+    #[tokio::test]
+    async fn cancellation_clears_a_pending_question() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let started = Arc::new(tokio::sync::Notify::new());
+        let observer = PendingQuestion {
+            started: Arc::clone(&started),
+        };
+        let mut agent = agent(
+            &dir,
+            vec![tool_response(
+                "ask_user",
+                json!({"question": "Which one?", "options": ["a", "b"]}),
+            )],
+            policy(&dir, PermissionMode::DangerFull, Arc::new(AutoApprover)),
+            2,
+        );
+        let cancel = CancellationToken::new();
+        let mut turn = Box::pin(agent.run_turn("ask", cancel.clone(), &observer));
+        tokio::select! {
+            _ = started.notified() => {}
+            result = &mut turn => panic!("turn finished before the question: {result:?}"),
+        }
+        cancel.cancel();
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), &mut turn)
+            .await
+            .expect("cancellation must unblock the pending question");
+        assert!(matches!(result, Err(AgentError::Cancelled)), "{result:?}");
+        drop(turn);
+        assert!(agent.session().events.iter().any(|event| matches!(
+            event,
+            SessionEvent::ToolResult { is_error: true, content, .. }
+                if content.contains("cancelled")
+        )));
+        assert!(agent.session().events.iter().any(|event| matches!(
+            event,
+            SessionEvent::TurnEnd {
+                reason: TurnEndReason::Cancelled,
+                ..
+            }
+        )));
+    }
+
     #[test]
     fn budget_saturates_and_refuses() {
         let budget = Budget::new(10);
@@ -1556,19 +2019,19 @@ mod tests {
         };
         assert!(
             policy
-                .check("read", &serde_json::json!({"path": "README.md"}))
+                .check_test("read", &serde_json::json!({"path": "README.md"}))
                 .await
                 .is_ok()
         );
         assert!(matches!(
             policy
-                .check("write", &serde_json::json!({"path": "x", "content": "y"}))
+                .check_test("write", &serde_json::json!({"path": "x", "content": "y"}))
                 .await,
             Err(AgentError::Denied(_))
         ));
         assert!(matches!(
             policy
-                .check("bash", &serde_json::json!({"command": "ls"}))
+                .check_test("bash", &serde_json::json!({"command": "ls"}))
                 .await,
             Err(AgentError::Denied(_))
         ));
@@ -1587,19 +2050,19 @@ mod tests {
         };
         assert!(
             policy
-                .check("read", &serde_json::json!({"path": "x"}))
+                .check_test("read", &serde_json::json!({"path": "x"}))
                 .await
                 .is_ok()
         );
         assert!(matches!(
             policy
-                .check("edit", &serde_json::json!({"path": "x"}))
+                .check_test("edit", &serde_json::json!({"path": "x"}))
                 .await,
             Err(AgentError::Denied(_))
         ));
         assert!(matches!(
             policy
-                .check("bash", &serde_json::json!({"command": "ls"}))
+                .check_test("bash", &serde_json::json!({"command": "ls"}))
                 .await,
             Err(AgentError::Denied(_))
         ));
@@ -1609,6 +2072,7 @@ mod tests {
 #[cfg(test)]
 mod auto_review_tests {
     use super::*;
+
     use std::sync::Mutex;
 
     struct FixedReviewer {
@@ -1666,7 +2130,7 @@ mod auto_review_tests {
         );
         assert!(
             policy
-                .check("bash", &serde_json::json!({"command": "echo hi"}))
+                .check_test("bash", &serde_json::json!({"command": "echo hi"}))
                 .await
                 .is_ok()
         );
@@ -1686,7 +2150,7 @@ mod auto_review_tests {
             Arc::clone(&audit),
         );
         let error = policy
-            .check("bash", &serde_json::json!({"command": "rm -rf /"}))
+            .check_test("bash", &serde_json::json!({"command": "rm -rf /"}))
             .await
             .expect_err("denied");
         assert!(error.to_string().contains("destructive command"), "{error}");
@@ -1707,7 +2171,7 @@ mod auto_review_tests {
         );
         assert!(
             policy
-                .check("read", &serde_json::json!({"path": "x"}))
+                .check_test("read", &serde_json::json!({"path": "x"}))
                 .await
                 .is_ok()
         );

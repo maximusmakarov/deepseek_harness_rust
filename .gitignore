@@ -26,3 +26,7 @@ __pycache__/
 
 # TLC state directories
 formal/states/
+
+# Anneal generated evidence
+/formal/anneal/receipt.json
+/formal/anneal/artifacts/

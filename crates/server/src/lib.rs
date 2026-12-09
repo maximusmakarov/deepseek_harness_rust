@@ -568,20 +568,49 @@ struct HttpApprover {
     counter: Arc<AtomicU64>,
 }
 
+/// RAII slot for one pending HTTP approval.  The agent may drop the approval
+/// future when the turn is cancelled; the normal removal after `answer.await`
+/// then never runs, so the slot removes itself on drop (falling back to a
+/// spawned cleanup if the async mutex is held elsewhere).
+struct ApprovalSlot {
+    approvals: Arc<Mutex<HashMap<String, oneshot::Sender<bool>>>>,
+    id: String,
+}
+
+impl Drop for ApprovalSlot {
+    fn drop(&mut self) {
+        if let Ok(mut approvals) = self.approvals.try_lock() {
+            approvals.remove(&self.id);
+            return;
+        }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let approvals = Arc::clone(&self.approvals);
+            let id = self.id.clone();
+            handle.spawn(async move {
+                approvals.lock().await.remove(&id);
+            });
+        }
+    }
+}
+
 #[async_trait]
 impl Approver for HttpApprover {
     async fn approve(&self, request: ApprovalRequest) -> bool {
         let id = format!("appr_{}", self.counter.fetch_add(1, Ordering::SeqCst));
         let (respond, answer) = oneshot::channel();
+        let slot = ApprovalSlot {
+            approvals: Arc::clone(&self.approvals),
+            id: id.clone(),
+        };
         self.approvals.lock().await.insert(id.clone(), respond);
         let _ = self.tx.send(ServerEvent::Approval {
-            id: id.clone(),
+            id,
             tool: request.tool,
             summary: request.summary,
             reason: request.reason,
         });
         let approved = answer.await.unwrap_or(false);
-        self.approvals.lock().await.remove(&id);
+        drop(slot);
         approved
     }
 }
@@ -4743,6 +4772,29 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Response {
     .into_response()
 }
 
+/// Cancelling a turn clears every pending approval (TLA
+/// `ApprovalGate!Cancel`): deny the waiters so an approver that is still
+/// awaiting a decision fails closed, and drop the senders so a late UI click
+/// cannot approve a turn that is already over.
+async fn deny_pending_approvals(runtime: &Runtime) -> usize {
+    let mut approvals = runtime.approvals.lock().await;
+    let count = approvals.len();
+    for (_, sender) in approvals.drain() {
+        let _ = sender.send(false);
+    }
+    count
+}
+
+/// Cancellation drops every pending question waiter.  The observer future is
+/// dropped by the agent's `select!`; dropping the sender also releases a
+/// `HttpPrompt::ask` that is still inside its 300 s timeout.
+async fn clear_pending_questions(runtime: &Runtime) -> usize {
+    let mut questions = runtime.questions.lock().await;
+    let count = questions.len();
+    questions.clear();
+    count
+}
+
 async fn cancel_turn(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -4760,6 +4812,10 @@ async fn cancel_turn(
             None => false,
         }
     };
+    if cancelled {
+        deny_pending_approvals(&runtime).await;
+        clear_pending_questions(&runtime).await;
+    }
     Ok(Json(json!({"cancelled": cancelled})))
 }
 
@@ -4778,11 +4834,12 @@ async fn resolve_approval(
     let runtime = state.runtime(&id).await;
     let sender = runtime.approvals.lock().await.remove(&approval_id);
     match sender {
-        Some(sender) => {
+        Some(sender) if !sender.is_closed() => {
             let _ = sender.send(body.approved);
             Ok(Json(json!({"resolved": approval_id})))
         }
-        None => Err(StatusCode::NOT_FOUND),
+        // A cancelled turn drops the receiver; the slot is gone, not resolved.
+        _ => Err(StatusCode::NOT_FOUND),
     }
 }
 
@@ -5152,6 +5209,64 @@ mod tests {
             axum::http::HeaderValue::from_static("javascript"),
         );
         assert_eq!(request_origin(&headers), "http://127.0.0.1:8080");
+    }
+
+    #[tokio::test]
+    async fn cancel_clears_every_pending_question() {
+        let runtime = Runtime::new();
+        let (sender, receiver) = oneshot::channel::<String>();
+        runtime
+            .questions
+            .lock()
+            .await
+            .insert("question_1".into(), sender);
+        assert_eq!(clear_pending_questions(&runtime).await, 1);
+        assert!(receiver.await.is_err());
+        assert!(runtime.questions.lock().await.is_empty());
+    }
+
+    /// A cancelled turn drops the approval future before the normal removal;
+    /// the RAII slot must still clean the map (no stale approve-able id).
+    #[tokio::test]
+    async fn dropping_a_pending_http_approval_removes_its_slot() {
+        let runtime = Runtime::new();
+        let approver = HttpApprover {
+            tx: runtime.tx.clone(),
+            approvals: Arc::clone(&runtime.approvals),
+            counter: Arc::clone(&runtime.approval_counter),
+        };
+        let mut approval = Box::pin(approver.approve(ApprovalRequest {
+            tool: "bash".into(),
+            summary: "echo hi".into(),
+            input: json!({"command": "echo hi"}),
+            reason: "test".into(),
+        }));
+        tokio::select! {
+            _ = &mut approval => panic!("approval completed without a decision"),
+            _ = tokio::task::yield_now() => {}
+        }
+        assert!(!runtime.approvals.lock().await.is_empty());
+        drop(approval);
+        tokio::task::yield_now().await;
+        assert!(runtime.approvals.lock().await.is_empty());
+    }
+
+    /// AGT-08: a cancel request must resolve every waiter, so the HTTP
+    /// approver cannot leave the turn blocked on a UI that already cancelled.
+    #[tokio::test]
+    async fn cancel_denies_every_pending_approval() {
+        let runtime = Runtime::new();
+        let (first_tx, first_rx) = oneshot::channel();
+        let (second_tx, second_rx) = oneshot::channel();
+        {
+            let mut approvals = runtime.approvals.lock().await;
+            approvals.insert("appr_1".into(), first_tx);
+            approvals.insert("appr_2".into(), second_tx);
+        }
+        assert_eq!(deny_pending_approvals(&runtime).await, 2);
+        assert_eq!(first_rx.await, Ok(false));
+        assert_eq!(second_rx.await, Ok(false));
+        assert!(runtime.approvals.lock().await.is_empty());
     }
 }
 
