@@ -952,6 +952,7 @@ fn tr_for(lang: &str, text: &'static str) -> &'static str {
         "About dshr" => "О dshr",
         "Developer tools" => "Инструменты разработчика",
         "Open config folder" => "Открыть папку конфигурации",
+        "Open project folder…" => "Открыть папку проекта…",
         "Export diagnostics…" => "Экспорт диагностики…",
         "Install CLI command…" => "Установить команду CLI…",
         "Restart in safe mode" => "Перезапуск в безопасном режиме",
@@ -987,6 +988,13 @@ fn build_tray(
     let new_profile =
         MenuItem::with_id(app, "new-profile", tr("New profile…"), true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", tr("Settings…"), true, None::<&str>)?;
+    let project_folder = MenuItem::with_id(
+        app,
+        "project-folder",
+        tr("Open project folder…"),
+        true,
+        None::<&str>,
+    )?;
     let about = MenuItem::with_id(app, "about", tr("About dshr"), true, None::<&str>)?;
     let devtools = MenuItem::with_id(app, "devtools", tr("Developer tools"), true, None::<&str>)?;
     let config_folder = MenuItem::with_id(
@@ -1166,6 +1174,7 @@ fn build_tray(
             &browser,
             &terminal,
             &install_cli,
+            &project_folder,
             &settings_item,
             &about,
             &devtools,
@@ -1242,6 +1251,15 @@ fn build_tray(
                 }
             }
             "config-folder" => open_reveal(&home_dir()),
+            "project-folder" => {
+                if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                    let home = home_dir();
+                    if save_desktop_folder(&home, Some(&folder)).is_ok() {
+                        stop_server(app);
+                        app.restart();
+                    }
+                }
+            }
             "safe-restart" => {
                 let home = home_dir();
                 let _ = std::fs::write(home.join("desktop-safe-mode"), "1\n");

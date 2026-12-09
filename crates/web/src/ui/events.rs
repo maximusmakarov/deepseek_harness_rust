@@ -284,6 +284,17 @@ pub(crate) fn connect_events(
                         items.push(node);
                     }
                 });
+                if text.is_empty() {
+                    nodes.update(|items| {
+                        let turn = current_turn(items);
+                        let seq = items.len();
+                        let mut node = ChatNode::placeholder(seq);
+                        node.turn = turn;
+                        node.key = format!("{turn}:{seq}");
+                        node.text = "Turn finished without a text answer.".into();
+                        items.push(node);
+                    });
+                }
             }
             "cancelled" => {
                 streaming.set(false);
@@ -304,6 +315,16 @@ pub(crate) fn connect_events(
                     if let Some(last) = items.last_mut() {
                         last.status = "interrupted".into();
                     }
+                    // A failed turn still needs a visible terminal message;
+                    // otherwise the last thing on screen is a tool card.
+                    let turn = current_turn(items);
+                    let seq = items.len();
+                    let mut node = ChatNode::placeholder(seq);
+                    node.turn = turn;
+                    node.key = format!("{turn}:{seq}");
+                    node.text = format!("Turn failed: {message}");
+                    node.status = "error".into();
+                    items.push(node);
                 });
             }
             _ => {}

@@ -4433,3 +4433,27 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   `bash` висел на approval, `PUT access=danger_full` отпустил его, turn
   завершился (assistant + usage). Workspace tests, clippy/fmt, web 65,
   web-e2e 104/104; desktop bundle пересобран.
+
+## Раунд 253 — компактные tool-карточки, терминальный ответ, сессия в папке
+
+- Tool-карточки стали `<details>`: заголовок (имя, статус) — `summary`,
+  технический diff/output — в сворачиваемой части, output `max-height: 300px`
+  со скроллом. При выполнении и после него карточки закрыты, раскрываются
+  кликом; несколько bash-вызовов больше не занимают экран.
+- У turn'а всегда есть видимый финал: `error` добавляет assistant-узел
+  `Turn failed: <message>` (а не только статус), а `done` без текста —
+  `Turn finished without a text answer.` Это делает MaxSteps/сбой явными.
+- `--max-steps` для `serve` поднят с 8 до 24: вопросы по проекту с чтением
+  нескольких файлов больше не упираются в лимит до ответа.
+- Сессии привязаны к папке: `start_turn` берёт `session.header.cwd` (если
+  абсолютный и существует) для policy и bash-sandbox; при другом workspace
+  создаётся sandbox с этим cwd. Desktop: трей **Open project folder…**
+  (нативный `rfd`-диалог) сохраняет `<home>/desktop-folder` и перезапускает
+  сервер; drag&drop папки работал и раньше. Старые сессии при открытии
+  выполняются в своей папке.
+- Проверки: live-сессия с cwd `/private/tmp/desk-fresh-ws` при сервере,
+  запущенном из `DeepSeekHarnessRust`, `bash pwd` вернул `/tmp/desk-fresh-ws`;
+  `a_session_runs_in_its_recorded_folder`; web 65, e2e 104/104, workspace
+  tests/clippy/fmt; desktop tests и `--check` (бандл пересобран).
+- Граница: браузерная (не desktop) оболочка не умеет выбирать папку; новые
+  сессии там используют workspace сервера, пока не появится API `cwd`.

@@ -142,27 +142,29 @@ fn ToolCallCard(call: ToolCallView, occurrence: String) -> impl IntoView {
     let result = call.result.clone();
     let call_id = call.id.clone();
     view! {
-        <div class="tool-card" data-call=call_id data-status=status>
-            <div class="tool-head">
+        <details class="tool-card" data-call=call_id data-status=status>
+            <summary class="tool-head" title="Show tool details">
                 <strong>{name}</strong>
                 <span class="tool-status">{status}</span>
+            </summary>
+            <div class="tool-body">
+                {(!summary_lines.is_empty()).then(|| view! {
+                    <pre class="tool-diff">
+                        {summary_lines.into_iter().map(|(line, class)| view! {
+                            <span class=class>{line}</span>
+                        }).collect_view()}
+                    </pre>
+                })}
+                {(!result.is_empty()).then(|| view! { <pre class="tool-output">{result.clone()}</pre> })}
+                <SlotRegion
+                    region="tool.card"
+                    occurrence=occurrence
+                    context=context
+                    owner_props=owner
+                    entry_key=call_name
+                />
             </div>
-            {(!summary_lines.is_empty()).then(|| view! {
-                <pre class="tool-diff">
-                    {summary_lines.into_iter().map(|(line, class)| view! {
-                        <span class=class>{line}</span>
-                    }).collect_view()}
-                </pre>
-            })}
-            {(!result.is_empty()).then(|| view! { <pre class="tool-output">{result.clone()}</pre> })}
-            <SlotRegion
-                region="tool.card"
-                occurrence=occurrence
-                context=context
-                owner_props=owner
-                entry_key=call_name
-            />
-        </div>
+        </details>
     }
 }
 

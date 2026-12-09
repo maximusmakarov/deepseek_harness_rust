@@ -4167,14 +4167,42 @@ struct TurnRequest {
 /// A full-access turn needs a bash tool whose sandbox is actually DangerFull;
 /// the server-wide registry was built for the startup mode. Other tools keep
 /// working through the policy's mode.
-fn tools_for_access(state: &AppState, access: Option<PermissionMode>) -> Arc<ToolRegistry> {
-    if access != Some(PermissionMode::DangerFull) {
+fn session_workspace(
+    session: &dshr_session::Session,
+    fallback: &std::path::Path,
+) -> std::path::PathBuf {
+    let recorded = std::path::PathBuf::from(session.header.cwd.trim());
+    if recorded.is_absolute() && recorded.is_dir() {
+        recorded
+    } else {
+        fallback.to_path_buf()
+    }
+}
+
+fn tools_for_access(
+    state: &AppState,
+    access: Option<PermissionMode>,
+    workspace: &std::path::Path,
+) -> Arc<ToolRegistry> {
+    // Sessions opened from another project need a bash sandbox rooted in that
+    // project; the startup registry is rooted in state.config.workspace.
+    let different_workspace = workspace != state.config.workspace;
+    if !different_workspace && access != Some(PermissionMode::DangerFull) {
         return Arc::clone(&state.tools);
     }
+    let sandbox_mode = if access == Some(PermissionMode::DangerFull)
+        || state.config.mode == PermissionMode::DangerFull
+    {
+        SandboxMode::DangerFull
+    } else if state.config.mode == PermissionMode::ReadOnly {
+        SandboxMode::ReadOnly
+    } else {
+        SandboxMode::WorkspaceWrite
+    };
     let tools = state.tools.filtered(&[], &["bash".to_owned()]);
     let sandbox = Arc::new(Sandbox::platform(SandboxPolicy {
-        mode: SandboxMode::DangerFull,
-        workspace: state.config.workspace.clone(),
+        mode: sandbox_mode,
+        workspace: workspace.to_path_buf(),
         network: NetworkMode::Deny,
     }));
     tools.register(BashTool::new(Some(sandbox)));
@@ -4645,6 +4673,10 @@ async fn start_turn(
         .map(|value| validate_access(&state, value))
         .transpose()?;
     let session = state.store.open(&id).map_err(not_found)?;
+    // Sessions are bound to the folder they were created in. Opening an older
+    // session from another project must run its tools in that project, not in
+    // whatever folder the desktop/server was last started from.
+    let workspace = session_workspace(&session, &state.config.workspace);
     let runtime = state.runtime(&id).await;
     let stored_preset = (*runtime.preset.lock().await).or_else(|| {
         session
@@ -4768,7 +4800,7 @@ async fn start_turn(
     });
     let policy = ApprovalPolicy {
         mode,
-        workspace: state.config.workspace.clone(),
+        workspace: workspace.clone(),
         approver,
         preset,
         access,
@@ -4792,7 +4824,7 @@ async fn start_turn(
         compaction: Some(dshr_compaction::CompactionConfig::default()),
         budget: None,
     };
-    let base_tools = tools_for_access(&state, access);
+    let base_tools = tools_for_access(&state, access, &workspace);
     let mut tools = Arc::clone(&base_tools);
     if preset == Some(TurnPreset::Orchestration) {
         let child_policy = ApprovalPolicy {
@@ -5336,6 +5368,30 @@ mod tests {
             .expect("answer");
         assert_eq!(pending.await.expect("task"), Some("a.rs".to_owned()));
     }
+    #[test]
+    fn a_session_runs_in_its_recorded_folder() {
+        let fallback = std::path::PathBuf::from("/fallback");
+        let mut header = dshr_session::SessionHeader {
+            version: 1,
+            id: dshr_core::SessionId::new(),
+            created_at: "2026-12-09T00:00:00Z".into(),
+            provider: "deepseek".into(),
+            model: "deepseek-flash".into(),
+            cwd: "/tmp".into(),
+            title: None,
+            preset: None,
+            access: None,
+        };
+        let session = dshr_session::Session::empty(header.clone(), std::env::temp_dir());
+        assert_eq!(
+            session_workspace(&session, &fallback),
+            std::path::PathBuf::from("/tmp")
+        );
+        header.cwd = "/definitely/missing/folder".into();
+        let missing = dshr_session::Session::empty(header, std::env::temp_dir());
+        assert_eq!(session_workspace(&missing, &fallback), fallback);
+    }
+
     fn capability_state() -> AppState {
         let dir =
             std::env::temp_dir().join(format!("dshr-server-cap-{}", uuid::Uuid::new_v4().simple()));

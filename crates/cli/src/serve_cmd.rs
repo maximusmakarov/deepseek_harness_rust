@@ -49,7 +49,7 @@ pub struct ServeArgs {
     #[arg(long)]
     pub no_tools: bool,
 
-    #[arg(long, default_value_t = 8)]
+    #[arg(long, default_value_t = 24)]
     pub max_steps: usize,
 
     #[arg(long, default_value_t = 2048)]

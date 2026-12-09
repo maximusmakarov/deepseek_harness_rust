@@ -98,9 +98,12 @@ dialog:has(.plugin-frame) { max-width: 760px; width: 760px; }
 .reasoning { border-left: 2px solid var(--border); padding-left: 8px; margin: 4px 0; }
 .reasoning-text { white-space: pre-wrap; font-family: inherit; color: var(--muted); margin: 4px 0; }
 .tool-card { border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; margin: 4px 0; }
-.tool-head { display: flex; gap: 8px; align-items: center; }
+.tool-head { display: flex; gap: 8px; align-items: center; cursor: pointer; list-style: none; }
+.tool-head::-webkit-details-marker { display: none; }
+.tool-head::before { content: "▸"; color: var(--muted); font-size: 10px; }
+.tool-card[open] .tool-head::before { content: "▾"; }
 .tool-status { font-size: 12px; color: var(--muted); }
-.tool-output { max-height: 160px; overflow: auto; margin: 4px 0 0; }
+.tool-output { max-height: 300px; overflow: auto; margin: 4px 0 0; }
 .chat-image { max-width: 240px; border-radius: 8px; display: block; margin: 4px 0; }
 .turn-tail { display: flex; gap: 8px; align-items: center; margin: 4px 0 14px; }
 dialog.inspector { position: fixed; inset: 8vh auto auto 50%; transform: translateX(-50%); width: min(760px, 92vw); max-height: 76vh; overflow: auto; z-index: 45; background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }

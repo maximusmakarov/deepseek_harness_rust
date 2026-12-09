@@ -172,9 +172,28 @@
   align-items: center;
   gap: 8px;
   padding: 7px 10px;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
   background: var(--dsw-alias-bg-layer-2);
   font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.tool-head::-webkit-details-marker {
+  display: none;
+}
+
+.tool-card[open] .tool-head {
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+}
+
+.tool-head::before {
+  content: "▸";
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+}
+
+.tool-card[open] .tool-head::before {
+  content: "▾";
 }
 
 .tool-head strong {
@@ -224,7 +243,8 @@
 .tool-output {
   margin: 0;
   padding: 10px 12px;
-  overflow-x: auto;
+  max-height: 300px;
+  overflow: auto;
   border-top: 0.5px solid var(--dsw-alias-border-l3);
   color: var(--dsw-alias-label-secondary);
   font-family: var(--dsw-font-family-code);
