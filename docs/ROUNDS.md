@@ -1244,3 +1244,18 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: остаток `App` (сессии/дерево/палитра) и `models/view.rs` (1 656).
+
+## Раунд 309 — монолиты: дерево workspace вынесено из `App`
+
+- `crates/web/src/main.rs` 2 962 → **2 868**; новый
+  `crates/web/src/workspace_tree.rs` (**174**): `WorkspaceCtx` (9 сигналов) +
+  `load_tree_dir`/`load_tree_root`/`expand_tree`/`toggle_tree`/`adopt_workspace`/
+  `open_folder_modal`/`choose_workspace`/`select_workspace`.
+- `tree_rows` (Memo поверх `flatten_dirs`) остался в `App` — это производная
+  для рендера, а не действие; `new_session` передаётся в adopt/choose как
+  generic-параметр. Вызовы внутри модуля получают `ctx` (и `new_session` там,
+  где нужен).
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- Дальше: сессии (`open_session`/`new_session`/rename/delete), палитра; затем
+  `models/view.rs` (1 656) и `desktop/main()`.
