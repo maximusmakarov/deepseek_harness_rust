@@ -566,7 +566,7 @@ pub(crate) fn SlotFrame(
         String::new()
     };
     let base = format!(
-        "/v1/plugins/{plugin}/host?token={token}&theme={theme}&frame={frame}&mode=slot&slot={name}&id={id}&context={context}{owner_query}",
+        "/v1/plugins/{plugin}/host?token={token}&theme={theme}&frame={frame}&mode=slot&slot={name}&id={id}&context={context}{owner_query}&nav=1",
         plugin = encode(&entry.plugin),
         token = encode(&ui.token.get_untracked()),
         theme = encode(theme),
@@ -950,7 +950,7 @@ pub(crate) fn RegistryFrames(
                         "dark"
                     };
                     let base = format!(
-                        "/v1/plugins/{plugin}/host?token={token}&theme={theme}&frame={frame}&mode=registry",
+                        "/v1/plugins/{plugin}/host?token={token}&theme={theme}&frame={frame}&mode=registry&nav=1",
                         plugin = encode(&plugin),
                         token = encode(&ui.token.get_untracked()),
                         theme = encode(theme),

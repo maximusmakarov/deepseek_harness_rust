@@ -1586,3 +1586,23 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   верны. `mutating`-фиксов в этом раунде нет — только запись находок.
 - Отчёт не запускал тесты/сборки (по условиям ревью); `audit-unwraps --check` —
   production=0, test=1013.
+
+## Раунд 336 — P1 из внешнего ревью закрыты
+
+- **F1 (токен в кадре).** Сервер минтит короткоживущую capability (`nav=1`,
+  TTL 120 с, привязка к плагину) и отвечает 307 на URL без `token=`/`nav=`;
+  шелл помечает реальные iframe-навигации `nav=1` (`ui/slots.rs`), поэтому
+  плагин видит в `location.search` только `cap=`. Тест
+  `host_navigation_gets_a_token_free_capability` проверяет редирект, отсутствие
+  токена/`nav` и привязку capability к плагину.
+- **F2 (симлинк).** `approval::inside_workspace` резолвит реальный путь
+  (`canonicalize` через ближайшего существующего предка) и сравнивает с реальным
+  workspace; write/edit больше не имеют лексической лазейки. Тест
+  `symlink_outside_workspace_requires_approval` (read и write через симлинк
+  наружу → Denied); тест про «ненормализованный workspace» обновлён под новую
+  семантику.
+- **F3 (upgrade-прокси).** `plugin_upgrade_proxy` зовёт
+  `plugin_route_origin_allowed` до `http_upgrade`; в
+  `proxies_plugin_websocket_upgrade` добавлена проверка `Origin: evil` → 403.
+- Проверки: `dshr-agent` 40 тестов, `plugins_live` — см. полный прогон,
+  web 65, `trunk build --release` + пересборка `dshr`, **web-e2e 107/107**.

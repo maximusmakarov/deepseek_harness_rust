@@ -367,6 +367,51 @@ export default {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+/// The shell marks real iframe navigations with `nav=1`: the server answers
+/// with a token-free capability URL, so the plugin cannot read the bearer token
+/// from `location.search` and replay it against the API.
+#[tokio::test]
+async fn host_navigation_gets_a_token_free_capability() {
+    if !node_available() {
+        eprintln!("node is not installed; skipping server plugin test");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_plugin(dir.path(), "v1");
+    write_client_half(dir.path());
+    let (state, _registry, _manager) = state(dir.path()).await;
+    let app = router(state);
+
+    let (status, headers, _bytes) = raw(
+        &app,
+        "/v1/plugins/demo/host?token=test-token&theme=light&nav=1",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+    let location = headers[header::LOCATION]
+        .to_str()
+        .expect("location")
+        .to_owned();
+    assert!(location.contains("cap="), "{location}");
+    assert!(!location.contains("token="), "{location}");
+    assert!(!location.contains("nav="), "{location}");
+    assert!(location.contains("theme=light"), "{location}");
+
+    let (status, _headers, bytes) = raw(&app, &location, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!bytes.is_empty());
+
+    // The capability is bound to its plugin; a foreign one is rejected.
+    let (status, _headers, _bytes) = raw(
+        &app,
+        "/v1/plugins/other/host?cap=00000000000000000000000000000000",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
 /// `--allow-unsafe-eval` is opt-in and touches only the plugin frame CSP: the
 /// default frame stays without `'unsafe-eval'`, and `/v1/health` reports the
 /// flag so the relaxation is auditable.
@@ -1259,6 +1304,32 @@ async fn proxies_plugin_websocket_upgrade() {
     .expect("echo timeout")
     .expect("echo");
     assert_eq!(&echoed, b"ping", "upgraded bytes are tunneled");
+
+    // A foreign website's page cannot open the same upgrade: the proxy checks
+    // Origin before the sidecar handshake.
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
+    let request = "GET /probe-ws HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+        Origin: https://evil.example\r\n\
+        Upgrade: websocket\r\nConnection: Upgrade\r\n\
+        Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+    stream.write_all(request.as_bytes()).await.expect("write");
+    let mut head = Vec::new();
+    let mut chunk = [0u8; 512];
+    let read = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        stream.read(&mut chunk),
+    )
+    .await
+    .expect("rejection timeout")
+    .expect("rejection read");
+    head.extend_from_slice(&chunk[..read]);
+    let head_text = String::from_utf8_lossy(&head);
+    assert!(
+        head_text.starts_with("HTTP/1.1 403"),
+        "cross-origin upgrade must be rejected: {head_text}"
+    );
 
     // Reference route rules: duplicate path throws, trailing slash rejected.
     let request = Request::builder()

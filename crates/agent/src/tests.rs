@@ -307,11 +307,13 @@ fn kernel_matches_the_original_policy_matrix() {
     }
 }
 
-/// The pre-kernel write/edit branch compared the normalized candidate
-/// against the *raw* workspace while read compared normalized vs
-/// normalized.  Keep that difference for non-normalized workspaces.
+/// Since the symlink fix the workspace is resolved through the filesystem, so
+/// a non-normalized workspace (`nested/..`) no longer changes the answer: both
+/// read and write resolve inside the same real directory. The legacy
+/// `reference_decide` keeps the old asymmetry, so this case is intentionally
+/// left out of the matrix comparison.
 #[test]
-fn a_non_normalized_workspace_keeps_write_asking() {
+fn a_non_normalized_workspace_resolves_to_the_real_workspace() {
     let dir = tempfile::tempdir().expect("tempdir");
     let raw = dir.path().join("nested").join("..");
     let policy = ApprovalPolicy {
@@ -325,17 +327,13 @@ fn a_non_normalized_workspace_keeps_write_asking() {
         live_access: None,
     };
     let input = json!({"path": "a.txt"});
-    assert_eq!(
-        policy.decide("write", &input),
-        reference_decide(&policy, "write", &input)
-    );
     assert!(
-        matches!(policy.decide("write", &input), Decision::Ask(_)),
-        "write must keep asking for a non-normalized workspace"
+        matches!(policy.decide("write", &input), Decision::Allow),
+        "write resolves through the real workspace"
     );
     assert!(
         matches!(policy.decide("read", &input), Decision::Allow),
-        "read keeps the normalized-workspace comparison"
+        "read resolves through the real workspace"
     );
 }
 
@@ -599,6 +597,26 @@ async fn write_outside_workspace_requires_approval() {
         )
         .await
         .expect_err("outside");
+    assert!(matches!(error, AgentError::Denied(_)));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn symlink_outside_workspace_requires_approval() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let outside = tempfile::tempdir().expect("outside");
+    std::fs::write(outside.path().join("secret"), "s").expect("secret");
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).expect("symlink");
+    let policy = policy(&dir, PermissionMode::WorkspaceWrite, Arc::new(DenyApprover));
+    let error = policy
+        .check_test("read", &json!({"path": "link/secret"}))
+        .await
+        .expect_err("read through a symlink");
+    assert!(matches!(error, AgentError::Denied(_)));
+    let error = policy
+        .check_test("write", &json!({"path": "link/new.txt", "content": "x"}))
+        .await
+        .expect_err("write through a symlink");
     assert!(matches!(error, AgentError::Denied(_)));
 }
 

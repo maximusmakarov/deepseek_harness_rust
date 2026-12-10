@@ -182,8 +182,8 @@ impl ApprovalPolicy {
     }
 
     pub(crate) fn inside_workspace(&self, path: &str) -> bool {
-        let path = normalize(&resolve_path(&self.workspace, path));
-        path.starts_with(normalize(&self.workspace))
+        let path = real_path(&self.workspace, path);
+        path.starts_with(real_workspace(&self.workspace))
     }
 
     pub(crate) fn decide(&self, tool: &str, input: &Value) -> Decision {
@@ -222,14 +222,12 @@ impl ApprovalPolicy {
             PermissionMode::AutoReview => KernelMode::AutoReview,
         };
         let inside = path.is_some_and(|path| {
-            if matches!(class, ToolClass::Write | ToolClass::Edit) {
-                // Preserve the pre-kernel write/edit semantics exactly: the
-                // normalized candidate is compared against the *raw* workspace
-                // (read/glob/grep compare against a normalized workspace).
-                normalize(&resolve_path(&self.workspace, path)).starts_with(&self.workspace)
-            } else {
-                self.inside_workspace(path)
-            }
+            // Symlinks must not launder an outside path into the workspace: a
+            // `ln -s ~/.ssh ws/l` plus `read ws/l/id_rsa` would otherwise pass
+            // the lexical check and skip approval. Resolve the real path for
+            // every tool class (nonexistent targets resolve through their
+            // closest existing ancestor).
+            self.inside_workspace(path)
         });
         let decision = dshr_kernels::decide(
             PolicyInputs {
@@ -275,6 +273,47 @@ pub(crate) enum Decision {
     Allow,
     Ask(String),
     Deny(String),
+}
+
+
+/// Resolves `path` against `base` and then through the filesystem, so a symlink
+/// cannot make an outside file look like it lives inside the workspace.
+///
+/// A path that does not exist yet is resolved through its closest existing
+/// ancestor and the remaining components are appended verbatim (the target of
+/// `write`/`edit` is usually new).
+pub(crate) fn real_path(base: &Path, path: &str) -> PathBuf {
+    normalize(&canonical_or_ancestor(&resolve_path(base, path)))
+}
+
+/// The workspace itself may sit behind a symlink (`/var` on macOS, a linked
+/// home directory); compare against its real path, not the configured one.
+pub(crate) fn real_workspace(workspace: &Path) -> PathBuf {
+    normalize(&canonical_or_ancestor(workspace))
+}
+
+fn canonical_or_ancestor(path: &Path) -> PathBuf {
+    let mut suffix = Vec::new();
+    let mut cursor = path;
+    loop {
+        if let Ok(real) = std::fs::canonicalize(cursor) {
+            let mut out = real;
+            for part in suffix.iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        match cursor.file_name() {
+            Some(name) => {
+                suffix.push(name.to_os_string());
+                cursor = match cursor.parent() {
+                    Some(parent) => parent,
+                    None => return path.to_path_buf(),
+                };
+            }
+            None => return path.to_path_buf(),
+        }
+    }
 }
 
 pub(crate) fn normalize(path: &Path) -> PathBuf {

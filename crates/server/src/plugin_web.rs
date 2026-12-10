@@ -29,6 +29,14 @@ pub(crate) struct ClientHostQuery {
     theme: Option<String>,
     #[serde(default)]
     token: Option<String>,
+    /// Short-lived frame capability minted for a `nav=1` hand-off.
+    #[serde(default)]
+    cap: Option<String>,
+    /// Set by the shell for real iframe navigations: the server then redirects
+    /// the frame to a token-free URL with a capability instead of serving the
+    /// page from a URL that carries the bearer token.
+    #[serde(default)]
+    nav: Option<String>,
     /// Opaque shell frame token echoed in every bridge message.
     #[serde(default)]
     frame: Option<String>,
@@ -236,6 +244,50 @@ pub(crate) fn shared_runtime_body() -> &'static [u8] {
     })
 }
 
+/// Short-lived capability for one host frame navigation. The bearer token stays
+/// out of the frame's final URL, so the plugin cannot read it from
+/// `location.search` and replay it against `/v1/*`.
+const HOST_CAP_TTL: Duration = Duration::from_secs(120);
+
+#[derive(Debug, Clone)]
+pub(crate) struct HostGrant {
+    plugin: String,
+    expires: Instant,
+}
+
+pub(crate) fn grant_host(state: &AppState, plugin: &str) -> String {
+    let capability = uuid::Uuid::new_v4().simple().to_string();
+    let mut grants = state
+        .host_caps
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let now = Instant::now();
+    grants.retain(|_, grant| grant.expires > now);
+    grants.insert(
+        capability.clone(),
+        HostGrant {
+            plugin: plugin.to_owned(),
+            expires: now + HOST_CAP_TTL,
+        },
+    );
+    capability
+}
+
+pub(crate) fn host_capability_granted(state: &AppState, plugin: &str, capability: &str) -> bool {
+    if capability.len() != 32 || !capability.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return false;
+    }
+    let mut grants = state
+        .host_caps
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let now = Instant::now();
+    grants.retain(|_, grant| grant.expires > now);
+    grants
+        .get(capability)
+        .is_some_and(|grant| grant.plugin == plugin)
+}
+
 /// Serves the sandboxed host page that runs one client half.
 ///
 /// Single-file bundles are inlined base64 into a network-free page. Bundles
@@ -248,9 +300,40 @@ pub(crate) async fn plugin_client_host(
     headers: HeaderMap,
     Path(name): Path<String>,
     Query(query): Query<ClientHostQuery>,
+    uri: axum::http::Uri,
 ) -> Result<Response, (StatusCode, Json<Value>)> {
-    authorize(&state, &headers, query.token.as_deref())
-        .map_err(|status| (status, Json(json!({ "error": "unauthorized" }))))?;
+    if let Some(cap) = query.cap.as_deref() {
+        if !host_capability_granted(&state, &name, cap) {
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "unauthorized" })),
+            ));
+        }
+    } else {
+        authorize(&state, &headers, query.token.as_deref())
+            .map_err(|status| (status, Json(json!({ "error": "unauthorized" }))))?;
+        // Real iframe navigations get a token-free URL: mint a short capability
+        // and redirect, so the bearer token never appears in `location.search`
+        // of the sandboxed frame.
+        if query.nav.as_deref() == Some("1") {
+            let capability = grant_host(&state, &name);
+            let raw = uri.query().unwrap_or_default();
+            let rest: Vec<&str> = raw
+                .split('&')
+                .filter(|part| {
+                    !part.is_empty()
+                        && !part.starts_with("token=")
+                        && !part.starts_with("nav=")
+                })
+                .collect();
+            let mut location = format!("{}?cap={capability}", uri.path());
+            if !rest.is_empty() {
+                location.push('&');
+                location.push_str(&rest.join("&"));
+            }
+            return Ok(axum::response::Redirect::temporary(&location).into_response());
+        }
+    }
     let spec = frame_spec(&query)?;
     let manager = state.config.plugins.as_ref().ok_or_else(|| {
         (

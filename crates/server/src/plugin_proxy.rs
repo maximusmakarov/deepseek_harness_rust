@@ -88,6 +88,12 @@ async fn plugin_upgrade_proxy(state: AppState, mut request: Request) -> Response
     if reserved_plugin_path(&path) {
         return plugin_proxy_error(StatusCode::NOT_FOUND, "not found");
     }
+    // Same browser-origin boundary as the HTTP proxy: without it any website
+    // could open a WebSocket to a loopback plugin route (cross-site WebSocket
+    // hijacking). Non-browser clients send no Origin and stay allowed.
+    if !plugin_route_origin_allowed(request.headers()) {
+        return plugin_proxy_error(StatusCode::FORBIDDEN, "cross-origin plugin request");
+    }
     if !state.config.bind.ip().is_loopback() && !state.config.allow_plugin_routes_lan {
         return plugin_proxy_error(
             StatusCode::FORBIDDEN,

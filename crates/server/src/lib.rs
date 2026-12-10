@@ -25,7 +25,7 @@ mod web_assets;
 use turn_runtime::Runtime;
 mod settings_api;
 
-use plugin_web::AssetGrant;
+use plugin_web::{AssetGrant, HostGrant};
 
 use auth::RateLimit;
 pub(crate) use auth::{authorize, authorize_service};
@@ -142,6 +142,9 @@ pub struct AppState {
     rate_limit: Arc<RateLimit>,
     /// Capabilities that let one sandboxed frame read one plugin package.
     assets: Arc<std::sync::Mutex<HashMap<String, AssetGrant>>>,
+    /// Short-lived capabilities that let a host frame be fetched without the
+    /// bearer token in its URL (the shell's `nav=1` hand-off).
+    host_caps: Arc<std::sync::Mutex<HashMap<String, HostGrant>>>,
     /// C5.3 live session feed: every session summary update is broadcast here,
     /// so plugin host halves keep `sessions` current without polling.
     feed: broadcast::Sender<Value>,
@@ -195,6 +198,7 @@ impl AppState {
             runtimes: Arc::new(Mutex::new(HashMap::new())),
             rate_limit: Arc::new(RateLimit::new(rate_limit_per_min)),
             assets: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            host_caps: Arc::new(std::sync::Mutex::new(HashMap::new())),
             feed: broadcast::channel(256).0,
         }
     }
