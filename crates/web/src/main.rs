@@ -114,6 +114,11 @@ fn App() -> impl IntoView {
     let access_menu_open = RwSignal::new(false);
     let full_access_confirm = RwSignal::new(false);
     let full_access_ack = RwSignal::new(false);
+    // Manual project-folder fallback: the native desktop picker can be
+    // unavailable (remote webview IPC), so the sidebar always has a path dialog.
+    let folder_prompt = RwSignal::new(false);
+    let folder_path = RwSignal::new(String::new());
+    let folder_error = RwSignal::new(String::new());
     let preset_menu_open = RwSignal::new(false);
     let preset_index = RwSignal::new(0usize);
     let slash_query = Memo::new(move |_| {
@@ -984,46 +989,40 @@ fn App() -> impl IntoView {
         });
     };
 
+    let adopt_workspace = move |path: String| {
+        workspace.set(path.clone());
+        recent_workspaces.update(|paths| {
+            if !paths.contains(&path) {
+                paths.push(path.clone());
+                if paths.len() > 8 {
+                    paths.remove(0);
+                }
+            }
+        });
+        next_cwd.set(Some(path));
+        new_session();
+    };
+    let open_folder_modal = move || {
+        folder_path.set(workspace.get_untracked());
+        folder_error.set(String::new());
+        folder_prompt.set(true);
+    };
+
     let choose_workspace = move || {
         if let Some(promise) = tauri_invoke("pick_project_folder") {
             spawn_local(async move {
-                if let Ok(value) = JsFuture::from(promise).await
-                    && let Some(path) = value.as_string().filter(|path| !path.trim().is_empty())
-                {
-                    workspace.set(path.clone());
-                    recent_workspaces.update(|paths| {
-                        if !paths.contains(&path) {
-                            paths.push(path.clone());
-                            if paths.len() > 8 {
-                                paths.remove(0);
-                            }
+                match JsFuture::from(promise).await {
+                    Ok(value) => {
+                        // null means the user cancelled the native dialog.
+                        if let Some(path) = value.as_string().filter(|path| !path.trim().is_empty()) {
+                            adopt_workspace(path);
                         }
-                    });
-                    next_cwd.set(Some(path));
-                    new_session();
-                }
-            });
-        } else if let Some(path) = web_sys::window()
-            .and_then(|window| {
-                window
-                    .prompt_with_message("Project folder (absolute path)")
-                    .ok()
-                    .flatten()
-            })
-            .map(|path| path.trim().to_owned())
-            .filter(|path| !path.is_empty())
-        {
-            workspace.set(path.clone());
-            recent_workspaces.update(|paths| {
-                if !paths.contains(&path) {
-                    paths.push(path.clone());
-                    if paths.len() > 8 {
-                        paths.remove(0);
                     }
+                    Err(_) => open_folder_modal(),
                 }
             });
-            next_cwd.set(Some(path));
-            new_session();
+        } else {
+            open_folder_modal();
         }
     };
 
@@ -2288,6 +2287,37 @@ fn App() -> impl IntoView {
                             full_access_ack.set(false);
                         }
                     >"Enable full access"</button>
+                </div>
+            </dialog>
+        })}
+        {move || folder_prompt.get().then(|| view! {
+            <div class="modal-mask" on:click=move |_| folder_prompt.set(false)></div>
+            <dialog open class="confirm-dialog" aria-modal="true">
+                <h3><Icon name="folder" /><span>"Project folder"</span></h3>
+                <p>"Enter the absolute path of the project folder. New sessions will run there."</p>
+                <input
+                    class="input"
+                    type="text"
+                    style="width: 100%"
+                    placeholder="/Users/you/project"
+                    prop:value=move || folder_path.get()
+                    on:input=move |event| folder_path.set(event_target_value(&event))
+                />
+                <p class="tool">{move || folder_error.get()}</p>
+                <div class="confirm-actions">
+                    <button on:click=move |_| folder_prompt.set(false)>"Cancel"</button>
+                    <button
+                        class="primary"
+                        on:click=move |_| {
+                            let path = folder_path.get_untracked().trim().to_owned();
+                            if !path.starts_with('/') {
+                                folder_error.set("Use an absolute path, for example /Users/you/project.".into());
+                                return;
+                            }
+                            folder_prompt.set(false);
+                            adopt_workspace(path);
+                        }
+                    >"Use folder"</button>
                 </div>
             </dialog>
         })}

@@ -4497,3 +4497,5 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   web 65, e2e 104/104, workspace tests/clippy/fmt.
 - Ограничение: список локальный (браузер/профиль), без серверной синхронизации
   и без вложенных/поиска по workspace'ам.
+
+- Fallback: если нативный picker недоступен/ошибка, открывается встроенный диалог с полем абсолютного пути (webview prompt не используется).
