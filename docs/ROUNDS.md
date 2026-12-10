@@ -1284,3 +1284,17 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
 - Дальше: recovery-окно и профили десктопа (последний крупный кластер), затем
   web — сессии/палитра и `models/view.rs`.
+
+## Раунд 312 — монолиты: recovery-окно и профили десктопа вынесены
+
+- `crates/desktop/src/main.rs` 1 024 → **742**; новый
+  `crates/desktop/src/recovery.rs` (**297**): `recovery_action` (retry/safe/
+  diagnostics/config/plugin-toggle/quit), `show_recovery_window`,
+  `recovery_html*`, `cordis_plugins`, `data_url`, `escape_html`, `ensure_home`,
+  `valid_profile_name`, `create_profile`, `prompt_text`, `escape_osascript`,
+  `show_error`, `folder_argument`.
+- Команда `recovery_action` осталась тонкой обёрткой в `main.rs`; модули
+  реэкспортируются из корня `pub(crate) use recovery::*`.
+- Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
+- Дальше: `free_port`/`wait_health`/`find_binary` (мелочь); web — сессии/палитра
+  и `models/view.rs`.
