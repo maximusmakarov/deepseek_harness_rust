@@ -4640,3 +4640,17 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - Composer показывает **вращающийся ∞ + Working** пока `busy` (модель или
   инструменты работают); CSS-анимация, не занимает место.
 - Workspace 656 passed +3 ignored; web 65; e2e 104/104; clippy/fmt.
+
+## Раунд 267 — Full access отменяет режим вопроса/плана
+
+- `ApprovalPolicy.decide`: `access == danger_full` — явный override, он
+  снимает read-only ограничение role-preset (Question/Plan/Orchestration) и
+  `preset_denies`, а mode становится DangerFull. Поэтому Full access,
+  выбранный в начале диалога, не оставляет последующие bash/write за
+  approval-диалогом.
+- Обновлён reference-матрикс-тест (full override учитывается) и добавлен
+  snapshot-кейс: `mode=ReadOnly, preset=Question, access=DangerFull` → bash
+  Allow.
+- Live-проверка: сессия `preset=question, access=danger_full`; модель вызвала
+  bash (`pwd`), turn завершился без approval-запроса.
+- Workspace tests/clippy/fmt зелёные.

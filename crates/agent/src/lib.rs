@@ -373,23 +373,29 @@ impl ApprovalPolicy {
         let path = input["path"].as_str();
         let live = self.live_access.as_ref().and_then(|read| read());
         let access = live.or(self.access);
-        // A live switch replaces the snapshot taken at turn start; read-only
-        // role presets stay read-only. Without a live reader the snapshot is
-        // authoritative (the matrix test compares it with the pre-kernel code).
-        let mode = match live {
-            Some(live_access) => {
-                if matches!(
-                    self.preset,
-                    Some(TurnPreset::Plan | TurnPreset::Question | TurnPreset::Orchestration)
-                ) {
-                    PermissionMode::ReadOnly
-                } else if live_access == PermissionMode::AutoReview {
-                    PermissionMode::WorkspaceWrite
-                } else {
-                    live_access
+        // A live switch replaces the snapshot taken at turn start. Full access
+        // is an explicit override: it also lifts a read-only role preset, so a
+        // session opened in Question/Plan mode does not keep asking for every
+        // tool after the user granted Full access.
+        let full_access = access == Some(PermissionMode::DangerFull);
+        let mode = if full_access {
+            PermissionMode::DangerFull
+        } else {
+            match live {
+                Some(live_access) => {
+                    if matches!(
+                        self.preset,
+                        Some(TurnPreset::Plan | TurnPreset::Question | TurnPreset::Orchestration)
+                    ) {
+                        PermissionMode::ReadOnly
+                    } else if live_access == PermissionMode::AutoReview {
+                        PermissionMode::WorkspaceWrite
+                    } else {
+                        live_access
+                    }
                 }
+                None => self.mode,
             }
-            None => self.mode,
         };
         let mode = match mode {
             PermissionMode::ReadOnly => KernelMode::ReadOnly,
@@ -411,8 +417,10 @@ impl ApprovalPolicy {
             PolicyInputs {
                 mode,
                 read_only_access: access == Some(PermissionMode::ReadOnly),
-                preset_denies: self.preset.is_some_and(|preset| !preset.allows(tool)),
-                preset_orchestration: self.preset == Some(TurnPreset::Orchestration),
+                preset_denies: !full_access
+                    && self.preset.is_some_and(|preset| !preset.allows(tool)),
+                preset_orchestration: !full_access
+                    && self.preset == Some(TurnPreset::Orchestration),
             },
             class,
             PathState {
@@ -1242,6 +1250,7 @@ mod tests {
     /// The pre-kernel policy, kept verbatim so the extraction into
     /// `dshr-kernels` is checked over every enum/boolean/input combination.
     fn reference_decide(policy: &ApprovalPolicy, tool: &str, input: &Value) -> Decision {
+        let full_access = policy.access == Some(PermissionMode::DangerFull);
         if policy.access == Some(PermissionMode::ReadOnly)
             && !matches!(
                 tool,
@@ -1250,7 +1259,8 @@ mod tests {
         {
             return Decision::Deny(format!("read-only access does not allow {tool} tools"));
         }
-        if let Some(preset) = policy.preset
+        if !full_access
+            && let Some(preset) = policy.preset
             && !preset.allows(tool)
         {
             return Decision::Deny(format!(
@@ -1259,6 +1269,11 @@ mod tests {
                 tool
             ));
         }
+        let mode = if full_access {
+            PermissionMode::DangerFull
+        } else {
+            policy.mode
+        };
         match tool {
             "read" => {
                 let Some(path) = input["path"].as_str() else {
@@ -1278,7 +1293,7 @@ mod tests {
             },
             "todo" | "present" | "ask_user" => Decision::Allow,
             "apply_patch" => {
-                if policy.mode == PermissionMode::ReadOnly {
+                if mode == PermissionMode::ReadOnly {
                     Decision::Ask("file modifications are disabled".into())
                 } else {
                     Decision::Allow
@@ -1289,7 +1304,7 @@ mod tests {
                     return Decision::Deny("path is required".into());
                 };
                 let path = normalize(&resolve_path(&policy.workspace, path));
-                if policy.mode == PermissionMode::ReadOnly {
+                if mode == PermissionMode::ReadOnly {
                     return Decision::Ask("file modifications are disabled".into());
                 }
                 if path.starts_with(&policy.workspace) {
@@ -1299,14 +1314,14 @@ mod tests {
                 }
             }
             "bash" => {
-                if policy.mode == PermissionMode::DangerFull {
+                if mode == PermissionMode::DangerFull {
                     Decision::Allow
                 } else {
                     Decision::Ask("shell commands require approval".into())
                 }
             }
             "subagent" | "workflow" | "team" | "schedule"
-                if policy.preset == Some(TurnPreset::Orchestration) =>
+                if !full_access && policy.preset == Some(TurnPreset::Orchestration) =>
             {
                 Decision::Allow
             }
@@ -1342,10 +1357,29 @@ mod tests {
         current.store(3, Ordering::SeqCst);
         assert!(matches!(policy.decide("bash", &bash), Decision::Allow));
 
-        // A read-only role preset stays read-only even under live Full access.
-        let mut plan = policy.clone();
-        plan.preset = Some(TurnPreset::Plan);
-        assert!(matches!(plan.decide("bash", &json!({})), Decision::Deny(_)));
+        // Full access is an explicit override, including read-only role presets.
+        let mut question = policy.clone();
+        question.preset = Some(TurnPreset::Question);
+        assert!(matches!(
+            question.decide("bash", &json!({})),
+            Decision::Allow
+        ));
+        // The same applies to a snapshot taken at turn start (no live reader):
+        // question mode + Full access must not ask again.
+        let snapshot = ApprovalPolicy {
+            mode: PermissionMode::ReadOnly,
+            workspace: dir.path().to_path_buf(),
+            approver: Arc::new(DenyApprover),
+            preset: Some(TurnPreset::Question),
+            access: Some(PermissionMode::DangerFull),
+            reviewer: None,
+            review_audit: None,
+            live_access: None,
+        };
+        assert!(matches!(
+            snapshot.decide("bash", &json!({})),
+            Decision::Allow
+        ));
     }
 
     /// The kernel must be observationally identical to the policy it replaced:
