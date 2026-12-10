@@ -4555,3 +4555,20 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - Проверки: Chrome с живым DeepSeek — tool-turn: `process` summary `bash`,
   DOM-порядок `process-before-answer`, tool-карточки закрыты, ответ ниже;
   e2e 104/104, web 65, clippy/fmt.
+
+## Раунд 260 — реестр слабых сторон и первые P0-исправления
+
+- В TECH-DEBT добавлен раздел **«Слабые стороны (внешний аудит 10.12.2026)»**:
+  W1 bus factor/ревью, W2 монолиты, W3 два UI-стека, W4 unwrap/expect,
+  W5 перекос покрытия, W6 дрейф документации, W7 хрупкая совместимость,
+  W8 остаточная безопасность, W9 гигиена репозитория, W10 риск паритета —
+  с приоритетами и честным статусом.
+- P0-срез: README/PARITY синхронизированы с фактом (**591 passed + 3
+  ignored**, desktop 53, web 65, e2e 104); `.openidea/` добавлен в
+  `.gitignore` (`.DS_Store` уже игнорируется и не в индексе).
+- P0 sandbox: добавлены escape-тесты Seatbelt — read-only запрещает запись в
+  workspace, symlink-выход из workspace блокирует запись наружу; тесты
+  пропускаются при недоступном nested `sandbox-exec`.
+- Остальные приоритеты зафиксированы для следующих раундов: W2 — вынос
+  модулей server/cli/cordis, W4 — baseline unwrap-аудита, W5 — browser/office/
+  lsp/search, W6 — сокращение ROUNDS/повторов, W1/W10 — решения владельца.

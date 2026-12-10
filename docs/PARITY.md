@@ -166,9 +166,10 @@ shim'ы.
 ## Проверка (16.11.2026)
 
 - `cargo build --release --workspace --locked` и `cargo deny check` — чисто.
-- `cargo test --workspace`: **376 passed + 3 ignored, 0 failed** (чистый прогон
-  16.11.2026); desktop 38 passed (35 unit + 3 integration); web-крейт 11 unit —
-  итого **425**.
+- `cargo test --workspace`: **591 passed + 3 ignored, 0 failed** (10.12.2026);
+  desktop 53 (50 unit + 3 integration); web-крейт 65 unit; web-e2e 104 проверки.
+  Прежние 376/38/11/425 были верны на 16.11.2026; цифры синхронизированы
+  10.12.2026 вместе с README (см. «Слабые стороны» в TECH-DEBT).
   К прежним 21 desktop-тестам добавлены single-instance lock, форвард папки и
   передача между поколениями, парсер login-shell env, таймаут, CLI-шим и ссылка
   в `~/.local/bin`, а также `tests/single_instance.rs` — второй запуск бинаря под

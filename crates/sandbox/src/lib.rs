@@ -476,6 +476,50 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn seatbelt_read_only_denies_workspace_write() {
+        if !sandbox_exec_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).expect("ws");
+        let sandbox = Sandbox::platform(SandboxPolicy::read_only(&workspace));
+        let inside = workspace.join("blocked.txt");
+        let status = run(&sandbox, &format!("printf no > '{}'", inside.display())).await;
+        assert!(status.is_err(), "read-only workspace write must fail");
+        assert!(!inside.exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn seatbelt_denies_symlink_escape() {
+        if !sandbox_exec_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = dir.path().join("ws");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&workspace).expect("ws");
+        std::fs::create_dir_all(&outside).expect("outside");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, workspace.join("escape")).expect("symlink");
+        let sandbox = Sandbox::platform(SandboxPolicy::workspace_write(&workspace));
+        let target = workspace.join("escape").join("pwned.txt");
+        let status = run(&sandbox, &format!("printf no > '{}'", target.display())).await;
+        assert!(status.is_err(), "symlink escape write must fail");
+        assert!(!outside.join("pwned.txt").exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    fn sandbox_exec_available() -> bool {
+        std::process::Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    #[cfg(target_os = "macos")]
     async fn run(sandbox: &Sandbox, command: &str) -> Result<(), String> {
         let confined = sandbox
             .confine("sh", &["-c".to_owned(), command.to_owned()])

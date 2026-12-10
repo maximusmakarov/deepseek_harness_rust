@@ -30,3 +30,6 @@ formal/states/
 # Anneal generated evidence
 /formal/anneal/receipt.json
 /formal/anneal/artifacts/
+
+# editor workspaces
+/.openidea/

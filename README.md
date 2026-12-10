@@ -28,7 +28,7 @@ M0–M6 (ядро) завершены; M7 — workflows, agent teams, worktrees,
 - **Песочница:** macOS Seatbelt, Linux Landlock + seccomp; Windows — fail-closed (AppContainer experimental через `DSHR_WINDOWS_SANDBOX`).
 - **Интерфейсы:** TUI, HTTP/SSE + Web UI, ACP v1 stdio.
 
-376 тестов (+3 ignored), desktop — 38, web — 11 unit (итого 425); живой tool-loop DeepSeek проверен.
+591 тест прошёл (+3 ignored) в workspace, desktop — 53, web — 65 unit, web-e2e — 104 проверки (10.12.2026); живой tool-loop DeepSeek проверен.
 Desktop подтянут к официальной оболочке `apps/desktop` (раунд 105): single-instance
 lock с форвардом папки, окружение логин-шелла для GUI-запуска и CLI-launcher
 `<home>/bin/dshr`; NSIS/подпись/обновления официальной оболочки отложены владельцем.
