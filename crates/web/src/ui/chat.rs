@@ -265,3 +265,25 @@ pub(crate) fn build_chat_nodes(messages: &[Message]) -> Vec<ChatNode> {
     }
     nodes
 }
+
+/// Rows for one session's chat: every node plus the turn-tail flag that the
+/// list needs to draw a separator after the last node of a turn.
+pub(crate) fn node_rows(session: &str, list: &[ChatNode]) -> Vec<ChatRow> {
+    let mut rows = Vec::with_capacity(list.len());
+    for (index, node) in list.iter().enumerate() {
+        let tail = list
+            .get(index + 1)
+            .map(|next| next.turn != node.turn)
+            .unwrap_or(true);
+        rows.push(ChatRow {
+            session: session.to_owned(),
+            index,
+            key: node.key.clone(),
+            turn: node.turn,
+            seq: node.seq,
+            message_id: node.message_id.clone(),
+            tail,
+        });
+    }
+    rows
+}

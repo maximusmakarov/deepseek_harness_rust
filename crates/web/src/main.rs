@@ -21,7 +21,7 @@ use models::ModelsSettings;
 use onboarding::Onboarding;
 use shell::*;
 use ui::api::*;
-use ui::chat::{ChatNode, ChatRow};
+use ui::chat::ChatNode;
 use ui::chat_feed::chat_feed;
 use ui::composer::composer;
 use ui::events::*;
@@ -1105,25 +1105,7 @@ fn App() -> impl IntoView {
         move |value_for_answer: String| approval_flow::answer_question(flow_ctx, value_for_answer);
     let resolve = move |approved: bool| approval_flow::resolve(flow_ctx, approved);
     let node_rows = move || {
-        let session = current.get().unwrap_or_default();
-        let list = nodes.get();
-        let mut rows = Vec::with_capacity(list.len());
-        for (index, node) in list.iter().enumerate() {
-            let tail = list
-                .get(index + 1)
-                .map(|next| next.turn != node.turn)
-                .unwrap_or(true);
-            rows.push(ChatRow {
-                session: session.clone(),
-                index,
-                key: node.key.clone(),
-                turn: node.turn,
-                seq: node.seq,
-                message_id: node.message_id.clone(),
-                tail,
-            });
-        }
-        rows
+        crate::ui::chat::node_rows(&current.get().unwrap_or_default(), &nodes.get())
     };
 
     let actions_ctx = shell_actions::ActionsCtx {

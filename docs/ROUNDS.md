@@ -1461,3 +1461,14 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: `node_rows` и разметка `App`.
+
+## Раунд 326 — монолиты: `node_rows` ушёл в `ui/chat.rs`
+
+- `crates/web/src/main.rs` 2 345 → **2 327**; проекция строк чата стала
+  `ui::chat::node_rows(session, &[ChatNode]) -> Vec<ChatRow>` — чистая функция
+  без сигналов; в `App` остался однострочный адаптер, читающий `current`/`nodes`.
+- Семантика идентична: tail-флаг считается по следующему узлу.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- После этого в `App` больше нет обработчиков — только замыкания-обёртки,
+  `Effect`-блоки и разметка.
