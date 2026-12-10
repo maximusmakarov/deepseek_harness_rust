@@ -1232,3 +1232,15 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
 - Дальше: `main()`/регистрация команд десктопа — последний кусок; затем web —
   plugin-actions и остаток `models/view.rs`.
+
+## Раунд 308 — монолиты: plugin-actions шелла вынесены из `App`
+
+- `crates/web/src/main.rs` 3 170 → **2 961**; новый
+  `crates/web/src/plugin_actions.rs` (~240): reload/install/info/check-updates/
+  update/review/search плагинов через `PluginCtx` (15 сигналов) + generic
+  `bump_frame` для reload; `App` оставляет тонкие замыкания с прежними именами,
+  поэтому view и `*_cb`-колбэки не менялись.
+- `refresh_plugin_views` берётся из `ui::slots`, как и раньше.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- Дальше: остаток `App` (сессии/дерево/палитра) и `models/view.rs` (1 656).
