@@ -1411,3 +1411,16 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: палитра, `broadcast_host_state`/`save_permission` и остаток `App`.
+
+## Раунд 322 — монолиты: состояние шелла вынесено в `shell_state.rs`
+
+- `crates/web/src/main.rs` 2 428 → **2 402**; новый
+  `crates/web/src/shell_state.rs` (**94**): `StateCtx` (7 сигналов/мемо) +
+  `session_entries` (проекция сайдбара), `broadcast` (`push_host_state_all`) и
+  `save_permission` (`put_json`).
+- Типы уточнил по компилятору: `wide_layout` — `Memo<bool>`, записи сайдбара —
+  `Vec<(String, String)>`; лишняя обёртка `session_entries` в `App` убрана.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- Дальше: палитра и обработчики композера — после них в `App` останется
+  разметка.

@@ -9,6 +9,7 @@ mod session_open;
 mod sessions_sync;
 mod shell;
 mod shell_settings;
+mod shell_state;
 mod theme;
 mod ui;
 mod workspace_tree;
@@ -395,26 +396,17 @@ fn App() -> impl IntoView {
     });
     // Host state for C-lite hook props and `ctx.get('sessions')`. The sidebar is
     // always expanded in the dshr shell, so `wide` is constant for now.
-    let session_entries = move || {
-        sessions
-            .get_untracked()
-            .iter()
-            .map(|session| (session.id.clone(), session.model.clone()))
-            .collect::<Vec<_>>()
+    let state_ctx = shell_state::StateCtx {
+        access,
+        current,
+        preset,
+        sessions,
+        theme,
+        token,
+        wide_layout,
     };
-    let broadcast_host_state = move || {
-        let entries = session_entries();
-        let current_session = current.get_untracked();
-        // `wide` follows the real sidebar geometry: a collapsed rail or a
-        // dragged-narrow sidebar is not the reference "wide" layout.
-        let wide = wide_layout.get_untracked();
-        push_host_state_all(
-            &theme.get_untracked(),
-            current_session.as_deref(),
-            &entries,
-            wide,
-        );
-    };
+    let broadcast_host_state = move || shell_state::broadcast(state_ctx);
+    let save_permission = move || shell_state::save_permission(state_ctx);
     {
         let token_value = token.get_untracked();
         spawn_local(async move {
@@ -499,25 +491,7 @@ fn App() -> impl IntoView {
         handler.forget();
     });
 
-    let save_permission = move || {
-        let Some(id) = current.get_untracked() else {
-            return;
-        };
-        let value = token.get_untracked();
-        let preset_value = preset.get_untracked();
-        let access_value = access.get_untracked();
-        spawn_local(async move {
-            let _ = put_json::<Value>(
-                &format!("/v1/sessions/{id}/permission"),
-                &value,
-                &serde_json::json!({
-                    "preset": preset_value,
-                    "access": access_value,
-                }),
-            )
-            .await;
-        });
-    };
+    // save_permission wrapper is defined with the state context above.
 
     let open_session = move |id: String| {
         session_open::open(
