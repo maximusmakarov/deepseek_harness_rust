@@ -1109,3 +1109,18 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   `dshr`, **web-e2e 107/107**.
 - Дальше: `App` (3 289) — `send` и plugin-actions выносить в контекст-структуру,
   как это сделали для сервера (`TurnSubmission`/`TurnSignals`).
+
+## Раунд 299 — монолиты: отправка хода вынесена из `App`
+
+- `crates/web/src/main.rs` 3 289 → **3 170**; новый `crates/web/src/send_turn.rs`
+  (**224**) — `send` (150 строк тела) по образцу серверного `dispatch_turn`:
+  `SendCtx` с 22 сигналами + три замыкания `App` (`broadcast_host_state`,
+  `refresh_sessions`, `save_permission`) как generic `Fn() + 'static`-параметры,
+  чтобы `App` остался композицией.
+- Путь: создать/принять сессию (включая пустой шелл и `x-dshr-queued`-очередь),
+  `dispatch_turn` после открытия SSE, локальная очередь при `busy`, статусы.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` + пересборка
+  `dshr`, **web-e2e 107/107** (в том числе «first send creates a session» и
+  «first send dispatches the turn»).
+- Дальше: plugin-actions кластер в `App`, остаток `models/view.rs`, затем
+  `desktop/main.rs` (3 375).
