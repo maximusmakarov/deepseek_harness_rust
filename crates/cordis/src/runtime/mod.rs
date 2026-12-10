@@ -16,8 +16,8 @@
 //! bytes, not from the file name.
 
 use std::cmp::Ordering;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufReader, Read};
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -141,10 +141,16 @@ pub const WINDOWS_BIN: &str = "node.exe";
 /// Engine name used by the Cordis sidecar when no `DSHR_NODE` override is set.
 pub const NODE_ENGINE: &str = "node";
 
+mod archive;
+mod node;
+
+pub use node::{current_program, ensure_node, node_program};
+
+use archive::*;
+
 const RECEIPT: &str = "receipt.json";
 const CURRENT: &str = "current";
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_UNPACKED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Signature recorded in the receipt of a signed pack.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,7 +246,7 @@ fn engine_dir(home: &Path, engine: &str) -> PathBuf {
     root(home).join(engine)
 }
 
-fn version_dir(home: &Path, engine: &str, version: &str) -> PathBuf {
+pub(crate) fn version_dir(home: &Path, engine: &str, version: &str) -> PathBuf {
     engine_dir(home, engine).join(version)
 }
 
@@ -452,104 +458,7 @@ pub fn activate(home: &Path, engine: &str, version: &str) -> Result<Installed> {
     })
 }
 
-/// Absolute executable path of the active pack of `engine`.
-#[must_use]
-pub fn current_program(home: &Path, engine: &str) -> Option<PathBuf> {
-    let version = current_version(home, engine).ok()??;
-    let receipt = read_receipt(home, engine, &version).ok()?;
-    let program = version_dir(home, engine, &version).join(&receipt.bin);
-    program.is_file().then_some(program)
-}
-
-/// Program the Cordis sidecar runs: `DSHR_NODE`, the `node` pack, or `node`.
-#[must_use]
-pub fn node_program(home: &Path) -> String {
-    if let Ok(value) = std::env::var("DSHR_NODE")
-        && !value.trim().is_empty()
-    {
-        return value;
-    }
-    match ensure_node(home) {
-        Some(program) => program.display().to_string(),
-        None => NODE_ENGINE.to_owned(),
-    }
-}
-
-/// Resolves the Node executable for the Cordis sidecar: `DSHR_NODE`, then an
-/// installed runtime pack, then a pinned pack downloaded once (the official
-/// desktop bundles Node, so plugins must not depend on the user's toolchain).
-/// Set `DSHR_RUNTIME_AUTO=0` to keep the old PATH-only behaviour; a failed
-/// download falls back to `node` from PATH with a warning.
-#[must_use]
-pub fn ensure_node(home: &Path) -> Option<PathBuf> {
-    if let Some(program) = current_program(home, NODE_ENGINE) {
-        return Some(program);
-    }
-    let auto = std::env::var("DSHR_RUNTIME_AUTO")
-        .map(|value| !(value == "0" || value.eq_ignore_ascii_case("false")))
-        .unwrap_or(true);
-    if !auto {
-        return None;
-    }
-    let spec = node_pack_spec(std::env::consts::OS, std::env::consts::ARCH)?;
-    match download_pack(home, &spec) {
-        Ok(installed) => {
-            eprintln!(
-                "dshr: installed node {} runtime pack at {}",
-                spec.version,
-                installed.dir.display()
-            );
-            current_program(home, NODE_ENGINE)
-        }
-        Err(error) => {
-            eprintln!("dshr: node runtime pack unavailable ({error}); using node from PATH");
-            None
-        }
-    }
-}
-
-/// Downloads a pack to a temporary file, verifies its pinned sha256 by
-/// installing it, and removes the download in every outcome.
-fn download_pack(home: &Path, spec: &NodePackSpec) -> Result<Installed> {
-    let dir = home.join("runtimes");
-    fs::create_dir_all(&dir)?;
-    let archive = dir.join(format!(
-        ".node-download-{}-{}.{}",
-        std::process::id(),
-        nanos(),
-        spec.archive.extension()
-    ));
-    let download = std::process::Command::new("curl")
-        .args(["-fsSL", "--max-time", "600", "-o"])
-        .arg(&archive)
-        .arg(&spec.url)
-        .output();
-    let outcome = match download {
-        Ok(output) if output.status.success() => {
-            let mut request = InstallRequest::new(
-                NODE_ENGINE,
-                spec.version.clone(),
-                &archive,
-                spec.sha256.clone(),
-            );
-            // Windows packs carry `node.exe` at the root, so the default
-            // `bin/node` would never match.
-            request.bin = spec.bin.clone();
-            install(home, request)
-        }
-        Ok(output) => Err(DshrError::invalid_input(format!(
-            "node pack download failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))),
-        Err(error) => Err(DshrError::invalid_input(format!(
-            "node pack download failed: {error}"
-        ))),
-    };
-    let _ = fs::remove_file(&archive);
-    outcome
-}
-
-fn current_version(home: &Path, engine: &str) -> Result<Option<String>> {
+pub(crate) fn current_version(home: &Path, engine: &str) -> Result<Option<String>> {
     let path = engine_dir(home, engine).join(CURRENT);
     match fs::read_to_string(&path) {
         Ok(text) => {
@@ -561,7 +470,7 @@ fn current_version(home: &Path, engine: &str) -> Result<Option<String>> {
     }
 }
 
-fn write_current(home: &Path, engine: &str, version: &str) -> Result<()> {
+pub(crate) fn write_current(home: &Path, engine: &str, version: &str) -> Result<()> {
     let dir = engine_dir(home, engine);
     fs::create_dir_all(&dir)?;
     let staging = dir.join(format!(".current-{}-{}", std::process::id(), nanos()));
@@ -576,7 +485,7 @@ fn write_current(home: &Path, engine: &str, version: &str) -> Result<()> {
     Ok(())
 }
 
-fn read_receipt(home: &Path, engine: &str, version: &str) -> Result<Receipt> {
+pub(crate) fn read_receipt(home: &Path, engine: &str, version: &str) -> Result<Receipt> {
     let path = version_dir(home, engine, version).join(RECEIPT);
     let body = fs::read_to_string(&path)?;
     serde_json::from_str(&body)
@@ -673,7 +582,7 @@ fn version_cmp(left: &str, right: &str) -> Ordering {
     }
 }
 
-fn nanos() -> u128 {
+pub(crate) fn nanos() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
@@ -705,320 +614,6 @@ impl Drop for Cleanup {
 }
 
 /// Drops the leading `strip` components and rejects unsafe paths.
-fn strip_root(path: &Path, strip: usize) -> Result<Option<PathBuf>> {
-    let components: Vec<Component<'_>> = path.components().collect();
-    for component in &components {
-        if !matches!(component, Component::Normal(_) | Component::CurDir) {
-            return Err(DshrError::invalid_input(format!(
-                "runtime pack: refusing unsafe path '{}'",
-                path.display()
-            )));
-        }
-    }
-    if components.len() <= strip {
-        return Ok(None);
-    }
-    let mut out = PathBuf::new();
-    for component in components.iter().skip(strip) {
-        if let Component::Normal(part) = component {
-            out.push(part);
-        }
-    }
-    Ok((!out.as_os_str().is_empty()).then_some(out))
-}
-
-fn ensure_directory(root: &Path, relative: &Path) -> Result<PathBuf> {
-    let mut current = root.to_path_buf();
-    for component in relative.components() {
-        let Component::Normal(part) = component else {
-            return Err(DshrError::invalid_input(format!(
-                "runtime pack: refusing unsafe directory '{}'",
-                relative.display()
-            )));
-        };
-        current.push(part);
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-            Ok(_) => {
-                return Err(DshrError::invalid_input(format!(
-                    "runtime pack: '{}' is not a plain directory",
-                    current.display()
-                )));
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(&current)?,
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(current)
-}
-
-/// A symlink may point anywhere inside the pack: its target is resolved from
-/// the link's own directory, so `../lib/x` from `bin/npm` is fine while
-/// `../../etc/passwd` is not.
-fn link_target_is_safe(relative: &Path, link: &Path) -> bool {
-    if link.is_absolute() {
-        return false;
-    }
-    let mut depth = relative
-        .parent()
-        .map(|parent| {
-            parent
-                .components()
-                .filter(|component| matches!(component, Component::Normal(_)))
-                .count() as i64
-        })
-        .unwrap_or(0);
-    for component in link.components() {
-        match component {
-            Component::Normal(_) => depth += 1,
-            Component::ParentDir => {
-                depth -= 1;
-                if depth < 0 {
-                    return false;
-                }
-            }
-            Component::CurDir => {}
-            _ => return false,
-        }
-    }
-    true
-}
-
-fn extract(archive: &Path, dest: &Path, strip: usize, kind: ArchiveKind) -> Result<()> {
-    match kind {
-        ArchiveKind::TarGz => extract_tar_gz(archive, dest, strip),
-        ArchiveKind::Zip => extract_zip(archive, dest, strip),
-    }
-}
-
-fn extract_tar_gz(archive: &Path, dest: &Path, strip: usize) -> Result<()> {
-    let file = File::open(archive)?;
-    let decoder = flate2::read::GzDecoder::new(BufReader::new(file));
-    let mut tar = tar::Archive::new(decoder);
-    let mut unpacked = 0u64;
-    let entries = tar.entries().map_err(|error| {
-        DshrError::invalid_input(format!("runtime pack: cannot read archive: {error}"))
-    })?;
-    for entry in entries {
-        let mut entry = entry.map_err(|error| {
-            DshrError::invalid_input(format!("runtime pack: bad archive entry: {error}"))
-        })?;
-        let path = entry
-            .path()
-            .map_err(|error| {
-                DshrError::invalid_input(format!("runtime pack: bad entry path: {error}"))
-            })?
-            .into_owned();
-        let Some(relative) = strip_root(&path, strip)? else {
-            continue;
-        };
-        let kind = entry.header().entry_type();
-        if kind.is_dir() {
-            ensure_directory(dest, &relative)?;
-            continue;
-        }
-        if kind.is_symlink() {
-            let link = entry
-                .link_name()
-                .map_err(|error| {
-                    DshrError::invalid_input(format!("runtime pack: bad symlink: {error}"))
-                })?
-                .map(|link| link.into_owned())
-                .ok_or_else(|| {
-                    DshrError::invalid_input(format!(
-                        "runtime pack: symlink '{}' has no target",
-                        relative.display()
-                    ))
-                })?;
-            if !link_target_is_safe(&relative, &link) {
-                return Err(DshrError::invalid_input(format!(
-                    "runtime pack: symlink '{}' -> '{}' leaves the pack",
-                    relative.display(),
-                    link.display()
-                )));
-            }
-            create_symlink(dest, &relative, &link)?;
-            continue;
-        }
-        if !kind.is_file() {
-            return Err(DshrError::invalid_input(format!(
-                "runtime pack: unsupported entry type for '{}'",
-                relative.display()
-            )));
-        }
-        unpacked = unpacked.saturating_add(entry.size());
-        if unpacked > MAX_UNPACKED_BYTES {
-            return Err(DshrError::invalid_input(format!(
-                "runtime pack: unpacked size exceeds {MAX_UNPACKED_BYTES} bytes"
-            )));
-        }
-        let target = ensure_directory(dest, relative.parent().unwrap_or_else(|| Path::new("")))?
-            .join(relative.file_name().ok_or_else(|| {
-                DshrError::invalid_input(format!(
-                    "runtime pack: entry '{}' has no file name",
-                    relative.display()
-                ))
-            })?);
-        let mode = entry.header().mode().unwrap_or(0o644);
-        // Duplicate entries are legal in tar; overwrite rather than fail.
-        let mut handle = match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)
-        {
-            Ok(handle) => handle,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                fs::remove_file(&target)?;
-                OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&target)?
-            }
-            Err(error) => return Err(error.into()),
-        };
-        io::copy(&mut entry, &mut handle)?;
-        drop(handle);
-        set_mode(&target, mode)?;
-    }
-    Ok(())
-}
-
-/// Unpacks a `.zip` pack under the same rules as the tarball extractor: no
-/// absolute paths, no `..`, no links leaving the pack, no special files, and a
-/// cap on the unpacked size.
-/// Whether a zip entry's Unix mode marks a special file (FIFO, socket, device).
-/// The `zip` writer can only produce regular files, directories and — through
-/// `add_symlink` — links, so this classification is unit-tested instead of being
-/// exercised through a crafted archive.
-fn zip_special_entry(mode: u32) -> bool {
-    let file_type = mode & 0o170000;
-    file_type != 0 && file_type != 0o040000 && file_type != 0o100000 && file_type != 0o120000
-}
-
-fn extract_zip(archive: &Path, dest: &Path, strip: usize) -> Result<()> {
-    let file = File::open(archive)?;
-    let mut zip = zip::ZipArchive::new(BufReader::new(file)).map_err(|error| {
-        DshrError::invalid_input(format!("runtime pack: cannot read archive: {error}"))
-    })?;
-    let mut unpacked = 0u64;
-    for index in 0..zip.len() {
-        let mut entry = zip.by_index(index).map_err(|error| {
-            DshrError::invalid_input(format!("runtime pack: bad archive entry: {error}"))
-        })?;
-        // `enclosed_name` rejects absolute paths and `..` segments, the same
-        // escapes the tarball extractor refuses.
-        let path = entry.enclosed_name().ok_or_else(|| {
-            DshrError::invalid_input(format!(
-                "runtime pack: entry '{}' leaves the pack",
-                entry
-                    .name()
-                    .map(|name| name.to_string())
-                    .unwrap_or_default()
-            ))
-        })?;
-        let Some(relative) = strip_root(&path, strip)? else {
-            continue;
-        };
-        let mode = entry.unix_mode().unwrap_or(0o644);
-        if entry.is_dir() {
-            ensure_directory(dest, &relative)?;
-            continue;
-        }
-        // A zip stores a symlink as a regular entry whose content is the target;
-        // the Unix mode carries the link bit.
-        if mode & 0o170000 == 0o120000 {
-            let mut link = String::new();
-            entry.read_to_string(&mut link).map_err(|error| {
-                DshrError::invalid_input(format!("runtime pack: bad symlink: {error}"))
-            })?;
-            let link = PathBuf::from(link);
-            if !link_target_is_safe(&relative, &link) {
-                return Err(DshrError::invalid_input(format!(
-                    "runtime pack: symlink '{}' -> '{}' leaves the pack",
-                    relative.display(),
-                    link.display()
-                )));
-            }
-            create_symlink(dest, &relative, &link)?;
-            continue;
-        }
-        if zip_special_entry(mode) {
-            return Err(DshrError::invalid_input(format!(
-                "runtime pack: unsupported entry type for '{}'",
-                relative.display()
-            )));
-        }
-        unpacked = unpacked.saturating_add(entry.size());
-        if unpacked > MAX_UNPACKED_BYTES {
-            return Err(DshrError::invalid_input(format!(
-                "runtime pack: unpacked size exceeds {MAX_UNPACKED_BYTES} bytes"
-            )));
-        }
-        let target = ensure_directory(dest, relative.parent().unwrap_or_else(|| Path::new("")))?
-            .join(relative.file_name().ok_or_else(|| {
-                DshrError::invalid_input(format!(
-                    "runtime pack: entry '{}' has no file name",
-                    relative.display()
-                ))
-            })?);
-        // Duplicate names are legal in a zip; overwrite rather than fail.
-        let mut handle = match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)
-        {
-            Ok(handle) => handle,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                fs::remove_file(&target)?;
-                OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&target)?
-            }
-            Err(error) => return Err(error.into()),
-        };
-        io::copy(&mut entry, &mut handle)?;
-        drop(handle);
-        set_mode(&target, mode)?;
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn create_symlink(root: &Path, relative: &Path, link: &Path) -> Result<()> {
-    let target = ensure_directory(root, relative.parent().unwrap_or_else(|| Path::new("")))?.join(
-        relative.file_name().ok_or_else(|| {
-            DshrError::invalid_input("runtime pack: symlink has no name".to_owned())
-        })?,
-    );
-    if fs::symlink_metadata(&target).is_ok() {
-        let _ = fs::remove_file(&target);
-    }
-    std::os::unix::fs::symlink(link, &target)?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn create_symlink(_root: &Path, relative: &Path, _link: &Path) -> Result<()> {
-    Err(DshrError::invalid_input(format!(
-        "runtime pack: symlinks are not supported on this platform ('{}')",
-        relative.display()
-    )))
-}
-
-#[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = if mode & 0o111 != 0 { 0o755 } else { 0o644 };
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn set_mode(_path: &Path, _mode: u32) -> Result<()> {
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use std::io;
@@ -1027,6 +622,7 @@ mod tests {
 
     use tempfile::TempDir;
 
+    use super::node::download_pack;
     use super::*;
 
     fn sha256_of(path: &Path) -> String {

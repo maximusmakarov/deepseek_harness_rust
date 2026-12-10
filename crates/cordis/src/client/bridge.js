@@ -813,7 +813,7 @@
   }
 
   // DSH slot name -> shell region id. Exhaustive over the 122-slot reference
-  // catalog (crates/cordis/src/slot-catalog.json) plus the two legacy dshr keys;
+  // catalog (crates/cordis/src/client/slot-catalog.json) plus the two legacy dshr keys;
   // unknown names fall back to `panel` so older plugins keep rendering.
   const SLOT_REGIONS = Object.freeze({
     "contextMenu.content": "panel",

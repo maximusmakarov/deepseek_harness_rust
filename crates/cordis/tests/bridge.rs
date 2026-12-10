@@ -17,8 +17,8 @@ fn bridge_protocol_and_lifecycle() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let output = Command::new("node")
         .arg(root.join("tests/bridge_harness.mjs"))
-        .arg(root.join("src/bridge.js"))
-        .arg(root.join("src/slot-catalog.json"))
+        .arg(root.join("src/client/bridge.js"))
+        .arg(root.join("src/client/slot-catalog.json"))
         .output()
         .expect("run node");
     let stdout = String::from_utf8_lossy(&output.stdout);
