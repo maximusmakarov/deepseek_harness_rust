@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::hash::{Hash, Hasher};
 use std::net::SocketAddr;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
@@ -12,10 +11,14 @@ use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+mod auth;
 mod config_forms;
 mod fs_api;
 mod models_api;
 mod plugin_control;
+
+pub(crate) use auth::{authorize, authorize_service};
+use auth::RateLimit;
 mod skills_bridge;
 
 pub use skills_bridge::{SidecarSkills, refresh_plugin_skills};
@@ -24,7 +27,7 @@ use async_trait::async_trait;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::middleware::{self, Next};
+use axum::middleware;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -780,74 +783,6 @@ impl ReviewAudit for FileReviewAudit {
     }
 }
 
-struct RateLimit {
-    limit: u32,
-    buckets: std::sync::Mutex<HashMap<u64, Bucket>>,
-}
-struct Bucket {
-    window: Instant,
-    count: u32,
-}
-
-impl RateLimit {
-    fn new(limit: u32) -> Self {
-        Self {
-            limit,
-            buckets: std::sync::Mutex::new(HashMap::new()),
-        }
-    }
-
-    fn allow(&self, key: &str) -> bool {
-        if self.limit == 0 {
-            return true;
-        }
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        key.hash(&mut hasher);
-        let key = hasher.finish();
-        let now = Instant::now();
-        let mut buckets = self
-            .buckets
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        let bucket = buckets.entry(key).or_insert(Bucket {
-            window: now,
-            count: 0,
-        });
-        if now.duration_since(bucket.window) >= Duration::from_secs(60) {
-            bucket.window = now;
-            bucket.count = 0;
-        }
-        if bucket.count >= self.limit {
-            return false;
-        }
-        bucket.count += 1;
-        true
-    }
-}
-
-async fn rate_limit(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    let path = request.uri().path();
-    if !path.starts_with("/v1/") || path == "/v1/health" || state.config.rate_limit_per_min == 0 {
-        return next.run(request).await;
-    }
-    let headers = request.headers();
-    let key = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .or_else(|| session_cookie(headers))
-        .unwrap_or("anonymous");
-    if state.rate_limit.allow(key) {
-        next.run(request).await
-    } else {
-        (
-            StatusCode::TOO_MANY_REQUESTS,
-            [(header::RETRY_AFTER, "60")],
-            Json(json!({"error": "rate limit exceeded"})),
-        )
-            .into_response()
-    }
-}
-
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(index))
@@ -977,7 +912,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/rpc", post(rpc))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
-        .layer(middleware::from_fn_with_state(state.clone(), rate_limit))
+        .layer(middleware::from_fn_with_state(state.clone(), auth::rate_limit))
         .with_state(state)
 }
 
@@ -2371,7 +2306,7 @@ async fn internal_agents(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
-    internal_token_matches(&state, &headers)?;
+    auth::internal_token_matches(&state, &headers)?;
     let (agents, revision) = state.agents.snapshot();
     Ok(Json(json!({ "agents": agents, "revision": revision })))
 }
@@ -2385,7 +2320,7 @@ async fn internal_session_snapshot(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
-    internal_token_matches(&state, &headers)?;
+    auth::internal_token_matches(&state, &headers)?;
     let summaries = state
         .session_summaries()
         .await
@@ -2497,27 +2432,6 @@ async fn publish_session(state: &AppState, id: &str) {
 
 /// C5.5: service calls from a plugin host half carry the per-run internal token
 /// instead of the user's bearer token.
-fn authorize_service(state: &AppState, headers: &HeaderMap) -> Result<(), StatusCode> {
-    if state.config.internal_token.is_some() && internal_token_matches(state, headers).is_ok() {
-        return Ok(());
-    }
-    authorize(state, headers, None)
-}
-
-fn internal_token_matches(state: &AppState, headers: &HeaderMap) -> Result<(), StatusCode> {
-    let Some(expected) = state.config.internal_token.as_deref() else {
-        return Err(StatusCode::NOT_FOUND);
-    };
-    let presented = headers
-        .get("x-dshr-internal-token")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    if presented.is_empty() || presented != expected {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-    Ok(())
-}
-
 /// C5.3: live internal session feed (SSE).
 ///
 /// Same token as the snapshot; `resync` is emitted when a listener fell behind,
@@ -2526,7 +2440,7 @@ async fn internal_session_events(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>>, StatusCode> {
-    internal_token_matches(&state, &headers)?;
+    auth::internal_token_matches(&state, &headers)?;
     Ok(Sse::new(session_feed_stream(state.feed.subscribe())).keep_alive(KeepAlive::default()))
 }
 
@@ -4701,38 +4615,6 @@ async fn session_events(
         }
     };
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
-}
-
-fn session_cookie(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|cookies| {
-            cookies.split(';').find_map(|cookie| {
-                let (name, value) = cookie.trim().split_once('=')?;
-                (name == "dshr_session").then_some(value)
-            })
-        })
-}
-
-pub(crate) fn authorize(
-    state: &AppState,
-    headers: &HeaderMap,
-    query_token: Option<&str>,
-) -> Result<(), StatusCode> {
-    let header_token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "));
-    let cookie_token = session_cookie(headers);
-    if header_token == Some(state.config.token.as_str())
-        || query_token == Some(state.config.token.as_str())
-        || cookie_token == Some(state.session_cookie.as_str())
-    {
-        Ok(())
-    } else {
-        Err(StatusCode::UNAUTHORIZED)
-    }
 }
 
 fn not_found(error: DshrError) -> StatusCode {

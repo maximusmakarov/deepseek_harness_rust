@@ -4603,3 +4603,12 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   `/v1/workspace/file` с `../` за пределы workspace отвечает 403.
 - Дальше W2: cli/cordis; W5-тесты для browser/office/lsp/search выполняются
   параллельно сабагентом.
+
+## Раунд 264 — W2: auth/rate-limit вынесены из server/lib.rs
+
+- `server/src/auth.rs`: bearer/cookie/query auth, service internal-token auth,
+  rate limiter и HTTP middleware; `lib.rs` ре-экспортирует `authorize`/
+  `authorize_service`, маршрут использует `auth::rate_limit`.
+- `server/src/lib.rs` 5 159 → 5 041; модули: config_forms, plugin_control,
+  fs_api, auth.
+- HTTP 48/48 (включая fs-тесты), workspace tests/clippy/fmt.
