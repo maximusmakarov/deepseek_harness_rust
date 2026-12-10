@@ -12,7 +12,7 @@ const MAX_REDIRECTS: usize = 3;
 
 pub struct WebFetchTool {
     allow_private: bool,
-    client: reqwest::Client,
+    client: Result<reqwest::Client, String>,
 }
 
 impl Default for WebFetchTool {
@@ -29,7 +29,7 @@ impl WebFetchTool {
             .redirect(reqwest::redirect::Policy::none())
             .user_agent("dshr/0.1")
             .build()
-            .expect("http client");
+            .map_err(|error| error.to_string());
         Self {
             allow_private,
             client,
@@ -65,8 +65,11 @@ impl Tool for WebFetchTool {
 
         for _ in 0..=MAX_REDIRECTS {
             self.check_url(&url).await?;
-            let response = self
+            let client = self
                 .client
+                .as_ref()
+                .map_err(|error| ToolError::Failed(format!("http client: {error}")))?;
+            let response = client
                 .get(url.clone())
                 .send()
                 .await

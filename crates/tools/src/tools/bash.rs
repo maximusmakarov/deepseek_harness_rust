@@ -83,7 +83,9 @@ impl BashTool {
         if !shells.contains_key(&key) {
             shells.insert(key.clone(), spawn_shell(ctx, self.sandbox.as_ref())?);
         }
-        let shell = shells.get_mut(&key).expect("shell");
+        let Some(shell) = shells.get_mut(&key) else {
+            return Err(ToolError::Failed("shell disappeared".into()));
+        };
         let encoded = base64::engine::general_purpose::STANDARD.encode(command.as_bytes());
         let lines = format!("eval \"$(printf %s '{encoded}' | base64 -d)\"\n");
         if shell.stdin.write_all(lines.as_bytes()).await.is_err()

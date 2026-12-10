@@ -84,7 +84,10 @@ impl BrowserManager {
                 handler: task,
             });
         }
-        Ok(state.as_ref().expect("session").page.clone())
+        state
+            .as_ref()
+            .map(|session| session.page.clone())
+            .ok_or_else(|| BrowserError::Failed("browser session is not initialized".into()))
     }
 
     pub async fn open(&self, url: &str) -> Result<Value, BrowserError> {

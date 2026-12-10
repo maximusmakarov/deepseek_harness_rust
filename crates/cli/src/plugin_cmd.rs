@@ -738,7 +738,7 @@ fn cordis_mut(root: &mut Value) -> Result<&mut Vec<Value>> {
     }
     let plugins = root
         .as_object_mut()
-        .expect("object")
+        .ok_or_else(|| DshrError::config("configuration root must be a mapping"))?
         .entry("plugins")
         .or_insert_with(|| json!({"cordis": []}));
     let cordis = plugins
@@ -781,7 +781,7 @@ fn servers_mut(root: &mut Value) -> Result<&mut Vec<Value>> {
     }
     let mcp = root
         .as_object_mut()
-        .expect("object")
+        .ok_or_else(|| DshrError::config("configuration root must be a mapping"))?
         .entry("mcp")
         .or_insert_with(|| json!({"servers": []}));
     let servers = mcp

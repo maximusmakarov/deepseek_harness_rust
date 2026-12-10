@@ -431,7 +431,7 @@ impl Config {
 /// JSON Schema for the config document, generated from the Rust types.
 #[must_use]
 pub fn json_schema() -> serde_json::Value {
-    serde_json::to_value(schemars::schema_for!(Config)).expect("schema is serializable")
+    serde_json::to_value(schemars::schema_for!(Config)).unwrap_or(serde_json::json!({}))
 }
 
 /// One layer in the resolution chain.

@@ -312,10 +312,13 @@ fn spawn_agent(
     workspace: PathBuf,
 ) {
     std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .expect("tokio runtime");
+        else {
+            eprintln!("tui: cannot start the async runtime");
+            return;
+        };
         runtime.block_on(async move {
             let approver: Arc<dyn Approver> = Arc::new(ChannelApprover {
                 events: events.clone(),

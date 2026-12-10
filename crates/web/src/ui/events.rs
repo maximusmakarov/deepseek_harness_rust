@@ -47,7 +47,7 @@ pub(crate) fn push_text(nodes: RwSignal<Vec<ChatNode>>, streaming: RwSignal<bool
 }
 
 /// Ensures a running assistant node exists for a tool call.
-pub(crate) fn running_assistant(nodes: &mut Vec<ChatNode>) -> &mut ChatNode {
+pub(crate) fn running_assistant(nodes: &mut Vec<ChatNode>) -> Option<&mut ChatNode> {
     let needs_push = !matches!(
         nodes.last(),
         Some(node) if node.kind == "assistant-step" && node.status == "running"
@@ -62,7 +62,7 @@ pub(crate) fn running_assistant(nodes: &mut Vec<ChatNode>) -> &mut ChatNode {
         node.key = format!("{turn}:{seq}");
         nodes.push(node);
     }
-    nodes.last_mut().expect("running assistant node")
+    nodes.last_mut()
 }
 
 pub(crate) fn push_tool_start(
@@ -74,7 +74,9 @@ pub(crate) fn push_tool_start(
 ) {
     let preview = tool_diff_preview(name, &input);
     nodes.update(|items| {
-        let node = running_assistant(items);
+        let Some(node) = running_assistant(items) else {
+            return;
+        };
         let seq = node.calls.len();
         node.calls.push(ToolCallView {
             id: format!("call-{seq}"),
@@ -105,7 +107,9 @@ pub(crate) fn push_tool_end(nodes: RwSignal<Vec<ChatNode>>, name: &str, ok: bool
                 call.result = content.to_owned();
             }
             None => {
-                let node = running_assistant(items);
+                let Some(node) = running_assistant(items) else {
+                    return;
+                };
                 let seq = node.calls.len();
                 node.calls.push(ToolCallView {
                     id: format!("call-{seq}"),

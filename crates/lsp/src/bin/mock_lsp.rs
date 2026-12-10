@@ -112,7 +112,7 @@ fn read_message(reader: &mut impl BufRead) -> Option<Vec<u8>> {
 }
 
 fn send(stdout: &mut impl Write, value: &Value) {
-    let body = serde_json::to_vec(value).expect("json");
+    let body = serde_json::to_vec(value).unwrap_or_default();
     let _ = write!(stdout, "Content-Length: {}\r\n\r\n", body.len());
     let _ = stdout.write_all(&body);
     let _ = stdout.flush();

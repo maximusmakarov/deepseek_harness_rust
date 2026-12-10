@@ -935,7 +935,10 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("build dshr desktop")
+        .unwrap_or_else(|error| {
+            eprintln!("dshr-desktop: cannot build the app: {error}");
+            std::process::exit(1);
+        })
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 stop_server(app);
@@ -2117,8 +2120,10 @@ fn install_downloaded_update(home: &Path) -> Result<PathBuf, String> {
             return Err("downloaded app is the running app".to_owned());
         }
         let helper = home.join("updates").join("install-update.sh");
-        std::fs::create_dir_all(helper.parent().expect("parent"))
-            .map_err(|error| error.to_string())?;
+        let Some(helper_parent) = helper.parent() else {
+            return Err("update helper path has no parent".to_owned());
+        };
+        std::fs::create_dir_all(helper_parent).map_err(|error| error.to_string())?;
         let script = "#!/bin/sh\nPID=$1\nSOURCE=$2\nTARGET=$3\nwhile kill -0 \"$PID\" 2>/dev/null; do sleep 0.2; done\nrm -rf \"$TARGET\"\ncp -R \"$SOURCE\" \"$TARGET\"\nopen \"$TARGET\"\n".to_owned();
         std::fs::write(&helper, script).map_err(|error| error.to_string())?;
         #[cfg(unix)]
@@ -2938,7 +2943,7 @@ fn wait_health(port: u16, timeout: Duration) -> std::io::Result<()> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if TcpStream::connect_timeout(
-            &format!("127.0.0.1:{port}").parse().expect("loopback addr"),
+            &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
             Duration::from_millis(250),
         )
         .is_ok()

@@ -167,19 +167,23 @@ fn apply_config_form_ops(value: &mut Value, ops: &[ConfigFormOp]) -> bool {
             if !cursor.is_object() {
                 *cursor = json!({});
             }
-            let object = cursor.as_object_mut().expect("object");
+            let Some(object) = cursor.as_object_mut() else {
+                return false;
+            };
             cursor = object.entry(segment.clone()).or_insert_with(|| json!({}));
         }
-        let last = segments.last().expect("segment");
+        let Some(last) = segments.last() else {
+            return false;
+        };
         match operation.op.as_str() {
             "set" => {
                 if !cursor.is_object() {
                     *cursor = json!({});
                 }
-                cursor
-                    .as_object_mut()
-                    .expect("object")
-                    .insert(last.clone(), operation.value.clone());
+                let Some(object) = cursor.as_object_mut() else {
+                    return false;
+                };
+                object.insert(last.clone(), operation.value.clone());
             }
             "unset" => {
                 if let Some(object) = cursor.as_object_mut() {

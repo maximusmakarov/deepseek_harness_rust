@@ -804,7 +804,10 @@ impl RateLimit {
         key.hash(&mut hasher);
         let key = hasher.finish();
         let now = Instant::now();
-        let mut buckets = self.buckets.lock().expect("rate limiter poisoned");
+        let mut buckets = self
+            .buckets
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let bucket = buckets.entry(key).or_insert(Bucket {
             window: now,
             count: 0,
@@ -1585,14 +1588,14 @@ async fn set_model_config(
         validate_reasoning_level(&document, &body.provider, &body.model, level)?;
     }
     let mut config = read_user_config(&state.config.home);
-    let model = config["model"].as_object_mut();
-    let model = match model {
-        Some(model) => model,
-        None => {
-            config["model"] = json!({});
-            config["model"].as_object_mut().expect("just inserted")
-        }
-    };
+    let root = config
+        .as_object_mut()
+        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    let model = root
+        .entry("model")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or(StatusCode::BAD_REQUEST)?;
     model.insert("provider".into(), json!(body.provider));
     model.insert("name".into(), json!(body.model));
     match body.base_url.filter(|url| !url.is_empty()) {
@@ -1694,7 +1697,7 @@ async fn set_search_config(
     }
     let search = config
         .as_object_mut()
-        .expect("object")
+        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?
         .entry("search")
         .or_insert_with(|| json!({}));
     let search = search.as_object_mut().ok_or(StatusCode::BAD_REQUEST)?;
@@ -1776,7 +1779,7 @@ async fn set_ui_config(
         .to_owned();
     let ui = config
         .as_object_mut()
-        .expect("object")
+        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?
         .entry("ui")
         .or_insert_with(|| json!({}));
     let ui = ui.as_object_mut().ok_or(StatusCode::BAD_REQUEST)?;

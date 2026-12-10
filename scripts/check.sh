@@ -70,6 +70,7 @@ step scripts/check-runtime-assets.sh
 step scripts/test-sync-homebrew-tap.sh
 step deny_check
 step cargo clippy --workspace --all-targets -- -D warnings
+step python3 scripts/audit-unwraps.py --check
 step workspace_tests
 step cargo test --workspace --doc
 step web_check

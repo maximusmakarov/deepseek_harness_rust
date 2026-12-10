@@ -458,8 +458,7 @@ impl OAuthState {
                 .is_some_and(|at| at <= Instant::now() + OAUTH_SKEW),
             None => true,
         };
-        if !expired {
-            let token = guard.as_ref().expect("token present");
+        if !expired && let Some(token) = guard.as_ref() {
             return Ok(token.access.clone());
         }
         let refresh = guard.as_ref().and_then(|token| token.refresh.clone());

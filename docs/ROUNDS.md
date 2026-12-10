@@ -4582,3 +4582,15 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   (`config_forms::*`, `plugin_control::*`), тесты HTTP 46/46.
 - Дальше по W2: аналогичный вынос из `cli` и `cordis`; пока один модуль за
   раунд, чтобы не смешивать поведенческие правки с перемещением.
+
+## Раунд 262 — W4: production unwrap-аудит и гейт
+
+- `scripts/audit-unwraps.py` считает `.unwrap()/.expect()` вне `#[cfg(test)]`
+  по файлам; `--check` падает при любом production-сайте (аннотация
+  `// unwrap-audit: allow` для осознанных инвариантов).
+- Production-сайты сведены к **0**: убраны паники в rate limiter/server config,
+  config-forms ops, CLI plugin config, schema JSON, web client, bash shell,
+  web assistant-node, tui runtime, browser session, MCP token, LSP mock,
+  desktop startup/update helper. Тестовые `unwrap` (888) разрешены.
+- `scripts/check.sh` теперь запускает аудит после clippy; TECH-DEBT W4
+  переведён в «начато/гейт».
