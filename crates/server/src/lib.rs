@@ -17,8 +17,8 @@ mod fs_api;
 mod models_api;
 mod plugin_control;
 
-pub(crate) use auth::{authorize, authorize_service};
 use auth::RateLimit;
+pub(crate) use auth::{authorize, authorize_service};
 mod skills_bridge;
 
 pub use skills_bridge::{SidecarSkills, refresh_plugin_skills};
@@ -912,7 +912,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/rpc", post(rpc))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
-        .layer(middleware::from_fn_with_state(state.clone(), auth::rate_limit))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::rate_limit,
+        ))
         .with_state(state)
 }
 

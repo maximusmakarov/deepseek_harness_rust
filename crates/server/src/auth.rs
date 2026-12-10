@@ -7,11 +7,11 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
+use axum::Json;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde_json::json;
 
 use crate::AppState;
@@ -89,10 +89,7 @@ pub(crate) async fn rate_limit(
     }
 }
 
-pub(crate) fn authorize_service(
-    state: &AppState,
-    headers: &HeaderMap,
-) -> Result<(), StatusCode> {
+pub(crate) fn authorize_service(state: &AppState, headers: &HeaderMap) -> Result<(), StatusCode> {
     if state.config.internal_token.is_some() && internal_token_matches(state, headers).is_ok() {
         return Ok(());
     }
