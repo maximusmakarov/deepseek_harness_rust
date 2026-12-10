@@ -1124,3 +1124,18 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   «first send dispatches the turn»).
 - Дальше: plugin-actions кластер в `App`, остаток `models/view.rs`, затем
   `desktop/main.rs` (3 375).
+
+## Раунд 300 — монолиты: updater десктопа вынесен в `desktop/updates.rs`
+
+- `crates/desktop/src/main.rs` 3 375 → **2 870**; новый
+  `crates/desktop/src/updates.rs` (**517**): `Release`/`UpdateChannel`, канал и
+  статус (persist, stamp, classify), проверка GitHub Releases (stable/beta,
+  парсинг), скачивание, sha256, установка и поиск app-бандла, `is_newer`.
+- Tauri-команды (`update_state`/`save_update_channel_form`/`update_check`/
+  `update_download`/`update_install`) остались в `main.rs`: `generate_handler!`
+  с путём модуля требует публичных macro-импортов, поэтому срез без них; тела
+  команд не менялись.
+- Проверки: desktop **53** теста (50 unit + 3 integration), `cargo fmt` и
+  `clippy -D warnings` чистые.
+- Дальше: tray и server-lifecycle десктопа; web — plugin-actions и остаток
+  `models/view.rs`.
