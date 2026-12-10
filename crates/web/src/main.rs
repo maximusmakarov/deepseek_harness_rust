@@ -8,6 +8,7 @@ mod session_new;
 mod session_open;
 mod sessions_sync;
 mod shell;
+mod shell_settings;
 mod ui;
 mod workspace_tree;
 
@@ -328,194 +329,38 @@ fn App() -> impl IntoView {
         });
     };
     let settings_server = RwSignal::new(String::new());
-    let load_ui_config = move || {
-        let value = token.get_untracked();
-        spawn_local(async move {
-            match get_json::<UiConfigResponse>("/v1/config/ui", &value).await {
-                Ok(config) => {
-                    if !config.language.is_empty() {
-                        lang.set(dshr_i18n::Lang::parse(&config.language));
-                        settings_language.set(config.language.clone());
-                    }
-                    if PRESET_OPTIONS
-                        .iter()
-                        .any(|option| option.key == config.default_preset)
-                    {
-                        default_preset.set(config.default_preset.clone());
-                    }
-                    enter_to_send.set(config.enter_to_send);
-                    settings_ui_status.set(format!(
-                        "language: {} · default: {}",
-                        config.language, config.default_preset
-                    ));
-                }
-                Err(error) => settings_ui_status.set(format!("error: {error}")),
-            }
-        });
+    let settings_ctx = shell_settings::SettingsCtx {
+        account,
+        answer,
+        current,
+        default_preset,
+        desktop_update,
+        enter_to_send,
+        lang,
+        preset,
+        settings_brave,
+        settings_language,
+        settings_open,
+        settings_search,
+        settings_server,
+        settings_ui_status,
+        status,
+        token,
+        health_signals,
     };
-    let load_desktop_update = move || {
-        let value = token.get_untracked();
-        spawn_local(async move {
-            if let Ok(state) = get_json::<DesktopUpdateResponse>("/v1/desktop/update", &value).await
-            {
-                desktop_update.set(state);
-            }
-        });
-    };
-    let save_enter_to_send = move |enabled: bool| {
-        let token_value = token.get_untracked();
-        let status = settings_ui_status;
-        spawn_local(async move {
-            let body = serde_json::json!({"enter_to_send": enabled});
-            match post_json::<Value>("/v1/config/ui", &token_value, &body).await {
-                Ok(_) => {
-                    enter_to_send.set(enabled);
-                    status.set(format!(
-                        "Enter {}",
-                        if enabled {
-                            "sends"
-                        } else {
-                            "inserts a newline"
-                        }
-                    ));
-                }
-                Err(error) => status.set(format!("error: {error}")),
-            }
-        });
-    };
-    let save_default_preset = move |value: String| {
-        let token_value = token.get_untracked();
-        let status = settings_ui_status;
-        spawn_local(async move {
-            let body = serde_json::json!({"default_preset": value.clone()});
-            match post_json::<Value>("/v1/config/ui", &token_value, &body).await {
-                Ok(_) => {
-                    default_preset.set(value.clone());
-                    // No session is open: the composer is about to start one,
-                    // so it should show the mode it will actually use.
-                    if current.get_untracked().is_none() {
-                        preset.set(value.clone());
-                    }
-                    status.set(format!("default preset: {value}"));
-                }
-                Err(error) => status.set(format!("error: {error}")),
-            }
-        });
-    };
-    let save_language = move |language: String| {
-        let value = token.get_untracked();
-        let status = settings_ui_status;
-        spawn_local(async move {
-            let body = serde_json::json!({"language": language.clone()});
-            match post_json::<Value>("/v1/config/ui", &value, &body).await {
-                Ok(_) => {
-                    lang.set(dshr_i18n::Lang::parse(&language));
-                    settings_language.set(language.clone());
-                    status.set(format!("language saved: {language}"));
-                }
-                Err(error) => status.set(format!("error: {error}")),
-            }
-        });
-    };
-    let save_credential_onboarding = move |enabled: bool| {
-        let value = token.get_untracked();
-        let status = settings_ui_status;
-        spawn_local(async move {
-            match post_json::<Value>(
-                "/v1/config/ui",
-                &value,
-                &serde_json::json!({"credential_onboarding": enabled}),
-            )
-            .await
-            {
-                Ok(_) => {
-                    account.update(|info| info.credential_onboarding = enabled);
-                    status.set(format!(
-                        "credential onboarding: {}",
-                        if enabled { "on" } else { "off" }
-                    ));
-                }
-                Err(error) => status.set(format!("error: {error}")),
-            }
-        });
-    };
-    // The Account section is a read-only projection of the health handshake;
-    // a refresh re-reads the same fields the startup path got.
-    let load_account = move || {
-        let value = token.get_untracked();
-        spawn_local(async move {
-            if let Ok(health) = get_json::<HealthResponse>("/v1/health", &value).await {
-                apply_health(health, health_signals);
-            }
-        });
-    };
-    let load_server = move || {
-        let value = token.get_untracked();
-        spawn_local(async move {
-            let origin = web_sys::window()
-                .and_then(|window| window.location().origin().ok())
-                .unwrap_or_default();
-            let health = match get_json::<Value>("/v1/health", &value).await {
-                Ok(answer) => answer
-                    .get("status")
-                    .and_then(|status| status.as_str())
-                    .unwrap_or("ok")
-                    .to_owned(),
-                Err(error) => format!("error: {error}"),
-            };
-            let model = match get_json::<ModelConfigResponse>("/v1/config/model", &value).await {
-                Ok(config) => {
-                    let effort = config
-                        .reasoning_effort
-                        .map(|level| format!(" · reasoning {level}"))
-                        .unwrap_or_default();
-                    format!("{} · {}{effort}", config.active_provider, config.model)
-                }
-                Err(_) => "unknown".to_owned(),
-            };
-            settings_server.set(format!(
-                "{origin} · health: {health} · active: {model}\nРежим (встроенный сервер / attach) и URL задаются в Settings десктопа."
-            ));
-        });
-    };
-    let save_search = move || {
-        let value = token.get_untracked();
-        let body = serde_json::json!({
-            "api_key": settings_brave.get_untracked(),
-        });
-        spawn_local(async move {
-            match post_json::<Value>("/v1/config/search", &value, &body).await {
-                Ok(_) => {
-                    settings_search.set("saved".into());
-                    settings_brave.set(String::new());
-                }
-                Err(error) => settings_search.set(format!("error: {error}")),
-            }
-        });
-    };
-    // Deep link used by the desktop shell: `#settings` opens this surface.
-    {
-        let open_settings = settings_open;
-        let load_s = load_search;
-        let load_srv = load_server;
-        let load_acct = load_account;
-        let load_ui = load_ui_config;
-        Effect::new(move |_| {
-            let hash = web_sys::window()
-                .and_then(|window| window.location().hash().ok())
-                .unwrap_or_default();
-            let search = web_sys::window()
-                .and_then(|window| window.location().search().ok())
-                .unwrap_or_default();
-            if hash == "#settings" || search.contains("settings=1") {
-                open_settings.set(true);
-                load_s();
-                load_srv();
-                load_acct();
-                load_ui();
-            }
-        });
-    }
+    let load_ui_config = move || shell_settings::load_ui_config(settings_ctx);
+    let load_desktop_update = move || shell_settings::load_desktop_update(settings_ctx);
+    let save_enter_to_send =
+        move |enabled: bool| shell_settings::save_enter_to_send(settings_ctx, enabled);
+    let save_default_preset =
+        move |value: String| shell_settings::save_default_preset(settings_ctx, value);
+    let save_language =
+        move |language: String| shell_settings::save_language(settings_ctx, language);
+    let save_credential_onboarding =
+        move |enabled: bool| shell_settings::save_credential_onboarding(settings_ctx, enabled);
+    let load_account = move || shell_settings::load_account(settings_ctx);
+    let load_server = move || shell_settings::load_server(settings_ctx);
+    let save_search = move || shell_settings::save_search(settings_ctx);
     let theme = RwSignal::new(initial_theme);
     let apply_theme = move |value: String| {
         let document = web_sys::window().and_then(|window| window.document());

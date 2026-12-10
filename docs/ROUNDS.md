@@ -1387,3 +1387,18 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: палитра команд и остаток обработчиков `App`.
+
+## Раунд 320 — монолиты: настройки шелла вынесены в `shell_settings.rs`
+
+- `crates/web/src/main.rs` 2 594 → **2 439**; новый
+  `crates/web/src/shell_settings.rs` (**384**): `SettingsCtx` (17 сигналов) +
+  `load_ui_config`, `load_desktop_update`, `save_enter_to_send`,
+  `save_default_preset`, `save_language`, `save_credential_onboarding`,
+  `load_account`, `load_server`, `save_search`.
+- Типы уточнил по компилятору: `account` — `RwSignal<AccountInfo>`,
+  `desktop_update` — `RwSignal<DesktopUpdateResponse>`; `PRESET_OPTIONS` лежит в
+  `ui::modes`. Проверил по `git show HEAD`, что `save_search` не вызывает
+  `load_search` — поведение не изменилось.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- Дальше: палитра команд и остаток обработчиков `App`.
