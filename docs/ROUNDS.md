@@ -1166,3 +1166,17 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
 - Дальше: settings-UI и sign-in десктопа; web — plugin-actions и остаток
   `models/view.rs`.
+
+## Раунд 303 — монолиты: settings-UI десктопа вынесен в `settings.rs`
+
+- `crates/desktop/src/main.rs` 2 207 → **1 792**; новый
+  `crates/desktop/src/settings.rs` (**431**): `DesktopState` (Child/base_url/
+  token), `ServerSettings` и его persistence, валидаторы server/provider,
+  `show_settings` (встроенное окно настроек), `SettingsForm`,
+  `validated_provider_settings`, `open_app_settings`.
+- Поля `DesktopState`/`ServerSettings`/`SettingsForm` стали `pub(crate)` — их
+  читают tray/lifecycle/команды; сигнатуры не менялись, в корне `use
+  settings::*`.
+- Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
+- Дальше: sign-in-flow и i18n/утилиты десктопа; затем web — plugin-actions и
+  остаток `models/view.rs`.
