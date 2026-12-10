@@ -1336,3 +1336,16 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: `open_session`/`new_session` (~120/74 строки, 22–23 захвата) и
   палитра — последние крупные кластеры `App`.
+
+## Раунд 316 — монолиты: `open_session` вынесен в `session_open.rs`
+
+- `crates/web/src/main.rs` 2 828 → **2 733**; новый
+  `crates/web/src/session_open.rs` (**181**): `OpenCtx` (20 сигналов) и `open` —
+  принятие сессии из сайдбара: сброс per-turn состояния, загрузка журнала,
+  `build_chat_nodes`, подписка на SSE через `connect_events`, `draft`-сохранение
+  и `broadcast_host_state` замыканием.
+- Лишний `sessions`-проп убран по подсказке компилятора (в теле не читается).
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- Дальше: `new_session` (~74 строки, 23 захвата) и палитра — последние крупные
+  кластеры `App`.

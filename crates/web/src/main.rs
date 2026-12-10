@@ -2,6 +2,7 @@ mod models;
 mod onboarding;
 mod plugin_actions;
 mod send_turn;
+mod session_open;
 mod sessions_sync;
 mod shell;
 mod ui;
@@ -11,7 +12,7 @@ use models::ModelsSettings;
 use onboarding::Onboarding;
 use shell::*;
 use ui::api::*;
-use ui::chat::{ChatNode, ChatRow, build_chat_nodes};
+use ui::chat::{ChatNode, ChatRow};
 use ui::chat_feed::chat_feed;
 use ui::composer::composer;
 use ui::events::*;
@@ -737,128 +738,32 @@ fn App() -> impl IntoView {
     };
 
     let open_session = move |id: String| {
-        let value = token.get_untracked();
-        // Do not persist the empty list over the previous session's queue
-        // while the session switch is in flight.
-        queue_synced.set(false);
-        current.set(Some(id.clone()));
-        busy.set(false);
-        queue.set(Vec::new());
-        // Attachments and the draft are per session too; the draft survives a
-        // switch/reload in localStorage, attachments do not (they are bytes).
-        attachments.set(Vec::new());
-        attachment_note.set(String::new());
-        prompt.set(load_draft(&id));
-        nodes.set(Vec::new());
-        streaming.set(false);
-        approval.set(None);
-        usage.set(UsageView::default());
-        let id_for_load = id.clone();
-        let value_for_load = value.clone();
-        let status = status;
-        let permission_id = id.clone();
-        let permission_token = value.clone();
-        spawn_local(async move {
-            if let Ok(data) = get_json::<PermissionResponse>(
-                &format!("/v1/sessions/{permission_id}/permission"),
-                &permission_token,
-            )
-            .await
-            {
-                if let Some(value) = data.preset {
-                    preset.set(value);
-                }
-                if let Some(value) = data.access {
-                    access.set(value);
-                }
-            }
-        });
-        spawn_local(async move {
-            match get_json::<SessionResponse>(
-                &format!("/v1/sessions/{id_for_load}"),
-                &value_for_load,
-            )
-            .await
-            {
-                Ok(data) => {
-                    if let Some(header) = data.session
-                        && !header.cwd.is_empty()
-                    {
-                        let cwd = header.cwd;
-                        workspace.set(cwd.clone());
-                        recent_workspaces.update(|paths| {
-                            if !paths.contains(&cwd) {
-                                paths.push(cwd);
-                            }
-                        });
-                    }
-                    nodes.set(build_chat_nodes(&data.messages));
-                    usage.set(data.usage);
-                    status.set(id_for_load.clone());
-                }
-                Err(error) => status.set(format!("error: {error}")),
-            }
-        });
-        // Restore the persisted follow-up queue for this session; local turns
-        // queued before the read completes are kept after it.
-        let queue_id = id.clone();
-        let queue_token = value.clone();
-        spawn_local(async move {
-            let restored: Vec<QueuedTurn> = get_json::<SessionQueueResponse>(
-                &format!("/v1/sessions/{queue_id}/queue"),
-                &queue_token,
-            )
-            .await
-            .ok()
-            .map(|data| {
-                data.turns
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, value)| queued_turn_from_value(value, index as u32 + 1))
-                    .collect()
-            })
-            .unwrap_or_default();
-            // A slower GET for the previous session must not write its queue
-            // into the newly selected one.
-            if current.get_untracked().as_deref() != Some(queue_id.as_str()) {
-                return;
-            }
-            let had_restored = !restored.is_empty();
-            queue.update(|list| {
-                let mut merged = restored;
-                merged.append(list);
-                for (index, item) in merged.iter_mut().enumerate() {
-                    item.id = index as u32 + 1;
-                }
-                *list = merged;
-            });
-            queue_next_id.set(queue.get_untracked().len() as u32 + 1);
-            queue_synced.set(true);
-            if had_restored {
-                // An idle server starts the restored turn even without a
-                // local send; a busy one ignores the request.
-                let _ = post_json::<Value>(
-                    &format!("/v1/sessions/{queue_id}/queue/drain"),
-                    &queue_token,
-                    &serde_json::json!({}),
-                )
-                .await;
-            }
-        });
-        connect_events(
+        session_open::open(
+            session_open::OpenCtx {
+                access,
+                approval,
+                attachment_note,
+                attachments,
+                busy,
+                current,
+                nodes,
+                preset,
+                prompt,
+                question,
+                queue,
+                queue_next_id,
+                queue_synced,
+                queue_version,
+                recent_workspaces,
+                status,
+                streaming,
+                token,
+                usage,
+                workspace,
+            },
+            broadcast_host_state,
             id,
-            value,
-            nodes,
-            streaming,
-            busy,
-            status,
-            approval,
-            question,
-            usage,
-            queue_version,
-            None,
         );
-        broadcast_host_state();
     };
 
     let new_session = move || {
