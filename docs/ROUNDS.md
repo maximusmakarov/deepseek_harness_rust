@@ -4594,3 +4594,12 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   desktop startup/update helper. Тестовые `unwrap` (888) разрешены.
 - `scripts/check.sh` теперь запускает аудит после clippy; TECH-DEBT W4
   переведён в «начато/гейт».
+
+## Раунд 263 — W2: fs_api и тесты файловых маршрутов
+
+- `server/src/fs_api.rs` — `workspace_file` и `list_dirs` (loopback/workspace
+  ограничения) вынесены из `lib.rs`; lib.rs 5 268 → 5 159.
+- Добавлены HTTP-тесты: `/v1/fs/dirs` возвращает только каталоги;
+  `/v1/workspace/file` с `../` за пределы workspace отвечает 403.
+- Дальше W2: cli/cordis; W5-тесты для browser/office/lsp/search выполняются
+  параллельно сабагентом.

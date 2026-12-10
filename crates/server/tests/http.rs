@@ -2196,3 +2196,40 @@ async fn text_and_pdf_attachments_reach_the_session() {
         "{transcript}"
     );
 }
+
+#[tokio::test]
+async fn fs_dirs_lists_only_directories() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(dir.path().join("sub")).expect("subdir");
+    std::fs::write(dir.path().join("file.txt"), "x").expect("file");
+    let app = router(state(dir.path()));
+    let uri = format!("/v1/fs/dirs?path={}", dir.path().display());
+    let (status, body) = call(&app, "GET", &uri, Some("test-token"), Body::empty()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let names: Vec<&str> = body["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .filter_map(|entry| entry["name"].as_str())
+        .collect();
+    assert!(names.contains(&"sub"), "{names:?}");
+    assert!(!names.contains(&"file.txt"), "{names:?}");
+}
+
+#[tokio::test]
+async fn workspace_file_rejects_a_path_outside_the_workspace() {
+    let root = tempfile::tempdir().expect("root");
+    let workspace = root.path().join("ws");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    std::fs::write(root.path().join("outside.txt"), "secret").expect("outside");
+    let app = router(state(&workspace));
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/v1/workspace/file?path=../outside.txt",
+        Some("test-token"),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
