@@ -830,6 +830,91 @@ impl Agent {
             }
 
             if calls.is_empty() {
+                // A tool-heavy step sometimes ends without any text block. Ask
+                // once more with tools disabled so the user always gets a final
+                // prose answer instead of "no text answer" after the work.
+                if text.trim().is_empty() && tool_calls > 0 && !cancel.is_cancelled() {
+                    let request = Request {
+                        model: self.provider.model().to_owned(),
+                        system: Some(format!(
+                            "{}\n\nThe tool work is finished. Answer the user's question now in plain text. Do not call tools.",
+                            self.config.system_prompt
+                        )),
+                        messages: self.session.derive_messages(),
+                        max_tokens: self.config.max_tokens,
+                        tools: Vec::new(),
+                        ..Request::default()
+                    };
+                    let final_started = Instant::now();
+                    let mut final_stream = match self.provider.stream(request, cancel.clone()).await
+                    {
+                        Ok(stream) => stream,
+                        Err(error) => {
+                            self.end_with_attempt(&turn, &error.to_string(), TurnEndReason::Error)?;
+                            return Err(AgentError::Llm(error.to_string()));
+                        }
+                    };
+                    let mut final_text = String::new();
+                    let mut final_assembler = BlockAssembler::new();
+                    while let Some(item) = final_stream.next().await {
+                        match item {
+                            Ok(StreamChunk::TextDelta { text: delta }) => {
+                                final_text.push_str(&delta);
+                                final_assembler.push(StreamChunk::TextDelta { text: delta });
+                            }
+                            Ok(chunk) => final_assembler.push(chunk),
+                            Err(LlmError::Cancelled) => {
+                                self.end_turn(&turn, TurnEndReason::Cancelled)?;
+                                return Err(AgentError::Cancelled);
+                            }
+                            Err(error) => {
+                                self.end_with_attempt(
+                                    &turn,
+                                    &error.to_string(),
+                                    TurnEndReason::Error,
+                                )?;
+                                return Err(AgentError::Llm(error.to_string()));
+                            }
+                        }
+                    }
+                    let final_output = match final_assembler.finish() {
+                        Ok(output) => output,
+                        Err(error) => {
+                            self.end_with_attempt(&turn, &error.to_string(), TurnEndReason::Error)?;
+                            return Err(AgentError::Llm(error.to_string()));
+                        }
+                    };
+                    usage.merge(final_output.usage);
+                    if !final_text.trim().is_empty() {
+                        let latency_ms =
+                            u64::try_from(final_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                        let final_assistant = SessionEvent::AssistantMessage {
+                            seq: self.session.next_seq(),
+                            at: now_rfc3339(),
+                            turn: turn.clone(),
+                            content: final_output.content,
+                            usage: final_output.usage,
+                            stop_reason: final_output.stop_reason,
+                            latency_ms: Some(latency_ms),
+                        };
+                        self.append_batch(vec![
+                            final_assistant,
+                            SessionEvent::TurnEnd {
+                                seq: self.session.next_seq() + 1,
+                                at: now_rfc3339(),
+                                turn: turn.clone(),
+                                reason: TurnEndReason::Completed,
+                            },
+                        ])?;
+                        return Ok(TurnReport {
+                            text: final_text,
+                            usage,
+                            steps: step + 1,
+                            tool_calls,
+                            reason: TurnEndReason::Completed,
+                        });
+                    }
+                }
                 let end_seq = self.session.next_seq() + 1;
                 self.append_batch(vec![
                     assistant,
@@ -1371,6 +1456,37 @@ mod tests {
             matches!(policy.decide("read", &input), Decision::Allow),
             "read keeps the normalized-workspace comparison"
         );
+    }
+
+    #[tokio::test]
+    async fn an_empty_completion_after_tools_asks_for_a_final_answer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("a.txt"), "hello").expect("write");
+        let mut agent = agent(
+            &dir,
+            vec![
+                tool_response("read", json!({"path": "a.txt"})),
+                vec![
+                    StreamChunk::Start {
+                        model: "test-model".into(),
+                    },
+                    StreamChunk::Done {
+                        stop_reason: StopReason::EndTurn,
+                    },
+                ],
+                text_response("final answer"),
+            ],
+            policy(&dir, PermissionMode::DangerFull, Arc::new(AutoApprover)),
+            4,
+        );
+
+        let report = agent
+            .run_turn("read the file", CancellationToken::new(), &NullObserver)
+            .await
+            .expect("turn");
+        assert_eq!(report.text, "final answer");
+        assert_eq!(report.tool_calls, 1);
+        assert_eq!(report.steps, 3);
     }
 
     #[tokio::test]

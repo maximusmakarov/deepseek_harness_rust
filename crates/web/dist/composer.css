@@ -644,3 +644,30 @@
   font-size: 11px;
   line-height: 16px;
 }
+
+/* Busy indicator while the model/tools are working. The infinity sign spins
+   instead of a generic ring so it reads as "running" without taking width. */
+.composer-working {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.working-infinity {
+  display: inline-block;
+  font-size: 17px;
+  line-height: 1;
+  animation: dshr-spin 1.4s linear infinite;
+}
+
+@keyframes dshr-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}

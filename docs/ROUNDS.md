@@ -4626,3 +4626,17 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   snippets, операторы, ошибки) — 10 всего; benchmark остаётся ignored.
 - Workspace suite: **655 passed + 3 ignored**; web 65, desktop 53, e2e 104;
   clippy/fmt зелёные. W5 по числу закрыт, остатки зафиксированы в TECH-DEBT.
+
+## Раунд 266 — финальный ответ после пустого tool-completion и индикатор работы
+
+- Причина «Turn finished without a text answer»: модель завершала tool-loop
+  пустым assistant-сообщением (без text-блоков). Теперь при `tool_calls > 0`
+  и пустом тексте агент делает один дополнительный запрос **без инструментов**
+  с инструкцией «ответь пользователю текстом»; полученный текст сохраняется
+  как финальный assistant-message. Если и он пуст — остаётся прежний явный
+  fallback.
+- Тест `an_empty_completion_after_tools_asks_for_a_final_answer`: tool → пустой
+  ответ → финальный текст, `tool_calls=1, steps=3`.
+- Composer показывает **вращающийся ∞ + Working** пока `busy` (модель или
+  инструменты работают); CSS-анимация, не занимает место.
+- Workspace 656 passed +3 ignored; web 65; e2e 104/104; clippy/fmt.

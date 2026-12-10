@@ -451,6 +451,12 @@ pub(crate) fn composer(
                 <span>{move || access_label(&access.get())}</span>
                 <Icon name="chevron-down" />
             </button>
+            {move || busy.get().then(|| view! {
+                <span class="composer-working" title="Model is working" aria-live="polite">
+                    <span class="working-infinity">"∞"</span>
+                    <span>"Working"</span>
+                </span>
+            })}
             <button
                 type="submit"
                 title=move || if busy.get() { "Queue message" } else { "Send" }
