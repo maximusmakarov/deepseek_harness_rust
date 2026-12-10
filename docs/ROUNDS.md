@@ -1402,3 +1402,12 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: палитра команд и остаток обработчиков `App`.
+
+## Раунд 321 — монолиты: переключение темы вынесено в `theme.rs`
+
+- `crates/web/src/main.rs` 2 439 → **2 428**; новый
+  `crates/web/src/theme.rs` (**62**): `ThemeCtx` (10 сигналов) + `apply_theme` —
+  сохранение выбора, патч DOM-классов и бамп версий plugin-фреймов.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- Дальше: палитра, `broadcast_host_state`/`save_permission` и остаток `App`.

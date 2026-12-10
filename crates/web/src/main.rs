@@ -9,6 +9,7 @@ mod session_open;
 mod sessions_sync;
 mod shell;
 mod shell_settings;
+mod theme;
 mod ui;
 mod workspace_tree;
 
@@ -362,31 +363,19 @@ fn App() -> impl IntoView {
     let load_server = move || shell_settings::load_server(settings_ctx);
     let save_search = move || shell_settings::save_search(settings_ctx);
     let theme = RwSignal::new(initial_theme);
-    let apply_theme = move |value: String| {
-        let document = web_sys::window().and_then(|window| window.document());
-        if let Some(root) = document
-            .as_ref()
-            .and_then(|document| document.document_element())
-        {
-            // `data-theme` stays for the legacy CSS and plugin frames; the
-            // official token sheet keys its dark palette off the body marker.
-            let _ = root.set_attribute("data-theme", &value);
-        }
-        if let Some(body) = document.as_ref().and_then(|document| document.body()) {
-            if value == "dark" {
-                let _ = body.set_attribute("data-ds-dark-theme", "");
-            } else {
-                let _ = body.remove_attribute("data-ds-dark-theme");
-            }
-        }
-        if let Some(storage) =
-            web_sys::window().and_then(|window| window.local_storage().ok().flatten())
-        {
-            let _ = storage.set_item("dshr-theme", &value);
-        }
-        // Every mounted frame follows the shell theme without a reload.
-        push_theme_all(&value);
+    let theme_ctx = theme::ThemeCtx {
+        anchors,
+        chains,
+        frame_versions,
+        nested,
+        nodes,
+        renderer_errors,
+        slots,
+        status,
+        theme,
+        token,
     };
+    let apply_theme = move |value: String| theme::apply_theme(theme_ctx, value);
     apply_theme(theme.get_untracked());
     provide_context(UiState {
         slots,
