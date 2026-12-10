@@ -1,5 +1,6 @@
 mod models;
 mod onboarding;
+mod panels;
 mod plugin_actions;
 mod send_turn;
 mod session_edit;
@@ -194,70 +195,19 @@ fn App() -> impl IntoView {
     // opens the tool call that a plugin asked about.
     let file_preview = RwSignal::new(None::<FilePreview>);
     let call_inspector = RwSignal::new(None::<Value>);
-    let open_file = move |path: String| {
-        if path.trim().is_empty() {
-            status.set("openFile: empty path".into());
-            return;
-        }
-        let token_value = token.get_untracked();
-        let requested = path.clone();
-        file_preview.set(Some(FilePreview {
-            path: path.clone(),
-            content: String::new(),
-            error: String::new(),
-            loading: true,
-        }));
-        spawn_local(async move {
-            let route = format!("/v1/workspace/file?path={}", encode(&requested));
-            match get_json::<Value>(&route, &token_value).await {
-                Ok(value) => {
-                    let content = value["content"].as_str().unwrap_or_default().to_owned();
-                    let truncated = value["truncated"].as_bool().unwrap_or(false);
-                    file_preview.set(Some(FilePreview {
-                        path: value["path"]
-                            .as_str()
-                            .map(str::to_owned)
-                            .unwrap_or(requested.clone()),
-                        content,
-                        error: if truncated {
-                            "truncated to the preview limit".to_owned()
-                        } else {
-                            String::new()
-                        },
-                        loading: false,
-                    }));
-                }
-                Err(error) => {
-                    file_preview.set(Some(FilePreview {
-                        path: requested,
-                        content: String::new(),
-                        error,
-                        loading: false,
-                    }));
-                }
-            }
-        });
+    let panels_ctx = panels::PanelsCtx {
+        active_slot,
+        call_inspector,
+        file_preview,
+        nodes,
+        panel_error,
+        panel_plugin,
+        status,
+        token,
+        workspace,
     };
-    let inspect_call = move |call_id: String| {
-        let found = nodes
-            .get_untracked()
-            .iter()
-            .flat_map(|node| node.calls.iter())
-            .find(|call| call.id == call_id)
-            .map(|call| {
-                serde_json::json!({
-                    "id": call.id,
-                    "name": call.name,
-                    "input": call.input,
-                    "ok": call.ok,
-                    "result": call.result,
-                })
-            });
-        match found {
-            Some(value) => call_inspector.set(Some(value)),
-            None => status.set(format!("inspectCall: unknown call '{call_id}'")),
-        }
-    };
+    let open_file = move |path: String| panels::open_file(panels_ctx, path);
+    let inspect_call = move |call_id: String| panels::inspect_call(panels_ctx, call_id);
 
     let bump_frame = move |name: &str| {
         let name = name.to_owned();
@@ -274,11 +224,7 @@ fn App() -> impl IntoView {
         panel_plugin.set(Some(half));
     };
 
-    let close_panel = move || {
-        panel_plugin.set(None);
-        active_slot.set(None);
-        panel_error.set(String::new());
-    };
+    let close_panel = move || panels::close_panel(panels_ctx);
     let version = RwSignal::new(String::new());
     // Labels mount before any fetch resolves, so Russian is the initial guess
     // and the first health reply corrects it. Mirrors `ui.language`'s default.

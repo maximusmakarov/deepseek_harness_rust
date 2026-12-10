@@ -1373,3 +1373,17 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: палитра команд и остаток обработчиков `App`.
+
+## Раунд 319 — монолиты: панели шелла вынесены в `panels.rs`
+
+- `crates/web/src/main.rs` 2 648 → **2 594**; новый
+  `crates/web/src/panels.rs` (**133**): `PanelsCtx` (9 сигналов) +
+  `open_file` (файловый инспектор), `inspect_call` (tool-call инспектор),
+  `close_panel` (сброс панели слота).
+- Первая попытка вырезать диапазон между `open_file` и `toggle_sidebar`
+  захватила объявления сигналов (`lang`, `settings_language`,
+  `sidebar_collapsed`) — откатил и вырезал три замыкания точечно, по их
+  собственным границам.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- Дальше: палитра команд и остаток обработчиков `App`.
