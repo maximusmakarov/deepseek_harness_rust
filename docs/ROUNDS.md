@@ -1207,3 +1207,16 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
 - Дальше: sign-in-команды десктопа; затем web — plugin-actions и остаток
   `models/view.rs`.
+
+## Раунд 306 — монолиты: sign-in-логика десктопа вынесена
+
+- `crates/desktop/src/main.rs` 1 572 → **1 507**; новый
+  `crates/desktop/src/signin_cmd.rs` (**95**): OAuth-поток (`start` — тред,
+  `signin::sign_in_with`, запись `DSH_DEEPSEEK_TOKEN` в `desktop.env`),
+  `SIGN_IN_CANCEL`/`sign_in_cancelled`/`cancel`, `open_browser`, оба
+  folder-picker'а.
+- В `main.rs` остались тонкие `#[tauri::command]`-обёртки с прежними именами и
+  сигнатурами — `generate_handler!` и JS-вызовы не менялись.
+- Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
+- Дальше: plugin/update команды десктопа; затем web — plugin-actions и остаток
+  `models/view.rs`.

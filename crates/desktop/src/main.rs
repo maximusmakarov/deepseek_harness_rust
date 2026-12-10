@@ -32,6 +32,7 @@ mod login_env;
 mod platform;
 mod settings;
 mod signin;
+mod signin_cmd;
 mod tray;
 mod updates;
 
@@ -41,93 +42,27 @@ pub(crate) use platform::*;
 pub(crate) use settings::*;
 pub(crate) use updates::*;
 
-static SIGN_IN_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-fn sign_in_cancelled() -> bool {
-    SIGN_IN_CANCEL.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-fn open_browser(url: &str, _redirect: &str, _state: &str) -> Result<(), String> {
-    open_url(url);
-    Ok(())
-}
-
 /// Stops a pending browser sign-in; the waiting loop polls the flag.
 #[tauri::command]
 async fn pick_project_folder() -> Result<Option<String>, String> {
-    Ok(rfd::AsyncFileDialog::new()
-        .set_title("Choose project folder")
-        .pick_folder()
-        .await
-        .map(|handle| handle.path().display().to_string()))
+    signin_cmd::pick_folder().await
 }
 
 #[tauri::command]
 async fn choose_project_folder(app: AppHandle) -> Result<(), String> {
-    let Some(handle) = rfd::AsyncFileDialog::new()
-        .set_title("Choose project folder")
-        .pick_folder()
-        .await
-    else {
-        return Ok(());
-    };
-    let home = home_dir();
-    save_desktop_folder(&home, Some(handle.path()))?;
-    stop_server(&app);
-    app.restart();
-    #[allow(unreachable_code)]
-    Ok(())
+    signin_cmd::choose_folder(app).await
 }
 
 #[tauri::command]
 fn cancel_sign_in() -> Result<(), String> {
-    SIGN_IN_CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
-    Ok(())
+    signin_cmd::cancel()
 }
 
 /// Browser sign-in against the public DeepSeek platform OAuth endpoints; the
 /// grant is stored as `DSH_DEEPSEEK_TOKEN` in `desktop.env`.
 #[tauri::command]
 fn sign_in_deepseek(app: AppHandle) -> Result<String, String> {
-    SIGN_IN_CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
-    std::thread::spawn(move || match signin::platform_origin() {
-        Ok(origin) => match signin::sign_in_with(
-            &origin,
-            signin::login_timeout(),
-            &sign_in_cancelled,
-            open_browser,
-        ) {
-            Ok(signed) => {
-                let home = home_dir();
-                let mut settings = load_provider_settings(&home).unwrap_or_default();
-                settings.provider = Some("deepseek-account".to_owned());
-                if settings.model.is_none() {
-                    settings.model = Some("deepseek-flash".to_owned());
-                }
-                settings.env.retain(|key, _| !key.starts_with("OPENAI_"));
-                settings
-                    .env
-                    .insert("DSH_DEEPSEEK_TOKEN".to_owned(), signed.token.clone());
-                match save_provider_settings(&home, &settings) {
-                    Ok(()) => log_line(
-                        &home,
-                        &format!(
-                            "signed in as {}",
-                            signed.user.as_deref().unwrap_or("(unknown)")
-                        ),
-                    ),
-                    Err(error) => log_line(&home, &format!("sign-in save failed: {error}")),
-                }
-                app.restart();
-            }
-            Err(error) => log_line(&home_dir(), &format!("sign-in failed: {error}")),
-        },
-        Err(error) => {
-            log_line(&home_dir(), &format!("sign-in: {error}"));
-            notify("dshr sign-in", &format!("failed: {error}"));
-        }
-    });
-    Ok("waiting for the browser".to_owned())
+    Ok(signin_cmd::start(app))
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
