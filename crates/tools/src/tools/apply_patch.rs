@@ -282,7 +282,11 @@ fn parse_patch(text: &str) -> Result<Vec<PatchOp>, ToolError> {
                     hunks,
                 });
             }
-            _ => unreachable!("section kind"),
+            _ => {
+                return Err(ToolError::InvalidArgs(format!(
+                    "unknown patch section in {path}"
+                )));
+            }
         }
     }
     Ok(operations)

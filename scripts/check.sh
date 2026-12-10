@@ -71,6 +71,7 @@ step scripts/test-sync-homebrew-tap.sh
 step deny_check
 step cargo clippy --workspace --all-targets -- -D warnings
 step python3 scripts/audit-unwraps.py --check
+step python3 scripts/repo-hygiene.py --check
 step workspace_tests
 step cargo test --workspace --doc
 step web_check

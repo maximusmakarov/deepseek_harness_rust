@@ -687,8 +687,14 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires a local Chrome/Chromium"]
     async fn navigates_screenshots_and_evaluates() {
+        // A real browser is the only honest check of the CUA tools; where no
+        // Chrome/Chromium is installed the test skips instead of pretending to
+        // cover the launch path.
+        if find_chrome().is_none() {
+            eprintln!("skip: no Chrome/Chromium on this machine (set CHROME)");
+            return;
+        }
         let dir = tempfile::tempdir().expect("tempdir");
         let manager = Arc::new(BrowserManager::new());
         let open = BrowserOpenTool::new(Arc::clone(&manager));

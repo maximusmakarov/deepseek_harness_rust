@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Count `.unwrap()`/`.expect()` outside `#[cfg(test)]` blocks.
+"""Count panic sites outside `#[cfg(test)]` blocks.
 
-W4 guard: production paths must not use panics as error handling. Test code is
-reported separately and is not gated. `--check` fails when a production site is
-found; annotate an intentional invariant with `// unwrap-audit: allow` on the
-same line.
+W4 guard: production paths must not use panics as error handling. Counted sites
+are `.unwrap()`, `.expect()` and the `panic!`/`unreachable!`/`todo!`/
+`unimplemented!` macros. Test code is reported separately and is not gated.
+`--check` fails when a production site is found; annotate an intentional
+invariant with `// unwrap-audit: allow` on the same line.
 """
 from __future__ import annotations
 
@@ -15,19 +16,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PATTERN = re.compile(r"\.(?:unwrap|expect)\s*\(")
+PANIC = re.compile(r"\b(?:panic|unreachable|todo|unimplemented)!\s*\(")
 TEST_ATTR = re.compile(r"#\[cfg\([^]]*\btest\b")
 
 
+TEST_FILE_MARKER = "// unwrap-audit: test-file"
+
+
 def scan(path: Path) -> tuple[int, int]:
+    text = path.read_text(errors="ignore")
+    if TEST_FILE_MARKER in "\n".join(text.splitlines()[:3]):
+        return 0, len(PATTERN.findall(text)) + len(PANIC.findall(text))
     depth = 0
     test_depth: int | None = None
     pending_test = False
     production = 0
     tests = 0
-    for line in path.read_text(errors="ignore").splitlines():
+    for line in text.splitlines():
         if TEST_ATTR.search(line):
             pending_test = True
-        hits = len(PATTERN.findall(line))
+        hits = len(PATTERN.findall(line)) + len(PANIC.findall(line))
         if hits and "unwrap-audit: allow" not in line:
             if test_depth is not None or pending_test:
                 tests += hits
@@ -64,7 +72,7 @@ def main() -> int:
             print(f"{prod:5} {test:5}  {path}")
     print(f"\nproduction={production} test={tests} files={len(rows)}")
     if args.check and production:
-        print("W4: production .unwrap()/.expect() sites found", file=sys.stderr)
+        print("W4: production panic sites (.unwrap()/.expect()/panic!) found", file=sys.stderr)
         return 1
     return 0
 

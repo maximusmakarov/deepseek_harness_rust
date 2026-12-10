@@ -29,6 +29,8 @@ jobs:
       # a host-only clippy run cannot type-check it. Keep those bodies tiny and
       # any shared logic host-compiled; the checker needs no Windows runner.
       - run: python3 scripts/check-platform-branches.py
+      - run: python3 scripts/repo-hygiene.py --check
+      - run: python3 scripts/audit-unwraps.py --check
       - name: vendored runtime assets
         if: runner.os == 'Linux'
         run: scripts/check-runtime-assets.sh
