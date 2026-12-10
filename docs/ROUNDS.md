@@ -1509,3 +1509,20 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: main-разметка (чат/композер) и titlebar/модалки `App`.
+
+## Раунд 330 — строка «Монолиты вне аудита W2» закрыта
+
+- Итог по файлам: `web/models.rs` 3 703 → 301+931+922+809+216+674;
+  `web/main.rs` 3 698 → **1 786** + 19 модулей/компонентов;
+  `desktop/main.rs` 3 375 → **694** + `settings`/`recovery`/`lifecycle`/`app`
+  и 7 модулей; `agent/lib.rs` 2 400 → 873+305+1 246.
+- Каждый из 33 срезов (раунды 289–329) — перемещение без изменения поведения,
+  с тестами, пересобранным `dist` и `web-e2e` после изменения web-кода.
+- Финальные гейты: workspace 658 тестов (0 FAILED), web 65, desktop 53,
+  `cargo fmt --all --check`, `clippy --workspace --all-targets -D warnings`,
+  `audit-unwraps --check` (production=0), `repo-hygiene: clean`,
+  **web-e2e 107/107**.
+- Строка перенесена из «Открыто» в «Закрыто (детальные записи)» с итоговой
+  таблицей; раздел «Открыто» пуст.
+- Остаток `web/main.rs` — композиция шелла (titlebar, sidebar, chat, диалоги)
+  на готовых модулях; это view-компонент, а не монолит логики.
