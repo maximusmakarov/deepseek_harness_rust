@@ -1097,3 +1097,15 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   пересборка dist и e2e не требуются (последний прогон 107/107 — раунд 296).
 - Дальше: кластеры `App` в `main.rs`, остаток `models/view.rs`, затем
   `desktop/main.rs` (3 375).
+
+## Раунд 298 — монолиты: чистые хелперы шелла вынесены из `main.rs`
+
+- `crates/web/src/main.rs` 3 341 → **3 289**, новый `crates/web/src/shell.rs`
+  (**62**): `tauri_invoke`/`invoke_desktop` (desktop-мост с graceful fallback),
+  `flatten_dirs` (дерево каталогов) и `session_matches` (фильтр сессий).
+- Убран осиротевший doc-комментарий про `?plugin=` deep link, висевший над
+  `tauri_invoke` (след старого кода).
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` + пересборка
+  `dshr`, **web-e2e 107/107**.
+- Дальше: `App` (3 289) — `send` и plugin-actions выносить в контекст-структуру,
+  как это сделали для сервера (`TurnSubmission`/`TurnSignals`).

@@ -1,4 +1,5 @@
 mod models;
+mod shell;
 mod onboarding;
 mod ui;
 
@@ -19,6 +20,7 @@ use ui::plugins::PackageCard;
 use ui::queue_dock::queue_dock;
 use ui::sidebar::{session_list, sidebar_head, sidebar_tail};
 use ui::slots::*;
+use shell::*;
 use ui::state::UiState;
 
 use leptos::prelude::*;
@@ -27,7 +29,6 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
-use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::MessageEvent;
@@ -35,51 +36,6 @@ use web_sys::MessageEvent;
 fn main() {
     console_error_panic_hook::set_once();
     leptos::mount::mount_to_body(App);
-}
-
-/// `?plugin=<name>` deep link: open that plugin's panel once the client list
-/// arrives (and connect automatically, since the token came with the link).
-/// Invoke a Tauri command from the desktop webview. Returns false in a plain
-/// browser (or when `withGlobalTauri` is unavailable), so the caller can show a
-/// hint instead of silently failing.
-fn tauri_invoke(command: &str) -> Option<js_sys::Promise> {
-    let window = web_sys::window()?;
-    let get =
-        |object: &JsValue, key: &str| js_sys::Reflect::get(object, &JsValue::from_str(key)).ok();
-    let tauri = get(&window.into(), "__TAURI__")?;
-    if tauri.is_undefined() || tauri.is_null() {
-        return None;
-    }
-    let core = get(&tauri, "core")?;
-    let invoke = get(&core, "invoke")?;
-    let function = invoke.dyn_into::<js_sys::Function>().ok()?;
-    function
-        .call1(&core, &JsValue::from_str(command))
-        .ok()?
-        .dyn_into::<js_sys::Promise>()
-        .ok()
-}
-
-fn invoke_desktop(command: &str) -> bool {
-    tauri_invoke(command).is_some()
-}
-
-fn flatten_dirs(
-    path: &str,
-    depth: usize,
-    children: &BTreeMap<String, Vec<DirEntry>>,
-    expanded: &BTreeSet<String>,
-    out: &mut Vec<(usize, DirEntry)>,
-) {
-    let Some(entries) = children.get(path) else {
-        return;
-    };
-    for entry in entries {
-        out.push((depth, entry.clone()));
-        if expanded.contains(&entry.path) {
-            flatten_dirs(&entry.path, depth + 1, children, expanded, out);
-        }
-    }
 }
 
 #[component]
@@ -3327,14 +3283,6 @@ fn App() -> impl IntoView {
             }
         })}
     }
-}
-
-/// Case-insensitive session filter over title, id and model.
-fn session_matches(session: &SessionSummary, query: &str) -> bool {
-    let title = session.title.clone().unwrap_or_default().to_lowercase();
-    title.contains(query)
-        || session.id.to_lowercase().contains(query)
-        || session.model.to_lowercase().contains(query)
 }
 
 #[cfg(test)]
