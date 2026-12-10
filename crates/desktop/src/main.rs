@@ -30,6 +30,7 @@ mod instance;
 mod lifecycle;
 mod login_env;
 mod platform;
+mod plugin_rpc;
 mod settings;
 mod signin;
 mod signin_cmd;
@@ -65,109 +66,21 @@ fn sign_in_deepseek(app: AppHandle) -> Result<String, String> {
     Ok(signin_cmd::start(app))
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-struct PluginEntry {
-    name: String,
-    enabled: bool,
-}
-
-fn server_call(
-    app: &tauri::AppHandle,
-    method: &str,
-    path: &str,
-    body: Option<&str>,
-) -> Result<String, String> {
-    let state = app
-        .try_state::<DesktopState>()
-        .ok_or_else(|| "the app is not running a server yet".to_owned())?;
-    let url = format!("{}{path}", server_base(&state.base_url));
-    let mut command = Command::new("curl");
-    command.args(["-fsS", "--max-time", "20", "-X", method, &url]);
-    command
-        .arg("-H")
-        .arg(format!("Authorization: Bearer {}", state.token));
-    if let Some(body) = body {
-        command.args(["-H", "content-type: application/json"]);
-        command.arg("--data-binary").arg(body);
-    }
-    let output = command.output().map_err(|error| format!("curl: {error}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("server request failed: {}", stderr.trim()));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
-}
-
 /// Plugin list for the Settings window (same endpoint the web UI uses).
 #[tauri::command]
-fn plugins_list(app: AppHandle) -> Result<Vec<PluginEntry>, String> {
-    let body = server_call(&app, "GET", "/v1/plugins/installed", None)?;
-    let parsed: serde_json::Value =
-        serde_json::from_str(&body).map_err(|error| format!("plugins: {error}"))?;
-    Ok(parsed
-        .get("plugins")
-        .and_then(serde_json::Value::as_array)
-        .map(|plugins| {
-            plugins
-                .iter()
-                .filter_map(|plugin| {
-                    Some(PluginEntry {
-                        name: plugin.get("name")?.as_str()?.to_owned(),
-                        enabled: plugin.get("enabled")?.as_bool().unwrap_or(false),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default())
+fn plugins_list(app: AppHandle) -> Result<Vec<plugin_rpc::PluginEntry>, String> {
+    plugin_rpc::list(app)
 }
 
 /// Enables or disables one Cordis plugin through the server.
 #[tauri::command]
 fn plugin_toggle(app: AppHandle, name: String, enabled: bool) -> Result<(), String> {
-    let body = serde_json::json!({ "name": name, "enabled": enabled }).to_string();
-    server_call(&app, "POST", "/v1/plugins/toggle", Some(&body))?;
-    Ok(())
+    plugin_rpc::toggle(app, name, enabled)
 }
 
 #[tauri::command]
 fn save_settings_form(app: AppHandle, form: SettingsForm) -> Result<(), String> {
-    let home = home_dir();
-    let existing = load_provider_settings(&home);
-    // A server-only save sends an empty provider and keeps the current route.
-    let provider = if form.provider.trim().is_empty() {
-        let mut kept = existing.clone().unwrap_or_default();
-        kept.env.retain(|name, _| {
-            matches!(
-                name.as_str(),
-                "DSH_DEEPSEEK_TOKEN"
-                    | "DEEPSEEK_API_KEY"
-                    | "OPENAI_API_KEY"
-                    | "OPENAI_BASE_URL"
-                    | "ROUTERAI_API_KEY"
-                    | "BRAVE_SEARCH_API_KEY"
-            )
-        });
-        kept
-    } else {
-        validated_provider_settings(
-            &form.provider,
-            &form.model,
-            &form.base_url,
-            &form.auth,
-            &form.secret,
-            existing.as_ref(),
-        )?
-    };
-    let server =
-        validated_server_settings(&form.server_mode, &form.server_url, &form.server_token)?;
-    if server.mode == "attach"
-        && let Some(url) = server.url.as_deref()
-    {
-        attach_health(url)?;
-    }
-    save_provider_settings(&home, &provider)?;
-    save_server_settings(&home, &server)?;
-    app.restart();
+    settings::save_form(app, form)
 }
 
 /// Settings window: the current updater state (channel, phase, typed error).

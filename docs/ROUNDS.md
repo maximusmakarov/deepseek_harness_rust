@@ -1220,3 +1220,15 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
 - Дальше: plugin/update команды десктопа; затем web — plugin-actions и остаток
   `models/view.rs`.
+
+## Раунд 307 — монолиты: plugin-RPC и сохранение настроек десктопа вынесены
+
+- `crates/desktop/src/main.rs` 1 507 → **1 420**; новый
+  `crates/desktop/src/plugin_rpc.rs` (**68**): `PluginEntry`, `server_call`
+  (curl с токеном живого сервера), `list`/`toggle`.
+- `save_settings_form` (~45 строк валидации и записи) переехал в
+  `settings::save_form`; в `main.rs` осталась тонкая `#[tauri::command]`-обёртка,
+  имена и сигнатуры команд не менялись.
+- Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
+- Дальше: `main()`/регистрация команд десктопа — последний кусок; затем web —
+  plugin-actions и остаток `models/view.rs`.

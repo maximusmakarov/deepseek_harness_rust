@@ -437,3 +437,43 @@ pub(crate) struct NetworkSettings {
     #[serde(default)]
     pub(crate) port: u16,
 }
+
+pub(crate) fn save_form(app: AppHandle, form: SettingsForm) -> Result<(), String> {
+    let home = home_dir();
+    let existing = load_provider_settings(&home);
+    // A server-only save sends an empty provider and keeps the current route.
+    let provider = if form.provider.trim().is_empty() {
+        let mut kept = existing.clone().unwrap_or_default();
+        kept.env.retain(|name, _| {
+            matches!(
+                name.as_str(),
+                "DSH_DEEPSEEK_TOKEN"
+                    | "DEEPSEEK_API_KEY"
+                    | "OPENAI_API_KEY"
+                    | "OPENAI_BASE_URL"
+                    | "ROUTERAI_API_KEY"
+                    | "BRAVE_SEARCH_API_KEY"
+            )
+        });
+        kept
+    } else {
+        validated_provider_settings(
+            &form.provider,
+            &form.model,
+            &form.base_url,
+            &form.auth,
+            &form.secret,
+            existing.as_ref(),
+        )?
+    };
+    let server =
+        validated_server_settings(&form.server_mode, &form.server_url, &form.server_token)?;
+    if server.mode == "attach"
+        && let Some(url) = server.url.as_deref()
+    {
+        attach_health(url)?;
+    }
+    save_provider_settings(&home, &provider)?;
+    save_server_settings(&home, &server)?;
+    app.restart();
+}
