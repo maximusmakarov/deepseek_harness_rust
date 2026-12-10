@@ -429,3 +429,11 @@ pub(crate) fn open_app_settings(app: AppHandle) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct NetworkSettings {
+    #[serde(default = "default_bind")]
+    pub(crate) bind: String,
+    #[serde(default)]
+    pub(crate) port: u16,
+}

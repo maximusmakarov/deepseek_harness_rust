@@ -1180,3 +1180,19 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
 - Дальше: sign-in-flow и i18n/утилиты десктопа; затем web — plugin-actions и
   остаток `models/view.rs`.
+
+## Раунд 304 — монолиты: утилиты десктопа вынесены в `platform.rs`
+
+- `crates/desktop/src/main.rs` 1 792 → **1 628**; новый
+  `crates/desktop/src/platform.rs` (**169**): `export_diagnostics`, `notify`,
+  `open_reveal`/`open_url`/`open_terminal` + `write_terminal_script`,
+  `check_server` (loopback health).
+- `NetworkSettings` (struct + `bind`/`port` defaults + persistence) ушёл в
+  `settings.rs` — это настройки сервера, не утилиты; поля `pub(crate)`, потому
+  что их читают lifecycle и tray.
+- Модули `lifecycle`/`platform`/`settings`/`updates` реэкспортируются
+  `pub(crate) use …::*` из корня, чтобы tray/settings/команды видели общие
+  имена без дублирования импортов.
+- Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
+- Дальше: sign-in-flow и i18n десктопа; затем web — plugin-actions и остаток
+  `models/view.rs`.
