@@ -1498,3 +1498,14 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
   пересборка `dshr`, **web-e2e 107/107** (включая вкладку Models).
 - Дальше: sidebar/main-разметка `App` — последние крупные блоки.
+
+## Раунд 329 — монолиты: сайдбар стал компонентом
+
+- `crates/web/src/main.rs` 1 800 → **1 786**; новый
+  `crates/web/src/sidebar.rs` (**90**): `Sidebar` — workspace-переключатель,
+  список сессий и ручка ресайза; 15 сигналов/мемо + 9 `Callback`-пропов.
+- Внутри — прежние `sidebar_head`/`session_list`/`sidebar_tail` и `SlotRegion`;
+  импорт из `ui::sidebar` переехал в компонент.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- Дальше: main-разметка (чат/композер) и titlebar/модалки `App`.

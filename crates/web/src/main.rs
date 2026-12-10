@@ -15,6 +15,7 @@ mod shell;
 mod shell_actions;
 mod shell_settings;
 mod shell_state;
+mod sidebar;
 mod theme;
 mod ui;
 mod workspace_tree;
@@ -32,11 +33,11 @@ use ui::layout::scroll_messages_to_bottom;
 use ui::modes::*;
 use ui::net::*;
 use ui::queue_dock::queue_dock;
-use ui::sidebar::{session_list, sidebar_head, sidebar_tail};
 use ui::slots::*;
 
 use plugins_dialog::PluginsDialog;
 use settings_dialog::SettingsDialog;
+use sidebar::Sidebar;
 use ui::state::UiState;
 
 use leptos::prelude::*;
@@ -1180,47 +1181,32 @@ fn App() -> impl IntoView {
                 }
             }
         >
-            <aside class="app-sidebar">
-                {sidebar_head(
-                    session_query,
-                    toggle_sidebar,
-                    open_settings,
-                    toggle_theme,
-                    new_session,
-                )}
-                <div id="sessions" class="sidebar-sessions">
-                <SlotRegion region="sidebar.top" />
-                {move || {
-                    (visible_sessions.get().is_empty() && !sessions.get().is_empty()).then(|| view! {
-                        <p class="sidebar-empty">"No matching sessions"</p>
-                    })
-                }}
-                {session_list(
-                    visible_sessions,
-                    sessions,
-                    current,
-                    wide_layout,
-                    open_session,
-                    rename_session,
-                    delete_session,
-                )}
-                </div>
-                {sidebar_tail(
-                    current,
-                    token,
-                    status,
-                    version,
-                    sidebar_width,
-                    resize_start_x,
-                    resize_start_width,
-                    resizing_sidebar,
-                    workspace,
-                    recent_workspaces,
-                    choose_workspace,
-                    select_workspace,
-                    move || plugins_open.set(true),
-                )}
-            </aside>
+        <Sidebar
+            current=current
+            plugins_open=plugins_open
+            recent_workspaces=recent_workspaces
+            resize_start_width=resize_start_width
+            resize_start_x=resize_start_x
+            resizing_sidebar=resizing_sidebar
+            session_query=session_query
+            sessions=sessions
+            sidebar_width=sidebar_width
+            status=status
+            token=token
+            version=version
+            visible_sessions=visible_sessions
+            wide_layout=wide_layout
+            workspace=workspace
+            choose_workspace=Callback::new(move |_: ()| choose_workspace())
+            delete_session=Callback::new(move |value: String| delete_session(value))
+            new_session=Callback::new(move |_: ()| new_session())
+            open_session=Callback::new(move |value: String| open_session(value))
+            open_settings=Callback::new(move |_: ()| open_settings())
+            rename_session=Callback::new(move |(id, title): (String, String)| rename_session(id, title))
+            select_workspace=Callback::new(move |value: String| select_workspace(value))
+            toggle_sidebar=Callback::new(move |_: ()| toggle_sidebar())
+            toggle_theme=Callback::new(move |_: ()| toggle_theme())
+        />
             <button
                 class="sidebar-drawer-toggle"
                 title="Open sidebar"
