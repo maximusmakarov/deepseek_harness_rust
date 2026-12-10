@@ -2,6 +2,7 @@ mod models;
 mod onboarding;
 mod plugin_actions;
 mod send_turn;
+mod sessions_sync;
 mod shell;
 mod ui;
 mod workspace_tree;
@@ -641,72 +642,29 @@ fn App() -> impl IntoView {
     }
 
     let refresh_sessions = move || {
-        let value = token.get_untracked();
-        if !value.is_empty() {
-            store_token(&value);
-        }
-        let status = status;
-        spawn_local(async move {
-            match get_json::<SessionsResponse>("/v1/sessions", &value).await {
-                Ok(data) => {
-                    sessions.set(data.sessions);
-                    broadcast_host_state();
-                    if let Ok(health) = get_json::<HealthResponse>("/v1/health", &value).await {
-                        apply_health(health, health_signals);
-                    }
-                    if let Ok(data) =
-                        get_json::<ProvidersResponse>("/v1/config/providers", &value).await
-                    {
-                        active_model.set(data.active);
-                        providers.set(data.providers);
-                    }
-                    if let Ok(installed) =
-                        get_json::<InstalledResponse>("/v1/plugins/installed", &value).await
-                    {
-                        installed_plugins.set(installed.plugins);
-                    }
-                    if let Ok(catalog) =
-                        get_json::<PackagesResponse>("/v1/plugins/catalog", &value).await
-                    {
-                        featured.set(catalog.packages);
-                    }
-                    if let Ok(data) =
-                        get_json::<RatingsResponse>("/v1/plugins/ratings", &value).await
-                    {
-                        ratings.set(data.ratings);
-                    }
-                    if let Ok(data) =
-                        get_json::<ReviewsResponse>("/v1/plugins/reviews", &value).await
-                    {
-                        reviews.set(data.plugins);
-                    }
-                    if let Ok(list) =
-                        get_json::<ClientsResponse>("/v1/plugins/clients", &value).await
-                    {
-                        let halves = list.clients;
-                        apply_clients(clients, registry_frames, slots, halves.clone());
-                        if let Some(name) = pending_panel.get_untracked()
-                            && let Some(half) =
-                                halves.iter().find(|half| half.name == name).cloned()
-                        {
-                            pending_panel.set(None);
-                            open_panel(half);
-                        }
-                    }
-                    if let Ok(list) =
-                        get_json::<PluginStatusResponse>("/v1/plugins/status", &value).await
-                    {
-                        live_plugins.set(list.plugins);
-                    }
-                    match get_json::<ToolsResponse>("/v1/tools", &value).await {
-                        Ok(list) => tools.set(list.tools),
-                        Err(error) => plugin_status.set(format!("tools: {error}")),
-                    }
-                    status.set("connected".into());
-                }
-                Err(error) => status.set(format!("error: {error}")),
-            }
-        });
+        sessions_sync::refresh(
+            sessions_sync::RefreshCtx {
+                token,
+                status,
+                sessions,
+                active_model,
+                providers,
+                installed_plugins,
+                featured,
+                ratings,
+                reviews,
+                clients,
+                registry_frames,
+                slots,
+                pending_panel,
+                live_plugins,
+                tools,
+                plugin_status,
+                health_signals,
+            },
+            broadcast_host_state,
+            open_panel,
+        );
     };
 
     // A token from the URL or localStorage connects without requiring a click:

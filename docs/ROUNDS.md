@@ -1322,3 +1322,17 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: оставшиеся кластеры `App` (сессии/палитра); desktop закрыт (694).
+
+## Раунд 315 — монолиты: `refresh_sessions` вынесен в `sessions_sync.rs`
+
+- `crates/web/src/main.rs` 2 868 → **2 828**; новый
+  `crates/web/src/sessions_sync.rs` (**119**): `RefreshCtx` (17 сигналов) и
+  `refresh` — один GET-залп (sessions, health, providers, plugins
+  installed/catalog/ratings/reviews/clients/status, tools), применяемый к
+  сигналам; `broadcast_host_state` и `open_panel` приходят замыканиями.
+- Первая попытка среза захватила соседний `save_permission` и `Effect`-блоки —
+  откатил `main.rs` и пересобрал срез по точной границе замыкания (68 строк).
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- Дальше: `open_session`/`new_session` (~120/74 строки, 22–23 захвата) и
+  палитра — последние крупные кластеры `App`.
