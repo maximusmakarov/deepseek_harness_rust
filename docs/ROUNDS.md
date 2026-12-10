@@ -4542,3 +4542,16 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   `delete error`), чистит draft/SSE/текущую сессию и строку в списке.
 - e2e обновлён: rename заполняет поле и жмёт primary; delete подтверждает
   диалог. **104/104**, web 65, clippy/fmt.
+
+## Раунд 259 — процесс одной строкой, ответ после него
+
+- Каждый assistant-step с reasoning/инструментами рендерит один свёрнутый
+  блок **Process**: summary — типы (`Reasoning · bash ×2 · edit`), внутри —
+  reasoning и tool-карточки. Все технические шаги не разворачиваются.
+- Ответ (assistant-text) рендерится **после** Process. Стрим текста после
+  tool-вызова открывает новый assistant-узел (`push_text` больше не
+  дописывает текст в узел с calls), поэтому финальный ответ не появляется
+  сразу после вопроса, а идёт в конце.
+- Проверки: Chrome с живым DeepSeek — tool-turn: `process` summary `bash`,
+  DOM-порядок `process-before-answer`, tool-карточки закрыты, ответ ниже;
+  e2e 104/104, web 65, clippy/fmt.

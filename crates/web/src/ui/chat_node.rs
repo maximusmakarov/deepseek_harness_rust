@@ -225,6 +225,80 @@ fn ChatReasoning(
     }
 }
 
+/// One collapsed process row per assistant step: reasoning plus every tool
+/// call, summarized by type. The final answer renders after it, so the chat
+/// reads "question -> process -> answer" instead of streaming prose first.
+#[component]
+fn ChatProcess(
+    index: usize,
+    occurrence: String,
+    context: String,
+    owner_props: String,
+) -> impl IntoView {
+    let ui = expect_context::<UiState>();
+    let calls = move || {
+        ui.nodes
+            .get()
+            .get(index)
+            .map(|node| node.calls.clone())
+            .unwrap_or_default()
+    };
+    let reasoning = move || {
+        ui.nodes
+            .get()
+            .get(index)
+            .map(|node| node.reasoning.clone())
+            .unwrap_or_default()
+    };
+    let interim = move || {
+        ui.nodes
+            .get()
+            .get(index)
+            .map(|node| node.text.clone())
+            .unwrap_or_default()
+    };
+    let summary = move || {
+        let mut parts = Vec::new();
+        if !reasoning().trim().is_empty() {
+            parts.push("Reasoning".to_owned());
+        }
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for call in calls() {
+            *counts.entry(call.name).or_default() += 1;
+        }
+        for (name, count) in counts {
+            parts.push(if count > 1 {
+                format!("{name} ×{count}")
+            } else {
+                name
+            });
+        }
+        parts.join(" · ")
+    };
+    let has_calls = move || !calls().is_empty();
+    view! {
+        <Show when=move || !summary().is_empty()>
+            <details class="process">
+                <summary>{summary}</summary>
+                <div class="process-body">
+                    <ChatReasoning
+                        index=index
+                        occurrence=occurrence.clone()
+                        context=context.clone()
+                        owner_props=owner_props.clone()
+                    />
+                    {move || has_calls().then(|| view! {
+                        <div class="assistant-interim">
+                            <Markdown text=interim() />
+                        </div>
+                    })}
+                    <ToolCallList index=index />
+                </div>
+            </details>
+        </Show>
+    }
+}
+
 /// Message images (reference `conversation.chat.message.images` /
 /// `conversation.chat.user.images` single seats).
 #[component]
@@ -434,11 +508,24 @@ pub(crate) fn ChatNodeRow(index: usize) -> impl IntoView {
                     if is_user {
                         view! { <div class="bubble">{text}</div> }.into_any()
                     } else {
+                        let has_calls = move || {
+                            ui.nodes
+                                .get()
+                                .get(index)
+                                .is_some_and(|node| !node.calls.is_empty())
+                        };
                         view! {
-                            <div class="assistant-text">
-                                <Markdown text=text() />
-                            </div>
-                            <ToolCallList index=index />
+                            <ChatProcess
+                                index=index
+                                occurrence=occurrence_slot.clone()
+                                context=context_slot.clone()
+                                owner_props=owner_slot.clone()
+                            />
+                            {move || (!has_calls()).then(|| view! {
+                                <div class="assistant-text">
+                                    <Markdown text=text() />
+                                </div>
+                            })}
                         }
                             .into_any()
                     }
@@ -469,12 +556,6 @@ pub(crate) fn ChatNodeRow(index: usize) -> impl IntoView {
                     .into_any()
             } else {
                 view! {
-                    <ChatReasoning
-                        index=index
-                        occurrence=occurrence.clone()
-                        context=context.clone()
-                        owner_props=owner.clone()
-                    />
                     <ChatImages
                         images=images.clone()
                         region="chat.images"

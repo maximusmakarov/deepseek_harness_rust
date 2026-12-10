@@ -454,3 +454,47 @@ dialog.question-dialog button:hover {
   width: 13px;
   height: 13px;
 }
+
+/* One collapsed process line per assistant step. */
+.process {
+  margin: 6px 0;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  overflow: hidden;
+}
+
+.process > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.process > summary::-webkit-details-marker {
+  display: none;
+}
+
+.process > summary::before {
+  content: "▸";
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+}
+
+.process[open] > summary::before {
+  content: "▾";
+}
+
+.process-body {
+  padding: 4px 8px 8px;
+}
+
+.assistant-interim {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}

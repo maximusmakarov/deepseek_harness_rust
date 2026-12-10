@@ -28,6 +28,7 @@ pub(crate) fn push_text(nodes: RwSignal<Vec<ChatNode>>, streaming: RwSignal<bool
             && let Some(last) = items.last_mut()
             && last.kind == "assistant-step"
             && last.status == "running"
+            && last.calls.is_empty()
         {
             last.text.push_str(text);
             return;
