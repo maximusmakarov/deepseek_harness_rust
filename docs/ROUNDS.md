@@ -1484,3 +1484,17 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: sidebar/main/settings-dialog — следующие кандидаты в компоненты.
+
+## Раунд 328 — монолиты: диалог настроек стал компонентом
+
+- `crates/web/src/main.rs` 2 108 → **1 800**; новый
+  `crates/web/src/settings_dialog.rs` (**408**): `SettingsDialog` — весь диалог
+  (account/general/presets/connection/models/search), 18 сигналов и 13
+  `Callback`-пропов.
+- Внутрь переехали `ModelsSettings`/`PluginSettings`, `SlotRegion`, `Icon`,
+  `or_dash`/`access_label`/`preset_icon`/`PRESET_OPTIONS`, `invoke_desktop`;
+  лишние `access`/`preset`/`sessions`/`version`/`workspace`/`send`-пропы убраны
+  по компилятору.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107** (включая вкладку Models).
+- Дальше: sidebar/main-разметка `App` — последние крупные блоки.
