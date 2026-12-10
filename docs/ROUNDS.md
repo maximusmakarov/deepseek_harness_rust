@@ -1069,3 +1069,17 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Ничего не решал самостоятельно и ничего не удалял: все три пункта —
   **Deferred с явной записью**, вариантами и триггерами.
 - Проверки: docs-only; audit-unwraps и repo-hygiene зелёные, код не менялся.
+
+## Раунд 296 — монолиты: retry-редактор вынесен из Models view
+
+- `crates/web/src/models/view.rs` 1 842 → **1 656**; новый
+  `crates/web/src/models/retry_editor.rs` (**216**) — компонент `RetryEditor`:
+  режим/коды/backoff, все поля пишут в `editing`-draft, effective-значения и
+  валидация по-прежнему из `draft.rs`; в view остался вызов с сигналами и
+  `Callback`.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release`
+  (dist пересобран) + пересборка `dshr`; **web-e2e 107/107** (включая сценарий
+  «custom provider persisted with retry policy», который кликает `.models-retry`);
+  workspace 658 + 2, audit-unwraps production=0, repo-hygiene clean.
+- Дальше: остаток `models/view.rs` (карточка провайдера/строки моделей), затем
+  `web/main.rs` (3 698) и `desktop/main.rs` (3 375).

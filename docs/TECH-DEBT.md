@@ -106,7 +106,7 @@ receipt) или явное решение владельца; перенос в 
 
 | Приоритет | Долг | Комментарий |
 |---|---|---|
-| P1 | **Монолиты вне аудита W2:** `crates/web/src/models.rs` 3 703 → **mod.rs 300 + draft.rs 931 + view.rs 1 842 + tests.rs 674** (раунды 289–291), `crates/agent/src/lib.rs` 2 400 → **lib.rs 873 + approval.rs 305 + tests.rs 1 246** (раунды 292–293), `crates/web/src/main.rs` 3 698, `crates/desktop/src/main.rs` 3 375. | Обнаружено при закрытии W2. Рецепт: один срез за раунд, перемещение без правок поведения, тесты до/после. Дальше: `models/view.rs` (1 842), `web/main.rs`, `desktop/main.rs`. Отдельно: `crates/web` вне workspace и не был rustfmt-clean — новые файлы отформатированы, остальной крейт в тот же трек. |
+| P1 | **Монолиты вне аудита W2:** `crates/web/src/models.rs` 3 703 → **mod.rs 301 + draft.rs 931 + view.rs 1 656 + retry_editor.rs 216 + tests.rs 674** (раунды 289–291, 296), `crates/agent/src/lib.rs` 2 400 → **lib.rs 873 + approval.rs 305 + tests.rs 1 246** (раунды 292–293), `crates/web/src/main.rs` 3 698, `crates/desktop/src/main.rs` 3 375. | Дальше: остаток `models/view.rs` (карточка провайдера/строки моделей), затем `web/main.rs`, `desktop/main.rs`. Отдельно: `crates/web` вне workspace и не был rustfmt-clean — файлы, которые трогаем, форматируются; остальной крейт в тот же трек. |
 
 ## C-full — решение владельца (ADR-041/042)
 
