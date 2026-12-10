@@ -4612,3 +4612,17 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - `server/src/lib.rs` 5 159 → 5 041; модули: config_forms, plugin_control,
   fs_api, auth.
 - HTTP 48/48 (включая fs-тесты), workspace tests/clippy/fmt.
+
+## Раунд 265 — W5: +62 теста для browser/office/lsp/search
+
+- browser: 10 новых unit-тестов (URL schemes, ошибки инструментов, схемы,
+  fallback скриншота) — 11 всего; реальный Chrome остаётся `#[ignore]`.
+- office: 26 тестов (docx/xlsx/pptx чтение/создание, ошибки, пустые
+  документы, tools) — 29 всего; реальные Office-fixtures не добавлены.
+- lsp: 9 unit + 7 integration against `mock_lsp` (framing, hover/definition/
+  references, diagnostics, spawn/read errors) — 17 всего; реальный сервер и
+  30-с таймаут не покрыты.
+- search: 10 тестов FTS (index dir, короткие запросы, rebuild, limit,
+  snippets, операторы, ошибки) — 10 всего; benchmark остаётся ignored.
+- Workspace suite: **655 passed + 3 ignored**; web 65, desktop 53, e2e 104;
+  clippy/fmt зелёные. W5 по числу закрыт, остатки зафиксированы в TECH-DEBT.

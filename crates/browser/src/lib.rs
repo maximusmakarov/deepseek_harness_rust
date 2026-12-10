@@ -507,6 +507,185 @@ mod tests {
         assert!(validate_url("file:///etc/passwd").is_err());
     }
 
+    #[test]
+    fn accepts_only_supported_url_schemes() {
+        for url in [
+            "http://example.com",
+            "https://example.com/path?q=1#fragment",
+            "data:text/html,<h1>Hello</h1>",
+            "about:blank",
+        ] {
+            assert!(validate_url(url).is_ok(), "{url}");
+        }
+        for url in [
+            "",
+            "example.com",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ftp://example.com",
+            "HTTPS://example.com",
+            " https://example.com",
+        ] {
+            assert!(validate_url(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn unsupported_url_error_explains_allowed_schemes() {
+        let error = validate_url("file:///etc/passwd").expect_err("file URL must be rejected");
+        assert_eq!(
+            error.to_string(),
+            "browser: only http, https, data and about URLs are supported"
+        );
+    }
+
+    #[test]
+    fn errors_display_actionable_messages() {
+        assert_eq!(
+            BrowserError::NotFound.to_string(),
+            "Chrome/Chromium not found; set CHROME or CHROME_PATH"
+        );
+        assert_eq!(
+            BrowserError::Failed("boom".into()).to_string(),
+            "browser: boom"
+        );
+    }
+
+    #[tokio::test]
+    async fn open_tool_requires_a_url() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let manager = Arc::new(BrowserManager::new());
+        let tool = BrowserOpenTool::new(manager);
+        let error = tool
+            .execute(&ctx(dir.path()), json!({}))
+            .await
+            .expect_err("missing url");
+        assert!(
+            matches!(error, ToolError::InvalidArgs(ref message) if message == "url is required")
+        );
+    }
+
+    #[tokio::test]
+    async fn open_tool_rejects_unsupported_scheme_before_launching_chrome() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tool = BrowserOpenTool::new(Arc::new(BrowserManager::new()));
+        let error = tool
+            .execute(&ctx(dir.path()), json!({"url": "file:///etc/passwd"}))
+            .await
+            .expect_err("unsupported scheme");
+        assert!(matches!(
+            error,
+            ToolError::Failed(ref message)
+                if message.contains("only http, https, data and about URLs are supported")
+        ));
+    }
+
+    #[tokio::test]
+    async fn action_tools_require_their_arguments() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let manager = Arc::new(BrowserManager::new());
+        let context = ctx(dir.path());
+
+        let click = BrowserClickTool::new(Arc::clone(&manager))
+            .execute(&context, json!({}))
+            .await
+            .expect_err("click selector");
+        assert!(
+            matches!(click, ToolError::InvalidArgs(ref message) if message == "selector is required")
+        );
+
+        let type_text = BrowserTypeTool::new(Arc::clone(&manager))
+            .execute(&context, json!({}))
+            .await
+            .expect_err("type selector");
+        assert!(
+            matches!(type_text, ToolError::InvalidArgs(ref message) if message == "selector is required")
+        );
+
+        let eval = BrowserEvalTool::new(manager)
+            .execute(&context, json!({}))
+            .await
+            .expect_err("eval script");
+        assert!(
+            matches!(eval, ToolError::InvalidArgs(ref message) if message == "script is required")
+        );
+    }
+
+    #[tokio::test]
+    async fn close_tool_is_a_noop_without_a_session() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let manager = Arc::new(BrowserManager::new());
+        manager.close().await;
+        let outcome = BrowserCloseTool::new(manager)
+            .execute(&ctx(dir.path()), json!({}))
+            .await
+            .expect("close");
+        assert_eq!(outcome.content, "browser closed");
+        assert!(!outcome.is_error);
+    }
+
+    #[test]
+    fn screenshot_path_uses_argument_or_generated_default() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let context = ctx(dir.path());
+
+        assert_eq!(
+            screenshot_path(&context, &json!({"path": "shots/page.png"})),
+            dir.path().join("shots/page.png")
+        );
+        assert_eq!(
+            screenshot_path(&context, &json!({"path": dir.path().join("abs.png")})),
+            dir.path().join("abs.png")
+        );
+
+        let generated = screenshot_path(&context, &json!({}));
+        let expected_parent = dir.path().join(".dshr/screenshots");
+        assert_eq!(generated.parent(), Some(expected_parent.as_path()));
+        let name = generated.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with("screenshot-"), "{name}");
+        assert!(name.ends_with(".png"), "{name}");
+    }
+
+    #[test]
+    fn tool_schemas_require_their_primary_argument() {
+        let manager = Arc::new(BrowserManager::new());
+        assert_eq!(
+            BrowserOpenTool::new(Arc::clone(&manager)).schema()["required"],
+            json!(["url"])
+        );
+        assert_eq!(
+            BrowserClickTool::new(Arc::clone(&manager)).schema()["required"],
+            json!(["selector"])
+        );
+        assert_eq!(
+            BrowserTypeTool::new(Arc::clone(&manager)).schema()["required"],
+            json!(["selector", "text"])
+        );
+        assert_eq!(
+            BrowserEvalTool::new(manager).schema()["required"],
+            json!(["script"])
+        );
+    }
+
+    #[test]
+    fn registers_all_browser_tools() {
+        let mut registry = dshr_tools::ToolRegistry::new();
+        register_tools(&mut registry, Arc::new(BrowserManager::new()));
+        let mut names = registry.names();
+        names.sort();
+        assert_eq!(
+            names,
+            vec![
+                "browser_click",
+                "browser_close",
+                "browser_eval",
+                "browser_open",
+                "browser_screenshot",
+                "browser_type",
+            ]
+        );
+    }
+
     #[tokio::test]
     #[ignore = "requires a local Chrome/Chromium"]
     async fn navigates_screenshots_and_evaluates() {

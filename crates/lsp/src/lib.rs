@@ -632,3 +632,171 @@ fn locations_text(value: &Value) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn language_id_maps_known_extensions() {
+        for (file, expected) in [
+            ("main.rs", "rust"),
+            ("main.ts", "typescript"),
+            ("view.tsx", "typescript"),
+            ("main.js", "javascript"),
+            ("view.jsx", "javascript"),
+            ("main.py", "python"),
+            ("main.go", "go"),
+            ("README.md", "markdown"),
+            ("Makefile", "plaintext"),
+            ("main.RS", "plaintext"),
+            ("main.txt", "plaintext"),
+        ] {
+            assert_eq!(language_id(Path::new(file)), expected, "{file}");
+        }
+    }
+
+    #[test]
+    fn file_uri_encodes_absolute_paths_and_rejects_relative_ones() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let uri = file_uri(&dir.path().join("main.rs")).expect("uri");
+        assert!(uri.starts_with("file://"), "{uri}");
+        assert!(uri.ends_with("/main.rs"), "{uri}");
+
+        let spaced = file_uri(&dir.path().join("with space.rs")).expect("uri");
+        assert!(spaced.contains("with%20space.rs"), "{spaced}");
+
+        let error = file_uri(Path::new("relative.rs")).expect_err("relative path");
+        assert!(
+            matches!(error, LspError::Protocol(ref message) if message.contains("invalid path")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn hover_text_accepts_strings_markup_content_and_null() {
+        assert_eq!(
+            hover_text(&json!({"contents": "plain hover"})),
+            "plain hover"
+        );
+        assert_eq!(
+            hover_text(&json!({"contents": {"value": "markup hover"}})),
+            "markup hover"
+        );
+        assert_eq!(hover_text(&json!({"contents": null})), "(no hover)");
+        assert_eq!(hover_text(&json!({})), "(no hover)");
+        assert_eq!(
+            hover_text(&json!({"contents": {"kind": "markdown"}})),
+            json!({"kind": "markdown"}).to_string()
+        );
+    }
+
+    #[test]
+    fn locations_text_formats_one_based_positions() {
+        let locations = json!([
+            {"uri": "file:///a.rs", "range": {"start": {"line": 1, "character": 2}}},
+            {"uri": "file:///b.rs", "range": {"start": {"line": 0, "character": 0}}}
+        ]);
+        assert_eq!(
+            locations_text(&locations),
+            "file:///a.rs:2:3\nfile:///b.rs:1:1"
+        );
+        assert_eq!(locations_text(&json!([])), "(no locations)");
+        assert_eq!(locations_text(&json!(null)), "null");
+        assert_eq!(locations_text(&json!([{}])), ":1:1");
+    }
+
+    #[test]
+    fn errors_display_protocol_context() {
+        assert_eq!(LspError::Spawn("x".into()).to_string(), "spawn LSP: x");
+        assert_eq!(LspError::Io("x".into()).to_string(), "LSP I/O: x");
+        assert_eq!(
+            LspError::Protocol("x".into()).to_string(),
+            "LSP protocol: x"
+        );
+        assert_eq!(LspError::Timeout.to_string(), "LSP request timed out");
+        assert_eq!(
+            LspError::Rpc {
+                code: -32601,
+                message: "method not found".into()
+            }
+            .to_string(),
+            "LSP error -32601: method not found"
+        );
+        assert_eq!(
+            LspError::Unsupported.to_string(),
+            "no LSP server configured for this file"
+        );
+    }
+
+    #[test]
+    fn manager_reports_its_configuration() {
+        let root = PathBuf::from("/tmp/project");
+        let empty = LspManager::new(root.clone(), Vec::new());
+        assert!(empty.is_empty());
+        assert_eq!(empty.root(), root);
+
+        let manager = LspManager::new(
+            root,
+            vec![LspSpec {
+                name: "mock".into(),
+                command: "/definitely/not/a/real-lsp".into(),
+                args: Vec::new(),
+                extensions: vec!["rs".into()],
+                root: PathBuf::from("/tmp/project"),
+            }],
+        );
+        assert!(!manager.is_empty());
+    }
+
+    #[tokio::test]
+    async fn client_for_unsupported_extensions_does_not_spawn() {
+        let manager = LspManager::new(
+            PathBuf::from("/tmp/project"),
+            vec![LspSpec {
+                name: "mock".into(),
+                command: "/definitely/not/a/real-lsp".into(),
+                args: Vec::new(),
+                extensions: vec!["rs".into()],
+                root: PathBuf::from("/tmp/project"),
+            }],
+        );
+        let error = match manager.client_for(Path::new("/tmp/project/main.py")).await {
+            Ok(_) => panic!("python must be unsupported"),
+            Err(error) => error,
+        };
+        assert!(matches!(error, LspError::Unsupported), "{error}");
+
+        let error = match manager.client_for(Path::new("/tmp/project/Makefile")).await {
+            Ok(_) => panic!("missing extension must be unsupported"),
+            Err(error) => error,
+        };
+        assert!(matches!(error, LspError::Unsupported), "{error}");
+    }
+
+    #[test]
+    fn position_schema_requires_a_path() {
+        let schema = position_schema();
+        assert_eq!(schema["type"], "object");
+        assert_eq!(schema["required"], json!(["path"]));
+        assert_eq!(schema["properties"]["line"]["minimum"], 1);
+        assert_eq!(schema["properties"]["column"]["minimum"], 1);
+    }
+
+    #[test]
+    fn registers_all_lsp_tools() {
+        let manager = Arc::new(LspManager::new(PathBuf::from("."), Vec::new()));
+        let mut registry = dshr_tools::ToolRegistry::new();
+        register_tools(&mut registry, manager);
+        assert_eq!(
+            registry.names(),
+            vec![
+                "lsp_definition",
+                "lsp_diagnostics",
+                "lsp_hover",
+                "lsp_references",
+            ]
+        );
+    }
+}
