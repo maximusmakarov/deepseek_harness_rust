@@ -4079,7 +4079,13 @@ async fn list_dirs(
         return Err(StatusCode::FORBIDDEN);
     }
     let requested = query.get("path").map(String::as_str).unwrap_or("/");
-    let folder = std::path::PathBuf::from(requested);
+    let folder = if requested == "~" {
+        std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .ok_or(StatusCode::BAD_REQUEST)?
+    } else {
+        std::path::PathBuf::from(requested)
+    };
     if !folder.is_absolute() {
         return Err(StatusCode::BAD_REQUEST);
     }

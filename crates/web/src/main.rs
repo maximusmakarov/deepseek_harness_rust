@@ -1025,10 +1025,47 @@ fn App() -> impl IntoView {
     let load_tree_root = move || {
         tree_children.set(BTreeMap::new());
         tree_expanded.set(BTreeSet::new());
-        load_tree_dir("/".to_owned());
-        tree_expanded.update(|expanded| {
-            expanded.insert("/".to_owned());
+        let token_value = token.get_untracked();
+        spawn_local(async move {
+            let mut children = BTreeMap::new();
+            let mut expanded = BTreeSet::new();
+            let mut roots = Vec::new();
+            if let Ok(root) =
+                get_json::<DirListing>("/v1/fs/dirs?path=%2F", &token_value).await
+            {
+                children.insert("/".to_owned(), root.entries);
+            }
+            if let Ok(home) =
+                get_json::<DirListing>("/v1/fs/dirs?path=~", &token_value).await
+            {
+                let home_path = home.path.clone();
+                children.insert(home_path.clone(), home.entries);
+                expanded.insert(home_path.clone());
+                roots.push(DirEntry {
+                    name: "Home".to_owned(),
+                    path: home_path,
+                });
+            }
+            roots.push(DirEntry {
+                name: "/".to_owned(),
+                path: "/".to_owned(),
+            });
+            children.insert(String::new(), roots);
+            expanded.insert(String::new());
+            tree_children.set(children);
+            tree_expanded.set(expanded);
         });
+    };
+    let expand_tree = move |path: String| {
+        if tree_expanded.get_untracked().contains(&path) {
+            return;
+        }
+        tree_expanded.update(|expanded| {
+            expanded.insert(path.clone());
+        });
+        if !tree_children.get_untracked().contains_key(&path) {
+            load_tree_dir(path);
+        }
     };
     let toggle_tree = move |path: String| {
         if tree_expanded.get_untracked().contains(&path) {
@@ -1048,7 +1085,7 @@ fn App() -> impl IntoView {
         let children = tree_children.get();
         let expanded = tree_expanded.get();
         let mut rows = Vec::new();
-        flatten_dirs("/", 0, &children, &expanded, &mut rows);
+        flatten_dirs("", 0, &children, &expanded, &mut rows);
         rows
     });
 
@@ -2394,7 +2431,7 @@ fn App() -> impl IntoView {
                                         class:active=move || folder_path.get() == active_path
                                         on:click=move |_| {
                                             folder_path.set(select_path.clone());
-                                            toggle_tree(toggle_for_name.clone());
+                                            expand_tree(toggle_for_name.clone());
                                         }
                                     >{name}</button>
                                 </div>
