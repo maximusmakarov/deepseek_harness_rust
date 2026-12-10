@@ -202,6 +202,18 @@ Windows-дистрибутивы Node поставляются `.zip` (с рау
 `node.exe` лежит в корне пака); симлинки внутри пака поддерживаются на Unix —
 на Windows они отклоняются.
 
+## Node-runtime pack
+
+Cordis-sidecar больше не требует системного `node`: если `DSHR_NODE` не задан и
+пак не установлен, `ensure_node` один раз скачивает запиненный Node **24.21.0**
+(macOS/Linux, arm64/x64) с `nodejs.org` и проверяет sha256 из `runtime.rs`
+(`bed7eea…`, `1462cb3…`, `724282c…`, `6e1db87…`), затем распаковывает его в
+`<home>/runtimes/node/24.21.0` и делает активным. Признак в логе:
+`dshr: installed node 24.21.0 runtime pack at …`. Windows (zip-дистрибутив)
+продолжает использовать системный `node`. Отключить авто-скачивание:
+`DSHR_RUNTIME_AUTO=0`; при сетевой ошибке sidecar откатывается на `node` из PATH
+с предупреждением.
+
 ## Совместимость с host-плагинами DSH
 
 Реальные плагины DSH импортируют host-пакеты (`@deepseek-ai/dsh-tools`,
@@ -252,9 +264,9 @@ Windows-дистрибутивы Node поставляются `.zip` (с рау
 Матрица по всем 11 плагинам набора — [CONFORMANCE.md](CONFORMANCE.md) (снята `scripts/conformance.py`). Проверено на реальном плагине: `dsh-remote@1.2.0` (59 пакетов после peer'ов)
 загружается и регистрирует 21 инструмент `rw_*`; вызов `rw_info` через MCP
 возвращает его настоящий текст («No host + workspace configured — call
-rw_connect…»). Граница на 119: `dsh-mnemon@0.5.46` ставится (54 пакета), но
-падает на отсутствующем сервисе `subagents` и на своём обращении к
-`configForms.get(...).writable` — это следующие инкременты шима, а не резолвера.
+rw_connect…»). `dsh-mnemon@0.5.46` активируется, публикует собственные слоты и
+сверяет shadow-регистрации через `ctx.slots.subscribe`/`getVersion` — сервис
+`subagents` и `configForms` в шиме есть, такой деградации больше нет.
 
 ## Границы plugin-маршрутов
 
@@ -267,18 +279,6 @@ rw_connect…»). Граница на 119: `dsh-mnemon@0.5.46` ставится 
 не различает — осознанная граница, зафиксированная в
 [ADR-047](adr/047-plugin-route-auth.md) (per-frame token не выбран: fetch
 плагинов идёт без обёртки).
-
-## Node-runtime pack
-
-Cordis-sidecar больше не требует системного `node`: если `DSHR_NODE` не задан и
-пак не установлен, `ensure_node` один раз скачивает запиненный Node **24.21.0**
-(macOS/Linux, arm64/x64) с `nodejs.org` и проверяет sha256 из `runtime.rs`
-(`bed7eea…`, `1462cb3…`, `724282c…`, `6e1db87…`), затем распаковывает его в
-`<home>/runtimes/node/24.21.0` и делает активным. Признак в логе:
-`dshr: installed node 24.21.0 runtime pack at …`. Windows (zip-дистрибутив)
-продолжает использовать системный `node`. Отключить авто-скачивание:
-`DSHR_RUNTIME_AUTO=0`; при сетевой ошибке sidecar откатывается на `node` из PATH
-с предупреждением.
 
 ## Матрица сервисов
 
@@ -744,16 +744,14 @@ slot-`inject`. Host-страница публикует его как `window.__
   возвращают `undefined`, `sessionId` — из host-state) → seat
   `inject` → **ownerProps** (из `window.__DSHR_FRAME__.ownerProps`) → `t`.
 
-Закрыто в C4.2 (раунд 104): `hoc` вкладывает `children` через якоря
-родительского кадра (`renderSlot`/`anchor`/`anchor-size`); owner props с
-функциями доставляются callback-мостом; chain обслуживает единый owner-renderer
-(`ChainHost`: один кадр-кандидат, `select` → `matched`), а chat-view монтирует
-conversation-слоты на узел. Оставшееся reference-расхождение: при нескольких
-`select === true` в chain рендерятся все кадры
-(per-frame фильтрация, не единый owner-renderer); `conversation.chat.node` и
-остальные conversation-слоты ждут полного chat-view. Chain-элекция по
-`select(ownerProps)` и реальные owner shares (`wide`, `message.action`,
-`ComposerChainProps`) реализованы в C4.1; store-seats — в C3.1.
+`hoc` вкладывает `children` через якоря родительского кадра
+(`renderSlot`/`anchor`/`anchor-size`); owner props с функциями доставляются
+callback-мостом; chain обслуживает единый owner-renderer (`ChainHost`: один
+кадр-кандидат, `select` → `matched`), поэтому несколько `select === true` не
+рендерят несколько кадров; chat-view монтирует conversation-слоты на узел, а
+два core-узла (`user`/`assistant-step`) рендерит сам шелл. Chain-элекция и
+реальные owner shares (`wide`, `message.action`, `ComposerChainProps`) — C4.1;
+store-seats — C3.1. Актуальные границы — [TECH-DEBT.md](TECH-DEBT.md).
 
 ### Settings store и `configForms` (C5.6)
 
