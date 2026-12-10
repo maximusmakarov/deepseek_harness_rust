@@ -1259,3 +1259,15 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: сессии (`open_session`/`new_session`/rename/delete), палитра; затем
   `models/view.rs` (1 656) и `desktop/main()`.
+
+## Раунд 310 — монолиты: bootstrap десктопа вынесен в `app.rs`
+
+- `crates/desktop/src/main.rs` 1 420 → **1 182**; новый
+  `crates/desktop/src/app.rs` (**247**): тело `main()` целиком — разбор CLI-флагов
+  (`--check`, `--local`, папка), `tauri::Builder`, окно, трей, регистрация
+  команд, `setup` со стартом сервера и обработкой профиля. `main` теперь одна
+  строка `app::run()`.
+- Чистое перемещение: ни флаги, ни порядок инициализации не менялись.
+- Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
+- Дальше: web — сессии/палитра и `models/view.rs`; desktop — остаток
+  (сетевые настройки/пути).
