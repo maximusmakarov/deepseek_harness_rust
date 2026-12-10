@@ -1349,3 +1349,15 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: `new_session` (~74 строки, 23 захвата) и палитра — последние крупные
   кластеры `App`.
+
+## Раунд 317 — монолиты: `new_session` вынесен в `session_new.rs`
+
+- `crates/web/src/main.rs` 2 733 → **2 688**; новый
+  `crates/web/src/session_new.rs` (**136**): `NewCtx` (19 сигналов) и `new` —
+  сброс per-turn состояния (nodes/queue/approval/question/attachments),
+  создание сессии и переход в неё; `broadcast_host_state`, `refresh_sessions` и
+  `save_permission` приходят замыканиями.
+- Лишний `sessions`-проп убран (в теле не читается).
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- Дальше: палитра, rename/delete и остаток обработчиков `App`.

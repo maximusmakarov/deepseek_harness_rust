@@ -2,6 +2,7 @@ mod models;
 mod onboarding;
 mod plugin_actions;
 mod send_turn;
+mod session_new;
 mod session_open;
 mod sessions_sync;
 mod shell;
@@ -767,78 +768,32 @@ fn App() -> impl IntoView {
     };
 
     let new_session = move || {
-        if creating_session.get_untracked() {
-            return;
-        }
-        creating_session.set(true);
-        let value = token.get_untracked();
-        let cwd = next_cwd
-            .get_untracked()
-            .or_else(|| Some(workspace.get_untracked()).filter(|path| !path.is_empty()));
-        next_cwd.set(None);
-        let status = status;
-        spawn_local(async move {
-            match post_json::<NewSessionResponse>(
-                "/v1/sessions",
-                &value,
-                &serde_json::json!({ "cwd": cwd }),
-            )
-            .await
-            {
-                Ok(data) => {
-                    let id = data.session.id.clone();
-                    if !data.session.cwd.is_empty() {
-                        let cwd = data.session.cwd.clone();
-                        workspace.set(cwd.clone());
-                        recent_workspaces.update(|paths| {
-                            if !paths.contains(&cwd) {
-                                paths.push(cwd.clone());
-                                if paths.len() > 8 {
-                                    paths.remove(0);
-                                }
-                            }
-                        });
-                    }
-                    status.set(format!("session {id}"));
-                    // Select the new session immediately: `send` refuses to run
-                    // without an active session, and the sidebar entry only
-                    // appears after a refresh.
-                    nodes.set(Vec::new());
-                    streaming.set(false);
-                    busy.set(false);
-                    prompt.set(String::new());
-                    attachments.set(Vec::new());
-                    attachment_note.set(String::new());
-                    queue_synced.set(false);
-                    queue.set(Vec::new());
-                    queue_synced.set(true);
-                    approval.set(None);
-                    usage.set(UsageView::default());
-                    current.set(Some(id.clone()));
-                    creating_session.set(false);
-                    broadcast_host_state();
-                    save_permission();
-                    connect_events(
-                        id,
-                        value.clone(),
-                        nodes,
-                        streaming,
-                        busy,
-                        status,
-                        approval,
-                        question,
-                        usage,
-                        queue_version,
-                        None,
-                    );
-                    refresh_sessions();
-                }
-                Err(error) => {
-                    creating_session.set(false);
-                    status.set(format!("error: {error}"));
-                }
-            }
-        });
+        session_new::new(
+            session_new::NewCtx {
+                approval,
+                attachment_note,
+                attachments,
+                busy,
+                creating_session,
+                current,
+                next_cwd,
+                nodes,
+                prompt,
+                question,
+                queue,
+                queue_synced,
+                queue_version,
+                recent_workspaces,
+                status,
+                streaming,
+                token,
+                usage,
+                workspace,
+            },
+            broadcast_host_state,
+            refresh_sessions,
+            save_permission,
+        );
     };
 
     let workspace_ctx = workspace_tree::WorkspaceCtx {
