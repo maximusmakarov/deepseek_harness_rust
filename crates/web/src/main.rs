@@ -130,6 +130,11 @@ fn App() -> impl IntoView {
     let folder_error = RwSignal::new(String::new());
     let tree_children = RwSignal::new(BTreeMap::<String, Vec<DirEntry>>::new());
     let tree_expanded = RwSignal::new(BTreeSet::<String>::new());
+    // Destructive/naming actions use in-app dialogs: webview `confirm`/`prompt`
+    // are not reliable (and are disabled in some Tauri webviews).
+    let delete_target = RwSignal::new(None::<String>);
+    let rename_target = RwSignal::new(None::<(String, String)>);
+    let rename_value = RwSignal::new(String::new());
     let preset_menu_open = RwSignal::new(false);
     let preset_index = RwSignal::new(0usize);
     let slash_query = Memo::new(move |_| {
@@ -1122,23 +1127,16 @@ fn App() -> impl IntoView {
         workspace.set(path);
     };
 
-    let rename_session = move |id: String, current: String| {
-        let Some(title) = web_sys::window()
-            .and_then(|window| {
-                window
-                    .prompt_with_message_and_default("Rename session", &current)
-                    .ok()
-                    .flatten()
-            })
-        else {
+    let perform_rename = move || {
+        let Some((id, _)) = rename_target.get_untracked() else {
             return;
         };
-        let title = title.trim().to_owned();
+        let title = rename_value.get_untracked().trim().to_owned();
         if title.is_empty() {
             return;
         }
         let token_value = token.get_untracked();
-        let status = status;
+        rename_target.set(None);
         spawn_local(async move {
             match patch_json::<Value>(
                 &format!("/v1/sessions/{id}"),
@@ -1159,17 +1157,12 @@ fn App() -> impl IntoView {
             }
         });
     };
+    let rename_session = move |id: String, current: String| {
+        rename_value.set(current);
+        rename_target.set(Some((id, String::new())));
+    };
 
-    let delete_session = move |id: String| {
-        let Some(window) = web_sys::window() else {
-            return;
-        };
-        if !window
-            .confirm_with_message("Delete this session and its journal?")
-            .unwrap_or(false)
-        {
-            return;
-        }
+    let perform_delete = move |id: String| {
         let token_value = token.get_untracked();
         spawn_local(async move {
             match delete_request(&format!("/v1/sessions/{id}"), &token_value).await {
@@ -1188,6 +1181,9 @@ fn App() -> impl IntoView {
                 Err(error) => status.set(format!("delete error: {error}")),
             }
         });
+    };
+    let delete_session = move |id: String| {
+        delete_target.set(Some(id));
     };
 
     let send = move || {
@@ -2445,6 +2441,42 @@ fn App() -> impl IntoView {
                             adopt_workspace(path);
                         }
                     >"Use folder"</button>
+                </div>
+            </dialog>
+        })}
+        {move || rename_target.get().map(|(id, _)| view! {
+            <div class="modal-mask" on:click=move |_| rename_target.set(None)></div>
+            <dialog open class="confirm-dialog" aria-modal="true">
+                <h3><Icon name="edit" /><span>"Rename session"</span></h3>
+                <input
+                    class="input"
+                    type="text"
+                    style="width: 100%"
+                    prop:value=move || rename_value.get()
+                    on:input=move |event| rename_value.set(event_target_value(&event))
+                />
+                <div class="confirm-actions">
+                    <button on:click=move |_| rename_target.set(None)>"Cancel"</button>
+                    <button class="primary" on:click=move |_| perform_rename()>"Rename"</button>
+                </div>
+                <span class="tool">{move || id.clone()}</span>
+            </dialog>
+        })}
+        {move || delete_target.get().map(|id| view! {
+            <div class="modal-mask" on:click=move |_| delete_target.set(None)></div>
+            <dialog open class="confirm-dialog" aria-modal="true">
+                <h3><Icon name="alert" /><span>"Delete session?"</span></h3>
+                <p>"This removes the session and its journal. The project folder is not touched."</p>
+                <p class="tool">{id.clone()}</p>
+                <div class="confirm-actions">
+                    <button on:click=move |_| delete_target.set(None)>"Cancel"</button>
+                    <button
+                        class="primary"
+                        on:click=move |_| {
+                            delete_target.set(None);
+                            perform_delete(id.clone());
+                        }
+                    >"Delete"</button>
                 </div>
             </dialog>
         })}

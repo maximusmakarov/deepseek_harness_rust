@@ -4532,3 +4532,13 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
   `tmp`, `/`, `desk-fresh-ws`; клик по сессии из `desk-fresh-ws` переключил
   активный workspace на `/private/tmp/desk-fresh-ws`; API создал заголовок
   «How many tasks are done in this project?»; web 65, e2e 104/104.
+
+## Раунд 258 — удаление и переименование через встроенные диалоги
+
+- Иконки delete/rename больше не зависят от `window.confirm`/`window.prompt`
+  (в Tauri-webview они могут не работать): удаление открывает диалог
+  «Delete session?» с Cancel/Delete, переименование — диалог с полем имени.
+- Удаление по-прежнему проверяет занятость сессии на сервере (409 → статус
+  `delete error`), чистит draft/SSE/текущую сессию и строку в списке.
+- e2e обновлён: rename заполняет поле и жмёт primary; delete подтверждает
+  диалог. **104/104**, web 65, clippy/fmt.

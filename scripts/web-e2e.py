@@ -1086,9 +1086,25 @@ def run(args: argparse.Namespace) -> int:
         messages = evaluate(smoke, dt, "document.querySelector('#messages')?.textContent || ''")
         check("tool card is rendered for bash", "bash" in messages, messages)
 
-        # Rename a session from the sidebar (prompt is stubbed for the test).
-        evaluate(smoke, dt, "window.prompt = () => 'Renamed by e2e'")
+        # Rename a session from the sidebar (in-app dialog).
         evaluate(smoke, dt, "document.querySelector('.session-rename')?.click()")
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.confirm-dialog input.input')"),
+            timeout=STEP_TIMEOUT,
+            label="rename dialog",
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const input = document.querySelector('.confirm-dialog input.input');
+                const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                setter.call(input, 'Renamed by e2e');
+                input.dispatchEvent(new Event('input', {bubbles: true}));
+                document.querySelector('.confirm-dialog button.primary').click();
+                return true;
+            })()""",
+        )
         smoke.wait_until(
             lambda: evaluate(
                 smoke,
@@ -3099,8 +3115,13 @@ def run(args: argparse.Namespace) -> int:
         )
 
         # Deleting the only session closes the chat and removes the journal.
-        evaluate(smoke, dt, "window.confirm = () => true")
         evaluate(smoke, dt, "document.querySelector('.session-delete')?.click()")
+        smoke.wait_until(
+            lambda: evaluate(smoke, dt, "!!document.querySelector('.confirm-dialog')"),
+            timeout=STEP_TIMEOUT,
+            label="delete confirmation",
+        )
+        evaluate(smoke, dt, "document.querySelector('.confirm-dialog button.primary').click()")
         smoke.wait_until(
             lambda: evaluate(smoke, dt, "document.querySelectorAll('.session').length === 0"),
             timeout=STEP_TIMEOUT,
