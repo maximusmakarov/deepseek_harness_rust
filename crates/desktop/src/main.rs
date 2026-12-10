@@ -26,11 +26,13 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 mod cli;
 mod instance;
+mod lifecycle;
 mod login_env;
 mod signin;
 mod tray;
 mod updates;
 
+use lifecycle::*;
 use updates::*;
 
 struct DesktopState {
@@ -1006,210 +1008,6 @@ fn tr(text: &'static str) -> &'static str {
     tr_for(ui_lang(), text)
 }
 
-fn start_server(
-    home: &Path,
-    profile: &str,
-    folder: Option<&Path>,
-    provider: Option<&ProviderSettings>,
-) -> Result<(u16, String, Child), Box<dyn std::error::Error>> {
-    let network = load_network_settings(home);
-    let port = desktop_port(&network)?;
-    let token = format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    );
-    let binary = find_binary()?;
-    std::fs::create_dir_all(home)?;
-    let log_path = home.join("desktop.log");
-    let log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)?;
-    let err = log.try_clone()?;
-    log_line(
-        home,
-        &format!(
-            "start profile={profile} port={port} bin={} folder={}",
-            binary.display(),
-            folder.map_or("-".into(), |path| path.display().to_string())
-        ),
-    );
-    let mut command = Command::new(&binary);
-    if let Some(folder) = folder {
-        command.current_dir(folder);
-    }
-    if let Some(environment) = login_env::apply(&mut command) {
-        log_line(
-            home,
-            &format!(
-                "login shell environment: {} variables from {}",
-                environment.len(),
-                environment.shell
-            ),
-        );
-    }
-    let safe_mode = plugins_disabled(home);
-    let mut arguments = vec![
-        "--home".to_owned(),
-        home.display().to_string(),
-        "--profile".to_owned(),
-        profile.to_owned(),
-        "serve".to_owned(),
-        "--bind".to_owned(),
-        network.bind.clone(),
-        "--port".to_owned(),
-        port.to_string(),
-        "--token".to_owned(),
-        token.clone(),
-    ];
-    if safe_mode {
-        arguments.push("--safe-mode".to_owned());
-    }
-    // The desktop Settings page owns the route/model choice for the embedded
-    // server, so it passes them as flags; credentials ride in the environment.
-    if let Some(provider) = provider {
-        if let Some(route) = &provider.provider {
-            arguments.push("--provider".to_owned());
-            arguments.push(route.clone());
-        }
-        if let Some(model) = &provider.model {
-            arguments.push("--model".to_owned());
-            arguments.push(model.clone());
-        }
-    }
-    if let Some(provider) = provider {
-        command.envs(&provider.env);
-    }
-    // The embedded server's web UI must not open the browser onboarding: the
-    // desktop Settings window owns sign-in and the key surface.
-    command.env("DSHR_DESKTOP", "1");
-    let child = command
-        .args(&arguments)
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(log))
-        .stderr(Stdio::from(err))
-        .spawn()?;
-    wait_health(port, Duration::from_secs(20))?;
-    Ok((port, token, child))
-}
-
-fn stop_server(app: &AppHandle) {
-    if let Some(state) = app.try_state::<DesktopState>()
-        && let Ok(mut slot) = state.server.lock()
-        && let Some(mut child) = slot.take()
-    {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-}
-
-fn desktop_port(network: &NetworkSettings) -> Result<u16, Box<dyn std::error::Error>> {
-    if let Ok(value) = std::env::var("DSHR_DESKTOP_PORT") {
-        let port: u16 = value.parse()?;
-        return Ok(port);
-    }
-    if network.port != 0 {
-        return Ok(network.port);
-    }
-    Ok(free_port()?)
-}
-
-fn home_dir() -> PathBuf {
-    // An empty DSH_HOME (common in `env VAR= cmd` wrappers) would turn every
-    // path into a relative one and scatter state across the working directory.
-    if let Some(home) = std::env::var_os("DSH_HOME").filter(|value| !value.is_empty()) {
-        return PathBuf::from(home);
-    }
-    std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".dshr"))
-        .unwrap_or_else(|| PathBuf::from(".dshr"))
-}
-
-fn plugins_disabled(home: &Path) -> bool {
-    home.join("desktop-safe-mode").is_file() || home.join("plugins-disabled").is_file()
-}
-
-fn desktop_folder_path(home: &Path) -> PathBuf {
-    home.join("desktop-folder")
-}
-
-fn load_desktop_folder(home: &Path) -> Option<PathBuf> {
-    let value = std::fs::read_to_string(desktop_folder_path(home)).ok()?;
-    let path = PathBuf::from(value.trim());
-    path.is_dir().then_some(path)
-}
-
-fn save_desktop_folder(home: &Path, folder: Option<&Path>) -> Result<(), String> {
-    match folder {
-        Some(path) => std::fs::write(desktop_folder_path(home), format!("{}\n", path.display()))
-            .map_err(|error| error.to_string()),
-        None => match std::fs::remove_file(desktop_folder_path(home)) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.to_string()),
-        },
-    }
-}
-
-fn last_good_path(home: &Path) -> PathBuf {
-    home.join("desktop-last-good")
-}
-
-fn load_last_good(home: &Path) -> Option<String> {
-    std::fs::read_to_string(last_good_path(home))
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty() && value != "default")
-}
-
-fn save_last_good(home: &Path, profile: &str) {
-    if profile != "default" {
-        let _ = std::fs::write(last_good_path(home), format!("{profile}\n"));
-    }
-}
-
-fn current_profile(home: &Path) -> String {
-    std::fs::read_to_string(home.join("desktop-profile"))
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "default".to_owned())
-}
-
-fn list_profiles(home: &Path) -> Vec<String> {
-    let mut profiles = vec!["default".to_owned()];
-    if let Ok(entries) = std::fs::read_dir(home.join("profiles")) {
-        for entry in entries.flatten() {
-            if entry.path().is_dir()
-                && let Some(name) = entry.file_name().to_str()
-                && !profiles.iter().any(|existing| existing == name)
-            {
-                profiles.push(name.to_owned());
-            }
-        }
-    }
-    profiles.sort();
-    profiles
-}
-
-fn log_line(home: &Path, message: &str) {
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(home.join("desktop.log"))
-    {
-        let _ = writeln!(file, "{} {message}", now_seconds());
-    }
-}
-
-fn now_seconds() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or_default()
-}
-
 fn export_diagnostics() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let home = home_dir();
     let profile = current_profile(&home);
@@ -1369,7 +1167,7 @@ fn check_server(folder: Option<&Path>) -> Result<String, Box<dyn std::error::Err
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-struct NetworkSettings {
+pub(crate) struct NetworkSettings {
     #[serde(default = "default_bind")]
     bind: String,
     #[serde(default)]

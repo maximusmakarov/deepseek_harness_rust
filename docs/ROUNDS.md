@@ -1152,3 +1152,17 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: desktop 53 теста (50 + 3), `cargo fmt`, `clippy -D warnings`.
 - Дальше: server-lifecycle (`start_server`/`stop_server`/порты/пути) в
   `desktop`; затем web — plugin-actions и остаток `models/view.rs`.
+
+## Раунд 302 — монолиты: server-lifecycle десктопа вынесен
+
+- `crates/desktop/src/main.rs` 2 409 → **2 207**; новый
+  `crates/desktop/src/lifecycle.rs` (**213**): `start_server` (spawn `dshr serve`,
+  свободный порт, лог), `stop_server`, `desktop_port`, `home_dir`,
+  `plugins_disabled`, пути desktop-папки/последнего good-профиля, профили,
+  `log_line`, `now_seconds`.
+- `NetworkSettings` оставлен в `main.rs` (общие настройки сети), но стал
+  `pub(crate)` — сигнатура `start_server` не менялась; в корне
+  `use lifecycle::*`, поэтому вызовы не тронуты.
+- Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
+- Дальше: settings-UI и sign-in десктопа; web — plugin-actions и остаток
+  `models/view.rs`.
