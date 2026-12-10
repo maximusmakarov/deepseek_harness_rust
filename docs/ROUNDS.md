@@ -1437,3 +1437,15 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: палитра и `open_settings`/`toggle_theme`; затем в `App` останется
   разметка.
+
+## Раунд 324 — монолиты: `open_settings`/`toggle_theme` вынесены
+
+- `crates/web/src/main.rs` 2 358 → **2 357**; новый
+  `crates/web/src/shell_actions.rs`: `ActionsCtx` (3 сигнала) +
+  `open_settings` (вкладка connection + четыре загрузки) и `toggle_theme`
+  (переключение темы через `apply_theme`, затем broadcast).
+- Действия крошечные, и обёртки почти равны телам: срез дал структуру, а не
+  строки. Признаю ценность низкой; следующий срез — палитра (`run_palette`,
+  39 строк) и `node_rows`.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.

@@ -9,6 +9,7 @@ mod session_new;
 mod session_open;
 mod sessions_sync;
 mod shell;
+mod shell_actions;
 mod shell_settings;
 mod shell_state;
 mod theme;
@@ -1138,24 +1139,22 @@ fn App() -> impl IntoView {
         rows
     };
 
+    let actions_ctx = shell_actions::ActionsCtx {
+        settings_open,
+        settings_tab,
+        theme,
+    };
     let open_settings = move || {
-        settings_open.set(true);
-        settings_tab.set("connection".into());
-        load_search();
-        load_account();
-        load_ui_config();
-        load_desktop_update();
+        shell_actions::open_settings(
+            actions_ctx,
+            load_search,
+            load_account,
+            load_ui_config,
+            load_desktop_update,
+        )
     };
-    let toggle_theme = move || {
-        let next = if theme.get_untracked() == "dark" {
-            "light"
-        } else {
-            "dark"
-        };
-        theme.set(next.to_owned());
-        apply_theme(next.to_owned());
-        broadcast_host_state();
-    };
+    let toggle_theme =
+        move || shell_actions::toggle_theme(actions_ctx, apply_theme, broadcast_host_state);
 
     view! {
         {move || custom_frame.then(|| view! {
