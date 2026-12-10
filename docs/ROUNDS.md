@@ -4654,3 +4654,16 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - Live-проверка: сессия `preset=question, access=danger_full`; модель вызвала
   bash (`pwd`), turn завершился без approval-запроса.
 - Workspace tests/clippy/fmt зелёные.
+
+## Раунд 268 — ползунки ширины поля вывода
+
+- По бокам контентной колонки появились два вертикальных ползунка
+  (`chat-resize-left/right`): перетаскивание меняет CSS-переменную
+  `--dshr-chat-width` (560–1600px), `#messages` и composer пересчитывают
+  отступы, текст переносится. Двойной клик возвращает 920px.
+- Ширина сохраняется в `localStorage` (`dshr.chat-width`).
+- Markdown-таблицы теперь `display: table; width: 100%` с
+  `overflow-wrap: anywhere` вместо горизонтального скролла фиксированной
+  ширины — они подстраиваются под колонку.
+- e2e +3 проверки (два ползунка, drag меняет ширину, double-click
+  сбрасывает): **107/107**; web 65, clippy/fmt.

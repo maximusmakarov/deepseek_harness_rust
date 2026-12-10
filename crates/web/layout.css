@@ -251,12 +251,44 @@
 }
 
 .app-main {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
   background: var(--dsw-alias-bg-base);
+}
+
+.chat-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 6;
+  width: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: col-resize;
+}
+
+.chat-resize:hover,
+.chat-resize:active {
+  background: var(--dsw-alias-border-l3);
+}
+
+.chat-resize-left {
+  left: max(2px, calc((100% - var(--dshr-chat-width, 920px)) / 2 - 5px));
+}
+
+.chat-resize-right {
+  right: max(2px, calc((100% - var(--dshr-chat-width, 920px)) / 2 - 5px));
+}
+
+@media (max-width: 767px) {
+  .chat-resize {
+    display: none;
+  }
 }
 
 .app-main .conversation {
@@ -307,7 +339,7 @@
 .app-main #messages {
   flex: 1;
   min-height: 0;
-  padding: 16px max(24px, calc((100% - 920px) / 2));
+  padding: 16px max(24px, calc((100% - var(--dshr-chat-width, 920px)) / 2));
   overflow-y: auto;
   overscroll-behavior-y: none;
 }
@@ -316,7 +348,7 @@
    with the composer workstream. */
 .app-main .conversation > form {
   margin: 0;
-  padding: 10px max(24px, calc((100% - 920px) / 2)) 14px;
+  padding: 10px max(24px, calc((100% - var(--dshr-chat-width, 920px)) / 2)) 14px;
   border-top: 0.5px solid var(--dsw-alias-border-l3);
   background: var(--dsw-alias-bg-base);
 }

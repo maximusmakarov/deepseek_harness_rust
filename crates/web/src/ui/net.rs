@@ -342,3 +342,21 @@ pub(crate) fn store_active_workspace(path: &str) {
         }
     }
 }
+
+const CHAT_WIDTH_KEY: &str = "dshr.chat-width";
+
+pub(crate) fn load_chat_width() -> i32 {
+    web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item(CHAT_WIDTH_KEY).ok().flatten())
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(920)
+}
+
+pub(crate) fn store_chat_width(width: i32) {
+    if let Some(storage) =
+        web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+    {
+        let _ = storage.set_item(CHAT_WIDTH_KEY, &width.to_string());
+    }
+}

@@ -118,10 +118,11 @@
 }
 
 .markdown table {
-  display: block;
+  display: table;
+  width: 100%;
   max-width: 100%;
   margin: 10px 0;
-  overflow-x: auto;
+  table-layout: auto;
   border-collapse: collapse;
 }
 
@@ -130,6 +131,8 @@
   padding: 6px 10px;
   border: 1px solid var(--dsw-alias-border-l3);
   text-align: left;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .markdown th {

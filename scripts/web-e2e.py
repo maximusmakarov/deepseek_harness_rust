@@ -396,6 +396,50 @@ def run(args: argparse.Namespace) -> int:
             dt.call("Page.reload", {"ignoreCache": True})
             smoke.wait_until(composer_ready, timeout=LOAD_TIMEOUT, label="web ui loaded")
         check("web ui renders the chat composer", True)
+        check(
+            "chat output has left and right resize handles",
+            evaluate(smoke, dt, "document.querySelectorAll('.chat-resize').length") == 2,
+        )
+        evaluate(
+            smoke,
+            dt,
+            """(() => {
+                const shell = document.querySelector('.app-shell');
+                const handle = document.querySelector('.chat-resize-right');
+                const x = 900;
+                handle.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, cancelable:true, clientX:x, pointerId:1}));
+                shell.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, cancelable:true, clientX:x+80, pointerId:1}));
+                shell.dispatchEvent(new PointerEvent('pointerup', {bubbles:true, cancelable:true, clientX:x+80, pointerId:1}));
+                return true;
+            })()""",
+        )
+        smoke.wait_until(
+            lambda: "1080px"
+            in evaluate(
+                smoke,
+                dt,
+                "getComputedStyle(document.querySelector('.app-shell')).getPropertyValue('--dshr-chat-width')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="chat width changed",
+        )
+        check("dragging the handle widens the output", True)
+        evaluate(
+            smoke,
+            dt,
+            "document.querySelector('.chat-resize-right').dispatchEvent(new MouseEvent('dblclick', {bubbles:true}))",
+        )
+        smoke.wait_until(
+            lambda: "920px"
+            in evaluate(
+                smoke,
+                dt,
+                "getComputedStyle(document.querySelector('.app-shell')).getPropertyValue('--dshr-chat-width')",
+            ),
+            timeout=STEP_TIMEOUT,
+            label="chat width reset",
+        )
+        check("double-click resets the output width", True)
 
         capture_screenshot(dt, args.screenshots, "01-empty")
         check(

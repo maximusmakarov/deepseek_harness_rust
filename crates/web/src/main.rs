@@ -375,6 +375,12 @@ fn App() -> impl IntoView {
     let resizing_sidebar = RwSignal::new(false);
     let resize_start_x = RwSignal::new(0);
     let resize_start_width = RwSignal::new(initial_sidebar_width);
+    // Output column width; the centered #messages/form stack follows it, so
+    // text and tables reflow instead of staying at the fixed 920px axis.
+    let chat_width = RwSignal::new(load_chat_width());
+    let chat_resize_side = RwSignal::new(0i32);
+    let chat_resize_start_x = RwSignal::new(0);
+    let chat_resize_start_width = RwSignal::new(chat_width.get_untracked());
     let toggle_sidebar = move || {
         let collapsed = !sidebar_collapsed.get_untracked();
         sidebar_collapsed.set(collapsed);
@@ -2130,8 +2136,23 @@ fn App() -> impl IntoView {
             class="app-shell"
             class:sidebar-collapsed=move || sidebar_collapsed.get()
             class:sidebar-open=move || sidebar_mobile_open.get()
-            style=move || format!("--dshr-sidebar-width: {}px", sidebar_width.get())
+            style=move || format!(
+                "--dshr-sidebar-width: {}px; --dshr-chat-width: {}px",
+                sidebar_width.get(),
+                chat_width.get()
+            )
             on:pointermove=move |event: web_sys::PointerEvent| {
+                let side = chat_resize_side.get_untracked();
+                if side != 0 {
+                    let delta = event.client_x() - chat_resize_start_x.get_untracked();
+                    let width = if side > 0 {
+                        chat_resize_start_width.get_untracked() + 2 * delta
+                    } else {
+                        chat_resize_start_width.get_untracked() - 2 * delta
+                    };
+                    chat_width.set(width.clamp(560, 1600));
+                    return;
+                }
                 if !resizing_sidebar.get_untracked() {
                     return;
                 }
@@ -2139,6 +2160,11 @@ fn App() -> impl IntoView {
                 sidebar_width.set((resize_start_width.get_untracked() + delta).clamp(264, 420));
             }
             on:pointerup=move |_event: web_sys::PointerEvent| {
+                if chat_resize_side.get_untracked() != 0 {
+                    chat_resize_side.set(0);
+                    store_chat_width(chat_width.get_untracked());
+                    return;
+                }
                 if !resizing_sidebar.get_untracked() {
                     return;
                 }
@@ -2197,6 +2223,36 @@ fn App() -> impl IntoView {
                 on:click=move |_| sidebar_mobile_open.update(|open| *open = !*open)
             ><Icon name="menu" /></button>
             <main class="app-main">
+                <button
+                    type="button"
+                    class="chat-resize chat-resize-left"
+                    title="Drag to resize the output (double-click to reset)"
+                    on:pointerdown=move |event: web_sys::PointerEvent| {
+                        event.prevent_default();
+                        chat_resize_side.set(-1);
+                        chat_resize_start_x.set(event.client_x());
+                        chat_resize_start_width.set(chat_width.get_untracked());
+                    }
+                    on:dblclick=move |_| {
+                        chat_width.set(920);
+                        store_chat_width(920);
+                    }
+                />
+                <button
+                    type="button"
+                    class="chat-resize chat-resize-right"
+                    title="Drag to resize the output (double-click to reset)"
+                    on:pointerdown=move |event: web_sys::PointerEvent| {
+                        event.prevent_default();
+                        chat_resize_side.set(1);
+                        chat_resize_start_x.set(event.client_x());
+                        chat_resize_start_width.set(chat_width.get_untracked());
+                    }
+                    on:dblclick=move |_| {
+                        chat_width.set(920);
+                        store_chat_width(920);
+                    }
+                />
                 <section id="chat" class="conversation">
                     <div class="conversation-head">
                         <div class="conversation-heading">
