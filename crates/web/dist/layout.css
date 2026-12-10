@@ -701,3 +701,31 @@
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
 }
+
+.project-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 6px 3px;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.project-name {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.project-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+}
+
+.project-head + .session-group {
+  padding-top: 2px;
+}

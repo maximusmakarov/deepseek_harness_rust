@@ -4750,7 +4750,7 @@ async fn start_turn(
         .as_deref()
         .map(|value| validate_access(&state, value))
         .transpose()?;
-    let session = state.store.open(&id).map_err(not_found)?;
+    let mut session = state.store.open(&id).map_err(not_found)?;
     // Sessions are bound to the folder they were created in. Opening an older
     // session from another project must run its tools in that project, not in
     // whatever folder the desktop/server was last started from.
@@ -4812,6 +4812,19 @@ async fn start_turn(
             prompt: body.prompt.clone(),
             images: queued_images,
         });
+    }
+
+    // Sign the session with its first prompt even when model-generated titles
+    // are off; the sidebar then has a readable label immediately.
+    if session.header.title.is_none() {
+        let first_line = body.prompt.trim().lines().next().unwrap_or_default();
+        let title: String = first_line.trim().chars().take(48).collect();
+        if !title.is_empty()
+            && let Ok(updated) = state.store.set_title(&id, &title)
+        {
+            session = updated;
+            publish_session(&state, &id).await;
+        }
     }
 
     // One adapter instance serves this turn even if Settings reloads another

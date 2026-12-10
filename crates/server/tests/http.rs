@@ -314,7 +314,7 @@ async fn session_exports_markdown() {
         .await
         .expect("body");
     let markdown = String::from_utf8(body.to_vec()).expect("utf8");
-    assert!(markdown.starts_with("# Session"), "{markdown}");
+    assert!(markdown.starts_with("# "), "{markdown}");
     assert!(markdown.contains("## User"), "{markdown}");
     assert!(markdown.contains("hi"), "{markdown}");
     assert!(markdown.contains("## Assistant"), "{markdown}");

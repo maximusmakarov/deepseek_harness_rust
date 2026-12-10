@@ -94,16 +94,7 @@ fn App() -> impl IntoView {
     // Client-side filter over the loaded sidebars: workspace, title, id or model.
     let visible_sessions = Memo::new(move |_| {
         let query = session_query.get().trim().to_lowercase();
-        let active_workspace = workspace.get();
-        let all: Vec<SessionSummary> = sessions
-            .get()
-            .into_iter()
-            .filter(|session| {
-                active_workspace.is_empty()
-                    || session.cwd.is_empty()
-                    || session.cwd == active_workspace
-            })
-            .collect();
+        let all = sessions.get();
         if query.is_empty() {
             return all;
         }
