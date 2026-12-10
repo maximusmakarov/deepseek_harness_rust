@@ -1139,3 +1139,16 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   `clippy -D warnings` чистые.
 - Дальше: tray и server-lifecycle десктопа; web — plugin-actions и остаток
   `models/view.rs`.
+
+## Раунд 301 — монолиты: системный трей вынесен в `desktop/tray.rs`
+
+- `crates/desktop/src/main.rs` 2 870 → **2 409**; новый
+  `crates/desktop/src/tray.rs` (**472**): `build_tray` целиком — пункты меню,
+  обработчики (окно/браузер/терминал/CLI/профили/Settings/обновления/rollback/
+  safe mode/выход/DevTools/About), пересборка меню по языку и состоянию сервера.
+- Сигнатура не менялась (`app`, `home`, `profile`), вызов из `setup` теперь
+  `tray::build_tray`; main очищен от неиспользуемых импортов `tauri::menu`/
+  `TrayIconBuilder`.
+- Проверки: desktop 53 теста (50 + 3), `cargo fmt`, `clippy -D warnings`.
+- Дальше: server-lifecycle (`start_server`/`stop_server`/порты/пути) в
+  `desktop`; затем web — plugin-actions и остаток `models/view.rs`.
