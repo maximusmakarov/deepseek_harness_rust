@@ -1271,3 +1271,16 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
 - Дальше: web — сессии/палитра и `models/view.rs`; desktop — остаток
   (сетевые настройки/пути).
+
+## Раунд 311 — монолиты: конфиги десктопа собраны в `settings.rs`
+
+- `crates/desktop/src/main.rs` 1 182 → **1 024**; `settings.rs` 479 → **640**:
+  `WindowSettings`/`ProviderSettings`, `desktop_env_path`,
+  `has_process_credentials`, `load/save_provider_settings`, `ensure_provider`,
+  `default_bind` и persistence сетевых настроек переехали к остальным
+  персистентным конфигам.
+- Поля `WindowSettings`/`ProviderSettings` стали `pub(crate)` (их читают app и
+  tray); сигнатуры и файлы на диске не менялись.
+- Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
+- Дальше: recovery-окно и профили десктопа (последний крупный кластер), затем
+  web — сессии/палитра и `models/view.rs`.

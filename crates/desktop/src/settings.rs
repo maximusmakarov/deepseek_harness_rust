@@ -477,3 +477,164 @@ pub(crate) fn save_form(app: AppHandle, form: SettingsForm) -> Result<(), String
     save_server_settings(&home, &server)?;
     app.restart();
 }
+
+pub(crate) fn default_bind() -> String {
+    "127.0.0.1".to_owned()
+}
+
+impl Default for NetworkSettings {
+    fn default() -> Self {
+        Self {
+            bind: default_bind(),
+            port: 0,
+        }
+    }
+}
+
+pub(crate) fn network_settings_path(home: &Path) -> PathBuf {
+    home.join("desktop-network.json")
+}
+
+pub(crate) fn load_network_settings(home: &Path) -> NetworkSettings {
+    let Ok(text) = std::fs::read_to_string(network_settings_path(home)) else {
+        return NetworkSettings::default();
+    };
+    let mut settings: NetworkSettings = serde_json::from_str(&text).unwrap_or_default();
+    if !matches!(settings.bind.as_str(), "127.0.0.1" | "0.0.0.0") {
+        settings.bind = default_bind();
+    }
+    settings
+}
+
+pub(crate) fn save_network_settings(home: &Path, settings: &NetworkSettings) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(settings).map_err(|error| error.to_string())?;
+    std::fs::write(network_settings_path(home), text)
+        .map_err(|error| format!("write desktop-network.json: {error}"))
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct WindowSettings {
+    #[serde(default = "default_window_mode")]
+    pub(crate) mode: String,
+    #[serde(default)]
+    pub(crate) material: bool,
+}
+
+pub(crate) fn default_window_mode() -> String {
+    "compatibility".to_owned()
+}
+
+impl Default for WindowSettings {
+    fn default() -> Self {
+        Self {
+            mode: default_window_mode(),
+            material: false,
+        }
+    }
+}
+
+pub(crate) fn window_settings_path(home: &Path) -> PathBuf {
+    home.join("desktop-window.json")
+}
+
+pub(crate) fn load_window_settings(home: &Path) -> WindowSettings {
+    let Ok(text) = std::fs::read_to_string(window_settings_path(home)) else {
+        return WindowSettings::default();
+    };
+    let mut settings: WindowSettings = serde_json::from_str(&text).unwrap_or_default();
+    if !matches!(
+        settings.mode.as_str(),
+        "compatibility" | "enhanced" | "extended"
+    ) {
+        settings.mode = default_window_mode();
+    }
+    settings
+}
+
+pub(crate) fn save_window_settings(home: &Path, settings: &WindowSettings) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(settings).map_err(|error| error.to_string())?;
+    std::fs::write(window_settings_path(home), text)
+        .map_err(|error| format!("write desktop-window.json: {error}"))
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ProviderSettings {
+    pub(crate) provider: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) env: BTreeMap<String, String>,
+}
+
+pub(crate) fn desktop_env_path(home: &Path) -> PathBuf {
+    home.join("desktop.env")
+}
+
+pub(crate) fn has_process_credentials() -> bool {
+    [
+        "DEEPSEEK_API_KEY",
+        "DSH_DEEPSEEK_TOKEN",
+        "OPENAI_API_KEY",
+        "ROUTERAI_API_KEY",
+    ]
+    .iter()
+    .any(|key| std::env::var_os(key).is_some())
+}
+
+pub(crate) fn load_provider_settings(home: &Path) -> Option<ProviderSettings> {
+    let text = std::fs::read_to_string(desktop_env_path(home)).ok()?;
+    let mut settings = ProviderSettings::default();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        match key.trim() {
+            "DSHR_DESKTOP_PROVIDER" => settings.provider = Some(value.trim().to_owned()),
+            "DSHR_DESKTOP_MODEL" => settings.model = Some(value.trim().to_owned()),
+            key => {
+                settings.env.insert(key.to_owned(), value.trim().to_owned());
+            }
+        }
+    }
+    Some(settings)
+}
+
+pub(crate) fn save_provider_settings(
+    home: &Path,
+    settings: &ProviderSettings,
+) -> Result<(), String> {
+    let mut text = String::from("# dshr desktop provider settings\n");
+    if let Some(provider) = &settings.provider {
+        text.push_str(&format!("DSHR_DESKTOP_PROVIDER={provider}\n"));
+    }
+    if let Some(model) = &settings.model {
+        text.push_str(&format!("DSHR_DESKTOP_MODEL={model}\n"));
+    }
+    for (key, value) in &settings.env {
+        text.push_str(&format!("{key}={value}\n"));
+    }
+    std::fs::write(desktop_env_path(home), text)
+        .map_err(|error| format!("write desktop.env: {error}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            desktop_env_path(home),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .map_err(|error| format!("chmod desktop.env: {error}"))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn ensure_provider(home: &Path) -> Result<Option<ProviderSettings>, String> {
+    if has_process_credentials() {
+        return Ok(None);
+    }
+    if let Some(settings) = load_provider_settings(home) {
+        return Ok(Some(settings));
+    }
+    Err("provider is not configured: open Settings and sign in".to_owned())
+}

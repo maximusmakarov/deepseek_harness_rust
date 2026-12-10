@@ -106,7 +106,7 @@ receipt) или явное решение владельца; перенос в 
 
 | Приоритет | Долг | Комментарий |
 |---|---|---|
-| P1 | **Монолиты вне аудита W2:** `crates/web/src/models.rs` 3 703 → **mod.rs 301 + draft.rs 931 + view.rs 1 656 + retry_editor.rs 216 + tests.rs 674** (289–291, 296), `crates/agent/src/lib.rs` 2 400 → **lib.rs 873 + approval.rs 305 + tests.rs 1 246** (292–293), `crates/web/src/main.rs` 3 698 → **main.rs 2 868 + plugin_actions.rs 415 + workspace_tree.rs 174 + send_turn.rs 224 + shell.rs 62 + main_tests.rs 374** (297–299, 308–309), `crates/desktop/src/main.rs` 3 375 → **main.rs 1 182 + app.rs 247 + 8 модулей** (300–307, 310). | Дальше: web — сессии/палитра и `models/view.rs`; desktop — остаток (сетевые настройки/пути). Отдельно: `crates/web` вне workspace и не был rustfmt-clean — файлы, которые трогаем, форматируются; остальной крейт в тот же трек. |
+| P1 | **Монолиты вне аудита W2:** `crates/web/src/models.rs` 3 703 → **mod.rs 301 + draft.rs 931 + view.rs 1 656 + retry_editor.rs 216 + tests.rs 674** (289–291, 296), `crates/agent/src/lib.rs` 2 400 → **lib.rs 873 + approval.rs 305 + tests.rs 1 246** (292–293), `crates/web/src/main.rs` 3 698 → **main.rs 2 868 + plugin_actions.rs 415 + workspace_tree.rs 174 + send_turn.rs 224 + shell.rs 62 + main_tests.rs 374** (297–299, 308–309), `crates/desktop/src/main.rs` 3 375 → **main.rs 1 024 + settings.rs 640 + app.rs 247 + 8 модулей** (300–307, 310–311). | Дальше: web — сессии/палитра и `models/view.rs`; desktop — recovery-окно/профили (последний кластер). Отдельно: `crates/web` вне workspace и не был rustfmt-clean — файлы, которые трогаем, форматируются; остальной крейт в тот же трек. |
 
 ## C-full — решение владельца (ADR-041/042)
 
