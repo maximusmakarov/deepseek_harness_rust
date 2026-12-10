@@ -1449,3 +1449,15 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   39 строк) и `node_rows`.
 - Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
   пересборка `dshr`, **web-e2e 107/107**.
+
+## Раунд 325 — монолиты: палитра команд вынесена в `palette.rs`
+
+- `crates/web/src/main.rs` 2 357 → **2 345**; новый
+  `crates/web/src/palette.rs`: `PaletteCtx` (7 сигналов) + `run` — маршрутизация
+  id (new/settings/plugins/theme/sidebar/export/session) с 9 замыканиями в
+  параметрах.
+- Тело перенесено без изменений; порядок действий (закрытие палитры, затем
+  действие) сохранён.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- Дальше: `node_rows` и разметка `App`.

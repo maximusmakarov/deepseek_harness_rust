@@ -1,6 +1,7 @@
 mod approval_flow;
 mod models;
 mod onboarding;
+mod palette;
 mod panels;
 mod plugin_actions;
 mod send_turn;
@@ -1065,43 +1066,29 @@ fn App() -> impl IntoView {
         }
     });
 
+    let palette_ctx = palette::PaletteCtx {
+        current,
+        palette_open,
+        plugins_open,
+        settings_open,
+        settings_tab,
+        theme,
+        token,
+    };
     let run_palette = move |id: String| {
-        palette_open.set(false);
-        match id.as_str() {
-            "new" => new_session(),
-            "settings" => {
-                settings_open.set(true);
-                settings_tab.set("connection".into());
-                load_search();
-                load_account();
-                load_ui_config();
-                load_desktop_update();
-            }
-            "plugins" => plugins_open.set(true),
-            "theme" => {
-                let next = if theme.get_untracked() == "dark" {
-                    "light"
-                } else {
-                    "dark"
-                };
-                theme.set(next.to_owned());
-                apply_theme(next.to_owned());
-                broadcast_host_state();
-            }
-            "sidebar" => toggle_sidebar(),
-            "export" => {
-                if let Some(id) = current.get_untracked()
-                    && let Some(window) = web_sys::window()
-                {
-                    let url = format!("/v1/sessions/{id}/export?token={}", token.get_untracked());
-                    let _ = window.open_with_url(&url);
-                }
-            }
-            other if other.starts_with("session:") => {
-                open_session(other["session:".len()..].to_owned());
-            }
-            _ => {}
-        }
+        palette::run(
+            palette_ctx,
+            new_session,
+            load_search,
+            load_account,
+            load_ui_config,
+            load_desktop_update,
+            apply_theme,
+            broadcast_host_state,
+            toggle_sidebar,
+            open_session,
+            id,
+        )
     };
 
     let flow_ctx = approval_flow::FlowCtx {
