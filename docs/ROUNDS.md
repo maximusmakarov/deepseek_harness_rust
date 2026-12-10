@@ -1309,3 +1309,16 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
 - Дальше: web — сессии/палитра и `models/view.rs`; затем закрыть строку в
   TECH-DEBT итоговыми числами.
+
+## Раунд 314 — монолиты: редактор Models вынесен в `editor_panel.rs`
+
+- `crates/web/src/models/view.rs` 1 656 → **922**; новый
+  `crates/web/src/models/editor_panel.rs` (**809**): вся панель редактирования
+  выбранного провайдера — карточка, retry/options, список моделей и picker
+  добавления. Компонент получает 16 сигналов и 6 колбэков (`Callback`), тело
+  closure перенесено без правок, колбэки перебинжены в локальные замыкания.
+- `RetryEditor` переехал внутрь панели как зависимость; `view.rs` импортирует
+  `EditorPanel` и передаёт `lang`/`labels`/сигналы.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- Дальше: оставшиеся кластеры `App` (сессии/палитра); desktop закрыт (694).

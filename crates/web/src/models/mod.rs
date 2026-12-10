@@ -292,6 +292,7 @@ pub(crate) fn valid_api_key(value: &str) -> bool {
     !(count >= 2 && matches!(first, '"' | '\'') && first == last)
 }
 
+mod editor_panel;
 mod retry_editor;
 mod view;
 
