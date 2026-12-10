@@ -1472,3 +1472,15 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   пересборка `dshr`, **web-e2e 107/107**.
 - После этого в `App` больше нет обработчиков — только замыкания-обёртки,
   `Effect`-блоки и разметка.
+
+## Раунд 327 — монолиты: диалог плагинов стал компонентом
+
+- `crates/web/src/main.rs` 2 327 → **2 108**; новый
+  `crates/web/src/plugins_dialog.rs` (**291**): `PluginsDialog` — весь диалог
+  (catalog/installed/updates, detail, `SlotRegion`) с 12 сигналами и 9
+  `Callback`-пропами.
+- Колбэки на месте вызова обёрнуты в `Callback::new`, чтобы типы совпали с
+  пропсами `PackageCard`; лишние `version`/`status`-пропы убраны по компилятору.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- Дальше: sidebar/main/settings-dialog — следующие кандидаты в компоненты.
