@@ -1572,3 +1572,17 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
   пересборка `dshr`, **web-e2e 107/107**.
 - В `App` остались titlebar, `app-shell`-обвязка и вызовы компонентов.
+
+## Раунд 335 — W1: разовое внешнее ревью (Flash)
+
+- Отчёт: `docs/EXTERNAL-REVIEW-2026-12-10-flash.md` (243 строки, `main` @
+  `5f5e2c5`). Ревьюер — внешний агент на DeepSeek-V4.1-Flash; маршрут V4-Pro в
+  профиле недоступен, владелец выбрал Flash.
+- Итог: **0 P0, 3 P1, 17 P2**. P1 вынесены в «Открыто»:
+  F1 — bearer-токен в `src` плагинного iframe (`slots.rs:569,953`);
+  F2 — обход approval через симлинк (`approval.rs:184-186`, `registry.rs:348`);
+  F3 — upgrade-прокси без Origin-проверки (`plugin_proxy.rs:79`).
+- Проверил три P1 по коду вручную: все три подтверждаются, ссылки в отчёте
+  верны. `mutating`-фиксов в этом раунде нет — только запись находок.
+- Отчёт не запускал тесты/сборки (по условиям ревью); `audit-unwraps --check` —
+  production=0, test=1013.
