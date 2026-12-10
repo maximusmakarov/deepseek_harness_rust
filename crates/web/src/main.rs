@@ -1,3 +1,4 @@
+mod approval_flow;
 mod models;
 mod onboarding;
 mod panels;
@@ -1102,63 +1103,19 @@ fn App() -> impl IntoView {
         }
     };
 
-    let cancel = move || {
-        let Some(session) = current.get_untracked() else {
-            return;
-        };
-        let value = token.get_untracked();
-        spawn_local(async move {
-            let _ = post_json::<Value>(
-                &format!("/v1/sessions/{session}/cancel"),
-                &value,
-                &serde_json::json!({}),
-            )
-            .await;
-        });
+    let flow_ctx = approval_flow::FlowCtx {
+        answer,
+        approval,
+        current,
+        question,
+        sessions,
+        streaming,
+        token,
     };
-
-    let answer_question = move |value_for_answer: String| {
-        let Some(info) = question.get_untracked() else {
-            return;
-        };
-        let Some(session) = current.get_untracked() else {
-            return;
-        };
-        let token_value = token.get_untracked();
-        question.set(None);
-        answer.set(String::new());
-        spawn_local(async move {
-            let _ = post_json::<Value>(
-                &format!("/v1/sessions/{session}/questions/{}", info.id),
-                &token_value,
-                &serde_json::json!({"answer": value_for_answer}),
-            )
-            .await;
-        });
-    };
-
-    let resolve = move |approved: bool| {
-        let Some(info) = approval.get_untracked() else {
-            return;
-        };
-        let Some(session) = current.get_untracked() else {
-            return;
-        };
-        let value = token.get_untracked();
-        approval.set(None);
-        spawn_local(async move {
-            let _ = post_json::<Value>(
-                &format!("/v1/sessions/{session}/approvals/{}", info.id),
-                &value,
-                &serde_json::json!({"approved": approved}),
-            )
-            .await;
-        });
-    };
-
-    // Chat rows are keyed by (session, node key) and read their content from the
-    // node signal: streaming must not remount a row, because that would reload
-    // the slot frames mounted under it.
+    let cancel = move || approval_flow::cancel(flow_ctx);
+    let answer_question =
+        move |value_for_answer: String| approval_flow::answer_question(flow_ctx, value_for_answer);
+    let resolve = move |approved: bool| approval_flow::resolve(flow_ctx, approved);
     let node_rows = move || {
         let session = current.get().unwrap_or_default();
         let list = nodes.get();

@@ -1424,3 +1424,16 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: палитра и обработчики композера — после них в `App` останется
   разметка.
+
+## Раунд 323 — монолиты: approval/question-поток вынесен
+
+- `crates/web/src/main.rs` 2 402 → **2 358**; новый
+  `crates/web/src/approval_flow.rs`: `FlowCtx` (7 сигналов) + `cancel`,
+  `answer_question`, `resolve` — отмена хода, ответ на вопрос и
+  approve/deny инструмента.
+- Чистое перемещение: тела и запросы не менялись, перекрёстных вызовов между
+  тремя замыканиями не было.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- Дальше: палитра и `open_settings`/`toggle_theme`; затем в `App` останется
+  разметка.
