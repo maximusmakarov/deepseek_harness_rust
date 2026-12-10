@@ -2,6 +2,7 @@ mod models;
 mod onboarding;
 mod plugin_actions;
 mod send_turn;
+mod session_edit;
 mod session_new;
 mod session_open;
 mod sessions_sync;
@@ -822,64 +823,23 @@ fn App() -> impl IntoView {
         flatten_dirs("", 0, &children, &expanded, &mut rows);
         rows
     });
-    let perform_rename = move || {
-        let Some((id, _)) = rename_target.get_untracked() else {
-            return;
-        };
-        let title = rename_value.get_untracked().trim().to_owned();
-        if title.is_empty() {
-            return;
-        }
-        let token_value = token.get_untracked();
-        rename_target.set(None);
-        spawn_local(async move {
-            match patch_json::<Value>(
-                &format!("/v1/sessions/{id}"),
-                &token_value,
-                &serde_json::json!({ "title": title }),
-            )
-            .await
-            {
-                Ok(_) => {
-                    sessions.update(|list| {
-                        if let Some(session) = list.iter_mut().find(|session| session.id == id) {
-                            session.title = Some(title.clone());
-                        }
-                    });
-                    status.set(format!("renamed: {title}"));
-                }
-                Err(error) => status.set(format!("rename error: {error}")),
-            }
-        });
+    let edit_ctx = session_edit::EditCtx {
+        current,
+        delete_target,
+        nodes,
+        queue,
+        rename_target,
+        rename_value,
+        sessions,
+        status,
+        token,
+        usage,
     };
-    let rename_session = move |id: String, current: String| {
-        rename_value.set(current);
-        rename_target.set(Some((id, String::new())));
-    };
-
-    let perform_delete = move |id: String| {
-        let token_value = token.get_untracked();
-        spawn_local(async move {
-            match delete_request(&format!("/v1/sessions/{id}"), &token_value).await {
-                Ok(()) => {
-                    clear_draft(&id);
-                    if current.get_untracked().as_deref() == Some(id.as_str()) {
-                        close_events();
-                        current.set(None);
-                        nodes.set(Vec::new());
-                        queue.set(Vec::new());
-                        usage.set(UsageView::default());
-                    }
-                    status.set("session deleted".into());
-                    sessions.update(|list| list.retain(|session| session.id != id));
-                }
-                Err(error) => status.set(format!("delete error: {error}")),
-            }
-        });
-    };
-    let delete_session = move |id: String| {
-        delete_target.set(Some(id));
-    };
+    let perform_rename = move || session_edit::perform_rename(edit_ctx);
+    let rename_session =
+        move |id: String, current: String| session_edit::rename_session(edit_ctx, id, current);
+    let perform_delete = move |id: String| session_edit::perform_delete(edit_ctx, id);
+    let delete_session = move |id: String| session_edit::delete_session(edit_ctx, id);
 
     let send = move || {
         send_turn::send(

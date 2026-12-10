@@ -1361,3 +1361,15 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: палитра, rename/delete и остаток обработчиков `App`.
+
+## Раунд 318 — монолиты: rename/delete сессий вынесены в `session_edit.rs`
+
+- `crates/web/src/main.rs` 2 688 → **2 648**; новый
+  `crates/web/src/session_edit.rs` (**138**): `EditCtx` (10 сигналов) +
+  `perform_rename`/`rename_session`/`perform_delete`/`delete_session`
+  (`patch_json`, `delete_request`, `clear_draft`, `close_events`).
+- Тело перенесено без правок; в `rename_session` аргумент назван `title_now`,
+  чтобы не затенять поле `current` контекста.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- Дальше: палитра команд и остаток обработчиков `App`.
