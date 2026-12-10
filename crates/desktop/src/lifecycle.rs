@@ -211,3 +211,51 @@ pub(crate) fn now_seconds() -> u64 {
         .map(|duration| duration.as_secs())
         .unwrap_or_default()
 }
+
+pub(crate) fn free_port() -> std::io::Result<u16> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    Ok(listener.local_addr()?.port())
+}
+
+pub(crate) fn wait_health(port: u16, timeout: Duration) -> std::io::Result<()> {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if TcpStream::connect_timeout(
+            &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+            Duration::from_millis(250),
+        )
+        .is_ok()
+        {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    Err(std::io::Error::other(format!(
+        "dshr serve did not start on port {port} within {timeout:?}"
+    )))
+}
+
+pub(crate) fn find_binary() -> std::io::Result<PathBuf> {
+    if let Some(path) = std::env::var_os("DSHR_BIN") {
+        return Ok(PathBuf::from(path));
+    }
+    if let Ok(current) = std::env::current_exe()
+        && let Some(parent) = current.parent()
+    {
+        let sibling = parent.join(if cfg!(windows) { "dshr.exe" } else { "dshr" });
+        if sibling.is_file() {
+            return Ok(sibling);
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            let candidate = dir.join(if cfg!(windows) { "dshr.exe" } else { "dshr" });
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+    Err(std::io::Error::other(
+        "dshr binary not found; build `dshr-cli` or set DSHR_BIN",
+    ))
+}

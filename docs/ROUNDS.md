@@ -1298,3 +1298,14 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
 - Дальше: `free_port`/`wait_health`/`find_binary` (мелочь); web — сессии/палитра
   и `models/view.rs`.
+
+## Раунд 313 — монолиты: порт/health/бинарь десктопа в `lifecycle.rs`
+
+- `crates/desktop/src/main.rs` 742 → **694**; в `lifecycle.rs` (213 → **261**)
+  переехали `free_port`, `wait_health` и `find_binary` — это часть жизненного
+  цикла сервера, а не корня.
+- В `main.rs` остались `main`, тонкие `#[tauri::command]`-обёртки и тесты;
+  desktop-часть строки практически закрыта.
+- Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
+- Дальше: web — сессии/палитра и `models/view.rs`; затем закрыть строку в
+  TECH-DEBT итоговыми числами.
