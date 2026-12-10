@@ -150,8 +150,9 @@ pub(crate) fn authorize(
         .into_iter()
         .flatten()
         .any(|presented| constant_time_eq(presented.as_bytes(), state.config.token.as_bytes()));
-    let cookie_ok = cookie_token
-        .is_some_and(|presented| constant_time_eq(presented.as_bytes(), state.session_cookie.as_bytes()));
+    let cookie_ok = cookie_token.is_some_and(|presented| {
+        constant_time_eq(presented.as_bytes(), state.session_cookie.as_bytes())
+    });
     if token_ok || cookie_ok {
         Ok(())
     } else {

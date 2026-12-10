@@ -21,23 +21,37 @@ TEST_ATTR = re.compile(r"#\[cfg\([^]]*\btest\b")
 
 
 TEST_FILE_MARKER = "// unwrap-audit: test-file"
+# A production suppression must carry a reason; "allow" alone is not accepted.
+ALLOW = re.compile(r"unwrap-audit: allow\s+\S.{7,}")
 
 
-def scan(path: Path) -> tuple[int, int]:
+def scan(path: Path) -> tuple[int, int, int]:
+    """Returns (production, test, suppressed) panic-site counts."""
     text = path.read_text(errors="ignore")
     if TEST_FILE_MARKER in "\n".join(text.splitlines()[:3]):
-        return 0, len(PATTERN.findall(text)) + len(PANIC.findall(text))
+        # The marker is only honoured for files that are test modules by name;
+        # otherwise it would silently hide production code.
+        if "tests" not in path.name:
+            print(
+                f"audit: {path}: test-file marker on a non-test file is ignored",
+                file=sys.stderr,
+            )
+        else:
+            return 0, len(PATTERN.findall(text)) + len(PANIC.findall(text)), 0
     depth = 0
     test_depth: int | None = None
     pending_test = False
     production = 0
     tests = 0
+    suppressed = 0
     for line in text.splitlines():
         if TEST_ATTR.search(line):
             pending_test = True
         hits = len(PATTERN.findall(line)) + len(PANIC.findall(line))
-        if hits and "unwrap-audit: allow" not in line:
-            if test_depth is not None or pending_test:
+        if hits:
+            if ALLOW.search(line):
+                suppressed += hits
+            elif test_depth is not None or pending_test:
                 tests += hits
             else:
                 production += hits
@@ -52,7 +66,7 @@ def scan(path: Path) -> tuple[int, int]:
                 if test_depth is not None and depth == test_depth:
                     test_depth = None
                 depth -= 1
-    return production, tests
+    return production, tests, suppressed
 
 
 def main() -> int:
@@ -61,16 +75,19 @@ def main() -> int:
     args = parser.parse_args()
     rows = []
     for path in sorted((ROOT / "crates").glob("*/src/**/*.rs")):
-        production, tests = scan(path)
-        if production or tests:
-            rows.append((production, tests, path.relative_to(ROOT)))
+        production, tests, suppressed = scan(path)
+        if production or tests or suppressed:
+            rows.append((production, tests, suppressed, path.relative_to(ROOT)))
     production = sum(row[0] for row in rows)
     tests = sum(row[1] for row in rows)
+    suppressed = sum(row[2] for row in rows)
     print(f"{'prod':>5} {'test':>5}  file")
-    for prod, test, path in sorted(rows, reverse=True):
+    for prod, test, suppressed, path in sorted(rows, reverse=True):
         if prod:
-            print(f"{prod:5} {test:5}  {path}")
-    print(f"\nproduction={production} test={tests} files={len(rows)}")
+            print(f"{prod:5} {test:5} {suppressed:5}  {path}")
+    print(
+        f"\nproduction={production} test={tests} suppressed={suppressed} files={len(rows)}"
+    )
     if args.check and production:
         print("W4: production panic sites (.unwrap()/.expect()/panic!) found", file=sys.stderr)
         return 1

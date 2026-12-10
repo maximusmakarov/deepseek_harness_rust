@@ -214,6 +214,7 @@ impl SessionStore {
             bytes.push(b'\n');
         }
 
+        let _lock = JournalLock::acquire(&session.dir)?;
         let mut file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -574,6 +575,51 @@ pub fn event_text(event: &SessionEvent) -> String {
     }
 }
 
+/// Cross-process writer lock: the server, the CLI and cron must not interleave
+/// batches into one journal (that duplicates `seq` and can corrupt a line). A
+/// lock left by a crashed writer is broken once it is older than a minute.
+#[derive(Debug)]
+struct JournalLock {
+    path: PathBuf,
+}
+
+impl JournalLock {
+    fn acquire(dir: &Path) -> Result<Self> {
+        let path = dir.join("journal.lock");
+        for _ in 0..2 {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => {
+                    let _ = writeln!(file, "{}", std::process::id());
+                    return Ok(Self { path });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = fs::metadata(&path)
+                        .and_then(|meta| meta.modified())
+                        .ok()
+                        .and_then(|modified| modified.elapsed().ok())
+                        .is_some_and(|age| age >= std::time::Duration::from_secs(60));
+                    if stale {
+                        let _ = fs::remove_file(&path);
+                        continue;
+                    }
+                    return Err(DshrError::config(format!(
+                        "session journal is locked by another process ({})",
+                        path.display()
+                    )));
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(DshrError::config("session journal lock contention"))
+    }
+}
+
+impl Drop for JournalLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 fn write_header(dir: &Path, header: &SessionHeader) -> Result<()> {
     let path = dir.join(HEADER_FILE);
     let temporary = dir.join("header.json.tmp");
@@ -798,6 +844,21 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_writers_are_locked_out() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = SessionStore::new(dir.path());
+        let session = create(&store);
+        let lock = JournalLock::acquire(&session.dir).expect("first writer");
+        let error = JournalLock::acquire(&session.dir).expect_err("second writer");
+        assert!(
+            error.to_string().contains("locked by another process"),
+            "{error}"
+        );
+        drop(lock);
+        JournalLock::acquire(&session.dir).expect("lock released");
+    }
+
+    #[test]
     fn a_read_only_reader_does_not_repair_the_tail() {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = SessionStore::new(dir.path());
@@ -805,7 +866,8 @@ mod tests {
         round_trip(&store, &mut session);
         let path = session.dir.join(EVENTS_FILE);
         let mut file = OpenOptions::new().append(true).open(&path).expect("open");
-        file.write_all(b"{\"type\":\"turn_start\"").expect("write torn");
+        file.write_all(b"{\"type\":\"turn_start\"")
+            .expect("write torn");
         let torn_len = fs::metadata(&path).expect("metadata").len();
 
         let events = read_events(&path, false).expect("read without repair");

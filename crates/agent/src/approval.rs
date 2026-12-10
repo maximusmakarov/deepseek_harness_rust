@@ -275,7 +275,6 @@ pub(crate) enum Decision {
     Deny(String),
 }
 
-
 /// Resolves `path` against `base` and then through the filesystem, so a symlink
 /// cannot make an outside file look like it lives inside the workspace.
 ///

@@ -1342,13 +1342,10 @@ async fn proxies_plugin_websocket_upgrade() {
     stream.write_all(request.as_bytes()).await.expect("write");
     let mut head = Vec::new();
     let mut chunk = [0u8; 512];
-    let read = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        stream.read(&mut chunk),
-    )
-    .await
-    .expect("rejection timeout")
-    .expect("rejection read");
+    let read = tokio::time::timeout(std::time::Duration::from_secs(10), stream.read(&mut chunk))
+        .await
+        .expect("rejection timeout")
+        .expect("rejection read");
     head.extend_from_slice(&chunk[..read]);
     let head_text = String::from_utf8_lossy(&head);
     assert!(

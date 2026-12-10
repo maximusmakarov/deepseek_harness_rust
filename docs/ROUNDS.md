@@ -1625,3 +1625,29 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: `cors_allows_opaque_and_loopback_origins_only`, тесты
   `wait_for_answer`, deny-list, rate-limit, `host.json`-прав, чтения журнала,
   CSP шелла; e2e под `DSHR_REQUIRE_LIVE=1` — 107/107.
+
+## Раунд 338 — P2 внешнего ревью: остаток
+
+- F10: межпроцессная блокировка `journal.lock` (create_new, pid, разрыв
+  протухшего через 60 с) вокруг `append_batch`; тест «второй писатель получает
+  ошибку».
+- F13: при `Lagged` turn-SSE сервер шлёт `{"type":"resync"}`, а шелл
+  перечитывает журнал (`/v1/sessions/{id}`) и пересобирает узлы + usage.
+- F16: `audit-unwraps.py` принимает `unwrap-audit: allow <причина>` (не пустой
+  маркер), игнорирует `test-file` на файлах без `tests` в имени и печатает
+  `suppressed`.
+- F20: реестр runtime'ов вытесняет простаивающие (>64), занятые не трогает.
+- F15: read-scope песочницы задокументирован явно (LIMITATIONS §2.3,
+  SECURITY.md): read-only/workspace-write ограничивают запись, не чтение;
+  Linux pinned на Landlock `ABI::V1` — остаток в Deferred.
+- Проверки: session-jsonl 13, server lib 22, plugins_live 22, e2e 107/107.
+
+## Раунд 339 — реестр: внешнее ревью разобрано полностью
+
+- «Открыто» снова пусто: P1 закрыты в 336, P2 — в 337–338.
+- F4-полностью и F15-код перенесены в Deferred с обоснованием: capability на
+  plugin-маршрутах ломает контракт реальных плагинов (их `fetch` идёт из кадра с
+  `Origin: null`), а `ABI::new_current`/`truncate`-escape нельзя проверить без
+  Linux-хоста; read-scope при этом задокументирован.
+- W4-строка обновлена: production=0, test=1 036, files=71.
+

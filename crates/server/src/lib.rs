@@ -339,7 +339,13 @@ impl AppState {
     }
 
     async fn runtime(&self, id: &str) -> Arc<Runtime> {
+        /// Idle runtimes beyond this many sessions are dropped; a busy one is
+        /// never evicted (its cancel token and approval waiters are live).
+        const MAX_IDLE_RUNTIMES: usize = 64;
         let mut runtimes = self.runtimes.lock().await;
+        if runtimes.len() > MAX_IDLE_RUNTIMES {
+            runtimes.retain(|_, runtime| runtime.busy.load(std::sync::atomic::Ordering::SeqCst));
+        }
         Arc::clone(
             runtimes
                 .entry(id.to_owned())

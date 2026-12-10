@@ -1029,7 +1029,13 @@ pub(crate) async fn session_events(
                     let data = serde_json::to_string(&event).unwrap_or_else(|_| "{}".to_owned());
                     yield Ok(Event::default().event("message").data(data));
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    // The client missed events (tool cards, text). Tell it to
+                    // re-read the journal instead of silently diverging.
+                    yield Ok(Event::default()
+                        .event("message")
+                        .data("{\"type\":\"resync\"}"));
+                }
                 Err(broadcast::error::RecvError::Closed) => break,
             }
         }

@@ -11,10 +11,10 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{EventSource, MessageEvent};
 
-use crate::ui::api::{ApprovalInfo, QuestionInfo, UsageView};
-use crate::ui::chat::{ChatNode, ToolCallView, tool_diff_preview};
+use crate::ui::api::{ApprovalInfo, QuestionInfo, SessionResponse, UsageView};
+use crate::ui::chat::{ChatNode, ToolCallView, build_chat_nodes, tool_diff_preview};
 use crate::ui::modes::{ACCESS_OPTIONS, PRESET_OPTIONS};
-use crate::ui::net::{SOURCE, events_url, post_json};
+use crate::ui::net::{SOURCE, events_url, get_json, post_json};
 
 /// Turn ordinal of the chat the streaming answer belongs to.
 pub(crate) fn current_turn(nodes: &[ChatNode]) -> usize {
@@ -166,6 +166,26 @@ pub(crate) fn connect_events(
             return;
         };
         match value["type"].as_str().unwrap_or_default() {
+            "resync" => {
+                // The broadcast channel dropped events while the tab was behind:
+                // re-read the journal so tool cards stop diverging from it.
+                let session = event_session.clone();
+                let token_value = token.clone();
+                let status = status;
+                spawn_local(async move {
+                    status.set("resync…".into());
+                    match get_json::<SessionResponse>(&format!("/v1/sessions/{session}"), &token_value)
+                        .await
+                    {
+                        Ok(data) => {
+                            nodes.set(build_chat_nodes(&data.messages));
+                            usage.set(data.usage);
+                            status.set("resynced".into());
+                        }
+                        Err(error) => status.set(format!("resync error: {error}")),
+                    }
+                });
+            }
             "text" => {
                 if let Some(text) = value["text"].as_str() {
                     push_text(nodes, streaming, text);

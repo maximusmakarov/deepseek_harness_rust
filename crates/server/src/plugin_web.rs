@@ -190,7 +190,9 @@ pub(crate) fn write_host_bridge(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if let Err(error) = std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)) {
+        if let Err(error) =
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
+        {
             eprintln!("dshr: cordis bridge directory permissions: {error}");
         }
     }
@@ -343,9 +345,7 @@ pub(crate) async fn plugin_client_host(
             let rest: Vec<&str> = raw
                 .split('&')
                 .filter(|part| {
-                    !part.is_empty()
-                        && !part.starts_with("token=")
-                        && !part.starts_with("nav=")
+                    !part.is_empty() && !part.starts_with("token=") && !part.starts_with("nav=")
                 })
                 .collect();
             let mut location = format!("{}?cap={capability}", uri.path());
@@ -681,7 +681,10 @@ mod tests {
         let address: SocketAddr = "127.0.0.1:4317".parse().expect("addr");
         write_host_bridge(dir.path(), &address, "internal");
         let path = dir.path().join("cordis").join("host.json");
-        let mode = std::fs::metadata(&path).expect("metadata").permissions().mode();
+        let mode = std::fs::metadata(&path)
+            .expect("metadata")
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o600, "{mode:o}");
         let directory = dir.path().join("cordis");
         let dir_mode = std::fs::metadata(&directory)

@@ -13,6 +13,7 @@ Include: affected version/commit, reproduction, impact, and whether a sandbox bo
 ## Trust model
 
 - Model output is untrusted; tools still execute with the user's OS permissions unless a sandbox is active.
+- Sandbox modes restrict **writes** (and process/network syscalls), not reads: read-only/workspace-write still allow reading the whole filesystem by design. Treat untrusted repositories/pages as capable of steering the model toward secrets; use a VM/container with a separate user for that. See docs/LIMITATIONS.md §2.3.
 - Approvals gate shell and out-of-workspace writes; `--danger` disables them by explicit choice.
 - Sandbox: macOS Seatbelt, Linux Landlock + seccomp. Windows is **fail-closed** by default; AppContainer is experimental opt-in and not considered a security boundary yet.
 - MCP servers and sidecars are separate processes and are **not** sandboxed by `dshr`.

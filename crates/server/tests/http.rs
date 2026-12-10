@@ -144,7 +144,9 @@ async fn shell_page_has_a_content_security_policy() {
     assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
     assert!(csp.contains("object-src 'none'"), "{csp}");
     assert_eq!(
-        response.headers().get(header::X_CONTENT_TYPE_OPTIONS.as_str()),
+        response
+            .headers()
+            .get(header::X_CONTENT_TYPE_OPTIONS.as_str()),
         Some(&axum::http::HeaderValue::from_static("nosniff"))
     );
 }
