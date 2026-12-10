@@ -934,6 +934,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/plugins/updates", get(plugin_updates))
         .route("/v1/desktop/update", get(desktop_update))
         .route("/v1/workspace/file", get(workspace_file))
+        .route("/v1/fs/dirs", get(list_dirs))
         .route("/v1/sessions", get(list_sessions).post(create_session))
         .route(
             "/v1/sessions/{id}",
@@ -4064,6 +4065,60 @@ async fn list_sessions(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(json!({"sessions": sessions})))
+}
+
+/// Immediate subdirectories of `path`, for the project-folder tree. Local
+/// only: exposing the filesystem over a LAN bind would leak the host layout.
+async fn list_dirs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&state, &headers, None)?;
+    if !state.config.bind.ip().is_loopback() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let requested = query.get("path").map(String::as_str).unwrap_or("/");
+    let folder = std::path::PathBuf::from(requested);
+    if !folder.is_absolute() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let folder = tokio::fs::canonicalize(&folder)
+        .await
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    if !folder.is_dir() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let mut entries = Vec::new();
+    let mut reader = tokio::fs::read_dir(&folder)
+        .await
+        .map_err(|_| StatusCode::FORBIDDEN)?;
+    while let Some(entry) = reader
+        .next_entry()
+        .await
+        .map_err(|_| StatusCode::FORBIDDEN)?
+    {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        entries.push(json!({
+            "name": entry.file_name().to_string_lossy(),
+            "path": path.display().to_string(),
+        }));
+    }
+    entries.sort_by(|a, b| {
+        a["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .cmp(&b["name"].as_str().unwrap_or_default().to_ascii_lowercase())
+    });
+    entries.truncate(500);
+    Ok(Json(json!({
+        "path": folder.display().to_string(),
+        "entries": entries,
+    })))
 }
 
 /// One workspace file for the shell's file inspector (`openFile` owner callback).

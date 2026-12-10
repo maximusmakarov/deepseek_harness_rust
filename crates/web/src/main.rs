@@ -24,7 +24,7 @@ use ui::layout::scroll_messages_to_bottom;
 use leptos::prelude::*;
 use serde_json::Value;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
@@ -63,6 +63,24 @@ fn tauri_invoke(command: &str) -> Option<js_sys::Promise> {
 
 fn invoke_desktop(command: &str) -> bool {
     tauri_invoke(command).is_some()
+}
+
+fn flatten_dirs(
+    path: &str,
+    depth: usize,
+    children: &BTreeMap<String, Vec<DirEntry>>,
+    expanded: &BTreeSet<String>,
+    out: &mut Vec<(usize, DirEntry)>,
+) {
+    let Some(entries) = children.get(path) else {
+        return;
+    };
+    for entry in entries {
+        out.push((depth, entry.clone()));
+        if expanded.contains(&entry.path) {
+            flatten_dirs(&entry.path, depth + 1, children, expanded, out);
+        }
+    }
 }
 
 #[component]
@@ -119,6 +137,8 @@ fn App() -> impl IntoView {
     let folder_prompt = RwSignal::new(false);
     let folder_path = RwSignal::new(String::new());
     let folder_error = RwSignal::new(String::new());
+    let tree_children = RwSignal::new(BTreeMap::<String, Vec<DirEntry>>::new());
+    let tree_expanded = RwSignal::new(BTreeSet::<String>::new());
     let preset_menu_open = RwSignal::new(false);
     let preset_index = RwSignal::new(0usize);
     let slash_query = Memo::new(move |_| {
@@ -989,6 +1009,49 @@ fn App() -> impl IntoView {
         });
     };
 
+    let load_tree_dir = move |path: String| {
+        let token_value = token.get_untracked();
+        spawn_local(async move {
+            let encoded = js_sys::encode_uri_component(&path);
+            if let Ok(listing) =
+                get_json::<DirListing>(&format!("/v1/fs/dirs?path={encoded}"), &token_value).await
+            {
+                tree_children.update(|children| {
+                    children.insert(path, listing.entries);
+                });
+            }
+        });
+    };
+    let load_tree_root = move || {
+        tree_children.set(BTreeMap::new());
+        tree_expanded.set(BTreeSet::new());
+        load_tree_dir("/".to_owned());
+        tree_expanded.update(|expanded| {
+            expanded.insert("/".to_owned());
+        });
+    };
+    let toggle_tree = move |path: String| {
+        if tree_expanded.get_untracked().contains(&path) {
+            tree_expanded.update(|expanded| {
+                expanded.remove(&path);
+            });
+            return;
+        }
+        tree_expanded.update(|expanded| {
+            expanded.insert(path.clone());
+        });
+        if !tree_children.get_untracked().contains_key(&path) {
+            load_tree_dir(path);
+        }
+    };
+    let tree_rows = Memo::new(move |_| {
+        let children = tree_children.get();
+        let expanded = tree_expanded.get();
+        let mut rows = Vec::new();
+        flatten_dirs("/", 0, &children, &expanded, &mut rows);
+        rows
+    });
+
     let adopt_workspace = move |path: String| {
         workspace.set(path.clone());
         recent_workspaces.update(|paths| {
@@ -1006,6 +1069,7 @@ fn App() -> impl IntoView {
         folder_path.set(workspace.get_untracked());
         folder_error.set(String::new());
         folder_prompt.set(true);
+        load_tree_root();
     };
 
     let choose_workspace = move || {
@@ -2303,6 +2367,41 @@ fn App() -> impl IntoView {
                     prop:value=move || folder_path.get()
                     on:input=move |event| folder_path.set(event_target_value(&event))
                 />
+                <div class="folder-tree">
+                    <For
+                        each=move || tree_rows.get()
+                        key=|(_, entry)| entry.path.clone()
+                        children=move |(depth, entry)| {
+                            let path = entry.path.clone();
+                            let name = entry.name.clone();
+                            let toggle_for_button = path.clone();
+                            let toggle_for_name = path.clone();
+                            let select_path = path.clone();
+                            let active_path = path.clone();
+                            let expanded_path = path.clone();
+                            view! {
+                                <div
+                                    class="folder-tree-row"
+                                    style=format!("padding-left: {}px", 6 + depth * 14)
+                                >
+                                    <button
+                                        class="folder-tree-toggle"
+                                        title="Expand"
+                                        on:click=move |_| toggle_tree(toggle_for_button.clone())
+                                    >{move || if tree_expanded.get().contains(&expanded_path) { "▾" } else { "▸" }}</button>
+                                    <button
+                                        class="folder-tree-name"
+                                        class:active=move || folder_path.get() == active_path
+                                        on:click=move |_| {
+                                            folder_path.set(select_path.clone());
+                                            toggle_tree(toggle_for_name.clone());
+                                        }
+                                    >{name}</button>
+                                </div>
+                            }
+                        }
+                    />
+                </div>
                 <p class="tool">{move || folder_error.get()}</p>
                 <div class="confirm-actions">
                     <button on:click=move |_| folder_prompt.set(false)>"Cancel"</button>

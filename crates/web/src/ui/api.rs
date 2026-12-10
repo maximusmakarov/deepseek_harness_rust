@@ -420,3 +420,16 @@ pub(crate) struct QuestionInfo {
     pub(crate) options: Vec<String>,
 }
 
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub(crate) struct DirEntry {
+    pub(crate) name: String,
+    pub(crate) path: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct DirListing {
+    #[allow(dead_code)]
+    pub(crate) path: String,
+    pub(crate) entries: Vec<DirEntry>,
+}

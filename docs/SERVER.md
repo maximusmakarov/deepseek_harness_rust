@@ -14,7 +14,9 @@ dshr serve --bind 127.0.0.1 --port 4317 --rate-limit 60
 
 `GET /openapi.json` — OpenAPI 3.1 спецификация.
 
-`POST /v1/sessions` принимает `cwd` (абсолютный существующий проект),
+`POST /v1/sessions` принимает `cwd` (абсолютный существующий проект);
+`GET /v1/fs/dirs?path=…` отдаёт подкаталоги для дерева выбора папки (только
+loopback-сервер),
 `/v1/sessions`, `/v1/sessions/{id}`, `/v1/sessions/{id}/turns` (`preset` —
 `plan`/`coding`/`question`/`orchestration`: plan/question/orchestration
 read-only, coding keeps the server mode; `access` — `read_only`/
