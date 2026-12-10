@@ -1539,3 +1539,16 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
   пересборка `dshr`, **web-e2e 107/107**.
 - Дальше: в `App` остались titlebar, четыре модалки и `app-shell`-обвязка.
+
+## Раунд 332 — монолиты: модалки вынесены в `shell_modals.rs`
+
+- `crates/web/src/main.rs` 1 647 → **1 539**; новый
+  `crates/web/src/shell_modals.rs` (**200**): `FullAccessModal`, `FolderModal`,
+  `RenameModal`, `DeleteModal` — подтверждение полного доступа, выбор папки
+  проекта (дерево), переименование и удаление сессии.
+- Дерево и колбэки приходят пропсами (`tree_rows`, `expand_tree`,
+  `toggle_tree`, `adopt_workspace`); внутри — те же `store_access` и
+  `Icon`/`SlotRegion`.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- В `App` остались titlebar, `app-shell`-обвязка и вызовы компонентов.
