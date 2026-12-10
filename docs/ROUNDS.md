@@ -4572,3 +4572,13 @@ manifest), auto_review 3 (+1 stored-level 403), lib 6 (+1 semver-diff), web
 - Остальные приоритеты зафиксированы для следующих раундов: W2 — вынос
   модулей server/cli/cordis, W4 — baseline unwrap-аудита, W5 — browser/office/
   lsp/search, W6 — сокращение ROUNDS/повторов, W1/W10 — решения владельца.
+
+## Раунд 261 — W2: первые модули вынесены из server/lib.rs
+
+- `config_forms.rs` — весь C5.6a store (документ, ревизия, операции,
+  cross-process lock, read/mutate handlers).
+- `plugin_control.rs` — status, settings namespaces/update, reload plugins.
+- `server/src/lib.rs` 5 676 → 5 268 строк; поведение и маршруты не менялись
+  (`config_forms::*`, `plugin_control::*`), тесты HTTP 46/46.
+- Дальше по W2: аналогичный вынос из `cli` и `cordis`; пока один модуль за
+  раунд, чтобы не смешивать поведенческие правки с перемещением.
