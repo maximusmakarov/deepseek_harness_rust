@@ -1083,3 +1083,17 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   workspace 658 + 2, audit-unwraps production=0, repo-hygiene clean.
 - Дальше: остаток `models/view.rs` (карточка провайдера/строки моделей), затем
   `web/main.rs` (3 698) и `desktop/main.rs` (3 375).
+
+## Раунд 297 — монолиты: тесты web-шелла вынесены из `main.rs`
+
+- `crates/web/src/main.rs` 3 698 → **3 341** (только прод-код), новый
+  `crates/web/src/main_tests.rs` (**374**): все девять тест-модулей
+  (`session_feed_tests`, `dock_tests`, …) под `#[cfg(test)] mod main_tests;`,
+  файл помечен `// unwrap-audit: test-file`.
+- Попутно: `session_matches` (case-insensitive фильтр сессий) жил **после**
+  тестов в `main.rs` и при выносе уехал вместе с ними — возвращён в прод-код;
+  тесты к нему остались в `main_tests.rs`.
+- Проверки: web 65 тестов, `wasm32`-check; production не менялся, поэтому
+  пересборка dist и e2e не требуются (последний прогон 107/107 — раунд 296).
+- Дальше: кластеры `App` в `main.rs`, остаток `models/view.rs`, затем
+  `desktop/main.rs` (3 375).
