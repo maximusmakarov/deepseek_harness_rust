@@ -1,4 +1,5 @@
 mod approval_flow;
+mod chat_area;
 mod models;
 mod onboarding;
 mod palette;
@@ -24,17 +25,15 @@ use onboarding::Onboarding;
 use shell::*;
 use ui::api::*;
 use ui::chat::ChatNode;
-use ui::chat_feed::chat_feed;
-use ui::composer::composer;
 use ui::events::*;
 use ui::health::*;
 use ui::icons::Icon;
 use ui::layout::scroll_messages_to_bottom;
 use ui::modes::*;
 use ui::net::*;
-use ui::queue_dock::queue_dock;
 use ui::slots::*;
 
+use chat_area::ChatArea;
 use plugins_dialog::PluginsDialog;
 use settings_dialog::SettingsDialog;
 use sidebar::Sidebar;
@@ -124,7 +123,6 @@ fn App() -> impl IntoView {
         };
         preset_options(&query)
     });
-    let show_preset_menu = move || preset_menu_open.get() || slash_query.get().is_some();
     let context_window = Memo::new(move |_| {
         let active = active_model.get();
         providers
@@ -1107,8 +1105,6 @@ fn App() -> impl IntoView {
     let answer_question =
         move |value_for_answer: String| approval_flow::answer_question(flow_ctx, value_for_answer);
     let resolve = move |approved: bool| approval_flow::resolve(flow_ctx, approved);
-    let node_rows =
-        move || crate::ui::chat::node_rows(&current.get().unwrap_or_default(), &nodes.get());
 
     let actions_ctx = shell_actions::ActionsCtx {
         settings_open,
@@ -1212,178 +1208,43 @@ fn App() -> impl IntoView {
                 title="Open sidebar"
                 on:click=move |_| sidebar_mobile_open.update(|open| *open = !*open)
             ><Icon name="menu" /></button>
-            <main class="app-main">
-                <button
-                    type="button"
-                    class="chat-resize chat-resize-left"
-                    title="Drag to resize the output (double-click to reset)"
-                    on:pointerdown=move |event: web_sys::PointerEvent| {
-                        event.prevent_default();
-                        chat_resize_side.set(-1);
-                        chat_resize_start_x.set(event.client_x());
-                        chat_resize_start_width.set(chat_width.get_untracked());
-                    }
-                    on:dblclick=move |_| {
-                        chat_width.set(920);
-                        store_chat_width(920);
-                    }
-                />
-                <button
-                    type="button"
-                    class="chat-resize chat-resize-right"
-                    title="Drag to resize the output (double-click to reset)"
-                    on:pointerdown=move |event: web_sys::PointerEvent| {
-                        event.prevent_default();
-                        chat_resize_side.set(1);
-                        chat_resize_start_x.set(event.client_x());
-                        chat_resize_start_width.set(chat_width.get_untracked());
-                    }
-                    on:dblclick=move |_| {
-                        chat_width.set(920);
-                        store_chat_width(920);
-                    }
-                />
-                <section id="chat" class="conversation">
-                    <div class="conversation-head">
-                        <div class="conversation-heading">
-                            <div class="conversation-title">{move || {
-                                let session_id = current.get();
-                                sessions
-                                    .get()
-                                    .into_iter()
-                                    .find(|summary| Some(&summary.id) == session_id.as_ref())
-                                    .and_then(|summary| summary.title)
-                                    .filter(|title| !title.trim().is_empty())
-                                    .unwrap_or_else(|| "New session".to_owned())
-                            }}</div>
-                            <div class="conversation-meta">{move || {
-                                let session_id = current.get();
-                                sessions
-                                    .get()
-                                    .into_iter()
-                                    .find(|summary| Some(&summary.id) == session_id.as_ref())
-                                    .map(|summary| {
-                                        let tokens = usage.get().total_tokens();
-                                        if tokens == 0 {
-                                            format!("{} · {} turns", summary.model, summary.turns)
-                                        } else {
-                                            format!(
-                                                "{} · {} turns · {} tokens",
-                                                summary.model,
-                                                summary.turns,
-                                                format_tokens(tokens),
-                                            )
-                                        }
-                                    })
-                                    .unwrap_or_else(|| "Select or create a session".to_owned())
-                            }}</div>
-                        </div>
-                        <SlotRegion region="conversation.header" />
-                    </div>
-                    {chat_feed(node_rows, current, at_bottom)}
-                {queue_dock(
-                    queue,
-                    current,
-                    prompt,
-                    preset,
-                    access,
-                    attachments,
-                    attachment_note,
-                )}
-                {move || {
-                    let todos = current_todos(&nodes.get());
-                    if todos.is_empty() {
-                        return None;
-                    }
-                    let done = todos.iter().filter(|item| item.status == "completed").count();
-                    let active = todos.iter().filter(|item| item.status == "in_progress").count();
-                    let pending = todos.len() - done - active;
-                    let progress = [
-                        (done > 0).then(|| format!("{done} done")),
-                        (active > 0).then(|| format!("{active} active")),
-                        (pending > 0).then(|| format!("{pending} pending")),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                    let collapsed = todo_collapsed.get();
-                    Some(view! {
-                        <section class="todo-dock" data-testid="todo-panel" aria-label="Plan">
-                            <button
-                                type="button"
-                                class="todo-dock-head"
-                                aria-expanded=(!collapsed).to_string()
-                                on:click=move |_| todo_collapsed.update(|value| *value = !*value)
-                            >
-                                <Icon name="checklist" />
-                                <span class="todo-dock-title">"Plan"</span>
-                                <span class="todo-dock-progress">{progress}</span>
-                                <span class="todo-dock-chevron"><Icon name="chevron-down" /></span>
-                            </button>
-                            {(!collapsed).then(|| view! {
-                                <ul class="todo-dock-list">
-                                    {todos.into_iter().map(|item| {
-                                        let status = item.status.clone();
-                                        let label = match status.as_str() {
-                                            "completed" => "done",
-                                            "in_progress" => "in progress",
-                                            _ => "pending",
-                                        };
-                                        view! {
-                                            <li class="todo-dock-item" data-status=status>
-                                                <span class="todo-dock-dot" title=label></span>
-                                                <span class="todo-dock-content">{item.content}</span>
-                                            </li>
-                                        }
-                                    }).collect_view()}
-                                </ul>
-                            })}
-                        </section>
-                    })
-                }}
-                {composer(
-                    prompt,
-                    attachments,
-                    attachment_note,
-                    attachment_next_id,
-                    busy,
-                    preset,
-                    access,
-                    preset_menu_open,
-                    access_menu_open,
-                    preset_index,
-                    server_access,
-                    full_access_confirm,
-                    full_access_ack,
-                    visible_presets,
-                    slash_query,
-                    providers,
-                    enter_to_send,
-                    active_model,
-                    token,
-                    status,
-                    usage,
-                    context_window,
-                    show_preset_menu,
-                    current,
-                    sessions,
-                    send,
-                    cancel,
-                    save_permission,
-                )}
-                {move || (!at_bottom.get()).then(|| view! {
-                    <button
-                        class="scroll-bottom"
-                        title="Scroll to latest"
-                        on:click=move |_| {
-                            scroll_messages_to_bottom();
-                            at_bottom.set(true);
-                        }
-                    ><Icon name="chevron-down" /></button>
-                })}
-                </section>
-            </main>
+        <ChatArea
+            access=access
+            access_menu_open=access_menu_open
+            active_model=active_model
+            at_bottom=at_bottom
+            attachment_next_id=attachment_next_id
+            attachment_note=attachment_note
+            attachments=attachments
+            busy=busy
+            chat_resize_side=chat_resize_side
+            chat_resize_start_width=chat_resize_start_width
+            chat_resize_start_x=chat_resize_start_x
+            chat_width=chat_width
+            context_window=context_window
+            current=current
+            enter_to_send=enter_to_send
+            full_access_ack=full_access_ack
+            full_access_confirm=full_access_confirm
+            nodes=nodes
+            prompt=prompt
+            preset=preset
+            preset_index=preset_index
+            preset_menu_open=preset_menu_open
+            providers=providers
+            queue=queue
+            server_access=server_access
+            sessions=sessions
+            slash_query=slash_query
+            status=status
+            todo_collapsed=todo_collapsed
+            token=token
+            usage=usage
+            visible_presets=visible_presets
+            send=Callback::new(move |_: ()| send())
+            cancel=Callback::new(move |_: ()| cancel())
+            save_permission=Callback::new(move |_: ()| save_permission())
+        />
         </div>
         <SlotRegion region="shell.bottom" />
         <SlotRegion region="settings.models.sign-in" />
