@@ -1552,3 +1552,11 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
   пересборка `dshr`, **web-e2e 107/107**.
 - В `App` остались titlebar, `app-shell`-обвязка и вызовы компонентов.
+
+## Раунд 333 — docs: строка реестра вернулась в таблицу
+
+- В `docs/TECH-DEBT.md` строка «UI/тесты: мелкая дубликация после ревью 200»
+  стояла после раздела `### 2026-12-08 — CSS compatibility aliases` вне таблицы
+  (артефакт прошлой правки). Перенесена в «Закрыто (детальные записи)»;
+  содержимое и номер раунда (226) не менялись.
+- `repo-hygiene --check` — clean.
