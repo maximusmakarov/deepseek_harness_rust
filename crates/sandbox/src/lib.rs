@@ -456,6 +456,9 @@ mod tests {
             .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
             .status();
         if !probe.is_ok_and(|status| status.success()) {
+            if require_live() {
+                panic!("DSHR_REQUIRE_LIVE=1 but nested sandbox-exec is unavailable");
+            }
             eprintln!("skip: nested sandbox-exec is unavailable in this environment");
             return;
         }
@@ -512,11 +515,19 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    fn require_live() -> bool {
+        std::env::var("DSHR_REQUIRE_LIVE").is_ok_and(|value| value == "1")
+    }
+
     fn sandbox_exec_available() -> bool {
-        std::process::Command::new("/usr/bin/sandbox-exec")
+        let available = std::process::Command::new("/usr/bin/sandbox-exec")
             .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
             .status()
-            .is_ok_and(|status| status.success())
+            .is_ok_and(|status| status.success());
+        if !available && require_live() {
+            panic!("DSHR_REQUIRE_LIVE=1 but nested sandbox-exec is unavailable");
+        }
+        available
     }
 
     #[cfg(target_os = "macos")]

@@ -93,6 +93,62 @@ async fn call(
     (status, value)
 }
 
+/// The shell page carries a CSP (defence in depth next to the plugin frames)
+/// and cannot be framed by another origin.
+/// CORS answers only opaque/loopback origins: a foreign website cannot read
+/// the loopback API, while a sandboxed plugin frame (`Origin: null`) still can.
+#[tokio::test]
+async fn cors_allows_opaque_and_loopback_origins_only() {
+    let app = router(state(tempfile::tempdir().expect("tempdir").path()));
+    for (origin, allowed) in [
+        ("null", true),
+        ("http://127.0.0.1:4317", true),
+        ("http://localhost:4317", true),
+        ("https://evil.example", false),
+        ("http://127.0.0.1.evil.example", false),
+    ] {
+        let request = Request::builder()
+            .method("GET")
+            .uri("/v1/health")
+            .header("origin", origin)
+            .body(Body::empty())
+            .expect("request");
+        let response = app.clone().oneshot(request).await.expect("response");
+        let allow = response
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.to_owned());
+        assert_eq!(allow.is_some(), allowed, "{origin}: {allow:?}");
+    }
+}
+
+#[tokio::test]
+async fn shell_page_has_a_content_security_policy() {
+    let app = router(state(tempfile::tempdir().expect("tempdir").path()));
+    let request = Request::builder()
+        .method("GET")
+        .uri("/")
+        .body(Body::empty())
+        .expect("request");
+    let response = app.oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let csp = response
+        .headers()
+        .get(header::CONTENT_SECURITY_POLICY)
+        .and_then(|value| value.to_str().ok())
+        .expect("csp")
+        .to_owned();
+    assert!(csp.contains("default-src 'self'"), "{csp}");
+    assert!(csp.contains("script-src 'self'"), "{csp}");
+    assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
+    assert!(csp.contains("object-src 'none'"), "{csp}");
+    assert_eq!(
+        response.headers().get(header::X_CONTENT_TYPE_OPTIONS.as_str()),
+        Some(&axum::http::HeaderValue::from_static("nosniff"))
+    );
+}
+
 #[tokio::test]
 async fn rejects_missing_token() {
     let dir = tempfile::tempdir().expect("tempdir");

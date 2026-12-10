@@ -90,8 +90,11 @@ pub(crate) fn recovery_html_with_plugins(
     let error = escape_html(&error.to_string());
     let mut profiles = String::new();
     for profile in list_profiles(home) {
+        let action = serde_json::to_string(&format!("profile:{profile}")).unwrap_or_default();
         profiles.push_str(&format!(
-            "<button onclick=\"window.__TAURI__.core.invoke('recovery_action',{{action:'profile:{profile}'}})\">{profile}</button>"
+            "<button onclick=\"window.__TAURI__.core.invoke('recovery_action',{{action:{}}})\">{}</button>",
+            escape_html(&action),
+            escape_html(&profile),
         ));
     }
     let mut plugin_buttons = String::new();

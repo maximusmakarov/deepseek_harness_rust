@@ -1606,3 +1606,22 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   `proxies_plugin_websocket_upgrade` добавлена проверка `Origin: evil` → 403.
 - Проверки: `dshr-agent` 40 тестов, `plugins_live` — см. полный прогон,
   web 65, `trunk build --release` + пересборка `dshr`, **web-e2e 107/107**.
+
+## Раунд 337 — P2 внешнего ревью: быстрые выигрыши
+
+- Безопасность/секреты: CSP и `nosniff`/`no-referrer` для шелла (F5), токен
+  печатается только в TTY (F6), `host.json` — 0600 и каталог 0700 (F7),
+  constant-time сравнение токенов (F8), ограничение карты rate-limit (F9),
+  CORS сужен до `null`/loopback вместо `*` (F4, частично).
+- Надёжность: чтение журнала больше не обрезает хвост (F11), у approval появился
+  таймаут 10 минут → deny (F12), детерминированный deny-list деструктивных
+  shell-команд до LLM-ревьюера (F14).
+- Гейты: `DSHR_REQUIRE_LIVE=1` превращает skip в fail (web-e2e, plugin-smoke,
+  browser/lsp/sandbox), CI ставит `rust-analyzer` и гоняет live-набор на macOS,
+  e2e-джоб требует живой Chrome/node (F17).
+- Docs: убраны противоречия LIMITATIONS (registerFallback/Upgrade, SSE, skills,
+  версия референса), README (Windows-песочница, ADR-001…051), TECH-DEBT W1
+  (счётчик коммитов) — F18.
+- Проверки: `cors_allows_opaque_and_loopback_origins_only`, тесты
+  `wait_for_answer`, deny-list, rate-limit, `host.json`-прав, чтения журнала,
+  CSP шелла; e2e под `DSHR_REQUIRE_LIVE=1` — 107/107.

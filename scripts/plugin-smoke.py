@@ -1119,12 +1119,22 @@ def wait_registry_ready(port: int, count: int, timeout: float = LOAD_TIMEOUT) ->
 # --------------------------------------------------------------------------
 
 
+def require_live() -> bool:
+    return os.environ.get("DSHR_REQUIRE_LIVE") == "1"
+
+
 def run(args: argparse.Namespace) -> int:
     if not shutil.which("node"):
+        if require_live():
+            print("FAIL: node is not installed and DSHR_REQUIRE_LIVE=1")
+            return 1
         print("SKIP: node is not installed")
         return 0
     chrome = chrome_binary()
     if chrome is None:
+        if require_live():
+            print("FAIL: chrome was not found and DSHR_REQUIRE_LIVE=1")
+            return 1
         print("SKIP: chrome was not found (set CHROME)")
         return 0
 

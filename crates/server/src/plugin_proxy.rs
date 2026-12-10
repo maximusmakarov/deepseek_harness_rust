@@ -61,14 +61,6 @@ fn plugin_proxy_error(status: StatusCode, message: &str) -> Response {
     response
 }
 
-fn with_plugin_cors(mut response: Response) -> Response {
-    response.headers_mut().insert(
-        header::ACCESS_CONTROL_ALLOW_ORIGIN,
-        header::HeaderValue::from_static("*"),
-    );
-    response
-}
-
 /// Tunnels one plugin upgrade (WebSocket or any other protocol) to its sidecar.
 ///
 /// The upgraded socket is opaque to dshr: the sidecar's `registerUpgrade` handler
@@ -268,12 +260,10 @@ pub(crate) async fn plugin_http_proxy(State(state): State<AppState>, request: Re
     };
     // Browser CORS preflight for plugin routes that send JSON bodies.
     if method == axum::http::Method::OPTIONS {
+        // The router-wide CORS layer answers with the allowed origin; this
+        // branch only advertises methods/headers for the preflight itself.
         let mut response = StatusCode::NO_CONTENT.into_response();
         let headers = response.headers_mut();
-        headers.insert(
-            header::ACCESS_CONTROL_ALLOW_ORIGIN,
-            header::HeaderValue::from_static("*"),
-        );
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_METHODS,
             header::HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
@@ -376,12 +366,9 @@ pub(crate) async fn plugin_http_proxy(State(state): State<AppState>, request: Re
         if let Some(cache_control) = cache_control {
             builder = builder.header(header::CACHE_CONTROL, cache_control);
         }
-        return builder
-            .body(Body::from_stream(stream))
-            .map(with_plugin_cors)
-            .unwrap_or_else(|_| {
-                plugin_proxy_error(StatusCode::BAD_GATEWAY, "plugin route failed")
-            });
+        return builder.body(Body::from_stream(stream)).unwrap_or_else(|_| {
+            plugin_proxy_error(StatusCode::BAD_GATEWAY, "plugin route failed")
+        });
     }
     let bytes = match response.bytes().await {
         Ok(bytes) => bytes,
@@ -397,8 +384,9 @@ pub(crate) async fn plugin_http_proxy(State(state): State<AppState>, request: Re
     if let Some(cache_control) = cache_control {
         builder = builder.header(header::CACHE_CONTROL, cache_control);
     }
+    // CORS headers come from the router-wide layer, which echoes only
+    // opaque (`null`) and loopback origins.
     builder
         .body(Body::from(bytes))
-        .map(with_plugin_cors)
         .unwrap_or_else(|_| plugin_proxy_error(StatusCode::BAD_GATEWAY, "plugin route failed"))
 }

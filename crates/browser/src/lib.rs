@@ -692,6 +692,9 @@ mod tests {
         // Chrome/Chromium is installed the test skips instead of pretending to
         // cover the launch path.
         if find_chrome().is_none() {
+            if std::env::var("DSHR_REQUIRE_LIVE").is_ok_and(|value| value == "1") {
+                panic!("DSHR_REQUIRE_LIVE=1 but no Chrome/Chromium is installed");
+            }
             eprintln!("skip: no Chrome/Chromium on this machine (set CHROME)");
             return;
         }

@@ -1125,7 +1125,13 @@ async fn proxies_plugin_host_routes() {
         .expect("request");
     let response = app.clone().oneshot(request).await.expect("response");
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    assert!(
+        response
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none(),
+        "a request without Origin is not CORS"
+    );
     let body = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .expect("body");
@@ -1163,7 +1169,26 @@ async fn proxies_plugin_host_routes() {
         "{}",
         response.status()
     );
-    assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    assert!(
+        response
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none(),
+        "a preflight without Origin is not CORS"
+    );
+
+    // A sandboxed frame's preflight (opaque origin) gets its own origin back.
+    let request = Request::builder()
+        .method("OPTIONS")
+        .uri("/probe-route")
+        .header("origin", "null")
+        .body(Body::empty())
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    assert_eq!(
+        response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        "null"
+    );
 
     // Prefix routes match themselves and their children.
     for uri in ["/probe-prefix", "/probe-prefix/a/b"] {

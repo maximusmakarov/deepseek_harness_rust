@@ -145,7 +145,7 @@ impl SessionStore {
                 header.id
             )));
         }
-        let events = read_events(&dir.join(EVENTS_FILE))?;
+        let events = read_events(&dir.join(EVENTS_FILE), true)?;
         let session = Session {
             header,
             events,
@@ -272,7 +272,7 @@ impl SessionStore {
             let Ok(header) = read_header(&dir) else {
                 continue;
             };
-            let events = read_events(&dir.join(EVENTS_FILE)).unwrap_or_default();
+            let events = read_events(&dir.join(EVENTS_FILE), false).unwrap_or_default();
             let session = Session {
                 header,
                 events,
@@ -591,7 +591,11 @@ fn read_header(dir: &Path) -> Result<SessionHeader> {
         .map_err(|err| DshrError::config(format!("invalid header {}: {err}", path.display())))
 }
 
-fn read_events(path: &Path) -> Result<Vec<SessionEvent>> {
+/// Reads the journal. `repair` truncates a torn final line, which is only safe
+/// for a session the caller is about to write; a read-only archive (or a
+/// concurrent reader) must not mutate the file, so it passes `false` and simply
+/// ignores the incomplete tail. A failed repair is never fatal.
+fn read_events(path: &Path, repair: bool) -> Result<Vec<SessionEvent>> {
     #[cfg(test)]
     READ_EVENTS_CALLS.with(|calls| calls.set(calls.get() + 1));
     let bytes = fs::read(path)?;
@@ -600,10 +604,12 @@ fn read_events(path: &Path) -> Result<Vec<SessionEvent>> {
         .rposition(|byte| *byte == b'\n')
         .map_or(0, |position| position + 1);
 
-    if valid_len < bytes.len() {
-        let file = OpenOptions::new().write(true).open(path)?;
-        file.set_len(valid_len as u64)?;
-        file.sync_data()?;
+    if repair
+        && valid_len < bytes.len()
+        && let Ok(file) = OpenOptions::new().write(true).open(path)
+    {
+        let _ = file.set_len(valid_len as u64);
+        let _ = file.sync_data();
     }
 
     let text = String::from_utf8_lossy(&bytes[..valid_len]);
@@ -789,6 +795,26 @@ mod tests {
         let text = fs::read_to_string(&path).expect("read");
         assert!(text.ends_with('\n'));
         assert_eq!(text.lines().count(), 5);
+    }
+
+    #[test]
+    fn a_read_only_reader_does_not_repair_the_tail() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = SessionStore::new(dir.path());
+        let mut session = create(&store);
+        round_trip(&store, &mut session);
+        let path = session.dir.join(EVENTS_FILE);
+        let mut file = OpenOptions::new().append(true).open(&path).expect("open");
+        file.write_all(b"{\"type\":\"turn_start\"").expect("write torn");
+        let torn_len = fs::metadata(&path).expect("metadata").len();
+
+        let events = read_events(&path, false).expect("read without repair");
+        assert_eq!(events.len(), session.events.len());
+        assert_eq!(
+            fs::metadata(&path).expect("metadata").len(),
+            torn_len,
+            "a read must not truncate the journal"
+        );
     }
 
     #[test]

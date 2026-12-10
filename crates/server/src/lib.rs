@@ -2,6 +2,7 @@
 //! HTTP/SSE server and embedded web UI.
 
 use std::collections::HashMap;
+use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
@@ -49,7 +50,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast};
 use tokio_util::sync::CancellationToken;
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 
 #[derive(Debug, Clone)]
@@ -392,6 +393,29 @@ fn settings_poll_interval() -> Duration {
     Duration::from_millis(millis)
 }
 
+/// CORS for the shell and the sandboxed plugin frames: an opaque origin
+/// (`null`) and loopback pages may read answers, a foreign website may not.
+/// Non-browser clients send no `Origin` and are unaffected. The old
+/// `CorsLayer::permissive()` answered `*` to everyone, which let any page read
+/// loopback plugin routes.
+fn shell_cors() -> CorsLayer {
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin, _parts| {
+            let Ok(value) = origin.to_str() else {
+                return false;
+            };
+            value == "null"
+                || value == "http://127.0.0.1"
+                || value.starts_with("http://127.0.0.1:")
+                || value == "http://localhost"
+                || value.starts_with("http://localhost:")
+                || value == "http://[::1]"
+                || value.starts_with("http://[::1]:")
+        }))
+        .allow_methods(Any)
+        .allow_headers(Any)
+}
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(web_assets::index))
@@ -549,7 +573,7 @@ pub fn router(state: AppState) -> Router {
             post(turn_api::resolve_question),
         )
         .route("/v1/rpc", post(turn_api::rpc))
-        .layer(CorsLayer::permissive())
+        .layer(shell_cors())
         .layer(TraceLayer::new_for_http())
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -600,7 +624,11 @@ pub async fn serve_with_reloader(
     let address = listener.local_addr().map_err(|error| error.to_string())?;
     plugin_web::write_host_bridge(&state.config.home, &address, &internal_token);
     println!("dshr server listening on http://{address}");
-    println!("token: {token}");
+    if std::io::stdout().is_terminal() {
+        println!("token: {token}");
+    } else {
+        println!("token: <hidden; pass --token or read it from your config>");
+    }
     axum::serve(listener, router(state))
         .await
         .map_err(|error| error.to_string())

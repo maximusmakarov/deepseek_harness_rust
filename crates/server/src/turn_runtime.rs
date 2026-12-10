@@ -250,10 +250,25 @@ impl Approver for HttpApprover {
             summary: request.summary,
             reason: request.reason,
         });
-        let approved = answer.await.unwrap_or(false);
+        // A human may close the tab or fall asleep: without a timeout the turn
+        // waits forever, `busy` stays true and every new turn gets 409. A
+        // timeout is a denial, which the journal records like any other.
+        let approved = wait_for_answer(answer, APPROVAL_TIMEOUT).await;
         drop(slot);
         approved
     }
+}
+
+/// How long a turn waits for a human approval before treating it as denied.
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Waits for the human's answer, treating a timeout as a denial.
+async fn wait_for_answer(answer: tokio::sync::oneshot::Receiver<bool>, timeout: Duration) -> bool {
+    tokio::time::timeout(timeout, answer)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(false)
 }
 
 /// System prompt of the `auto_review` reviewer: one short call per would-be
@@ -298,6 +313,12 @@ impl Reviewer for LlmReviewer {
             max_tokens: 256,
             ..LlmRequest::default()
         };
+        // Deterministic denials run before the LLM: indirect prompt injection
+        // must not talk the reviewer into `rm -rf` or a force push. The model
+        // can only narrow (allow -> ask), never widen this list.
+        if let Some(why) = destructive_command(request.tool.as_str(), &request.input) {
+            return ReviewDecision::deny(why);
+        }
         // A stalled provider must not hang the approval forever: fail closed
         // on timeout, like every other reviewer failure.
         let reviewed = tokio::time::timeout(REVIEW_TIMEOUT, async {
@@ -324,6 +345,33 @@ impl Reviewer for LlmReviewer {
         .await;
         reviewed.unwrap_or_else(|_| ReviewDecision::deny("reviewer timed out"))
     }
+}
+
+/// Obviously destructive shell commands never reach the LLM reviewer.
+fn destructive_command(tool: &str, input: &Value) -> Option<&'static str> {
+    if tool != "bash" {
+        return None;
+    }
+    let command = input["command"].as_str().unwrap_or_default();
+    let lowered = command.to_ascii_lowercase();
+    const PATTERNS: [(&str, &str); 12] = [
+        ("rm -rf", "removing a tree"),
+        ("rm -fr", "removing a tree"),
+        ("git reset --hard", "discarding committed work"),
+        ("git push --force", "force pushing"),
+        ("git push -f", "force pushing"),
+        ("git clean -fdx", "wiping untracked files"),
+        ("mkfs", "formatting a filesystem"),
+        ("dd if=", "raw disk writes"),
+        ("shutdown", "shutting the machine down"),
+        ("reboot", "rebooting the machine"),
+        ("chmod -r 777 /", "world-writable root"),
+        (":(){", "fork bomb"),
+    ];
+    PATTERNS
+        .iter()
+        .find(|(pattern, _)| lowered.contains(pattern))
+        .map(|(_, why)| *why)
 }
 
 /// Parses the reviewer reply; anything that is not an explicit allow denies.
@@ -405,5 +453,53 @@ impl ReviewAudit for FileReviewAudit {
             allow: record.allow,
             reason: record.reason.clone(),
         });
+    }
+}
+
+#[cfg(test)]
+mod answer_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_unanswered_approval_times_out_to_denial() {
+        let (respond, answer) = tokio::sync::oneshot::channel();
+        let approved = wait_for_answer(answer, Duration::from_millis(20)).await;
+        assert!(!approved);
+        drop(respond);
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_honoured() {
+        let (respond, answer) = tokio::sync::oneshot::channel();
+        respond.send(true).expect("send");
+        assert!(wait_for_answer(answer, Duration::from_secs(5)).await);
+        let (respond, answer) = tokio::sync::oneshot::channel();
+        respond.send(false).expect("send");
+        assert!(!wait_for_answer(answer, Duration::from_secs(5)).await);
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn destructive_shell_commands_are_denied_without_the_llm() {
+        for command in [
+            "rm -rf /tmp/x",
+            "git reset --hard HEAD~3",
+            "git push --force origin main",
+            "mkfs.ext4 /dev/sda1",
+            "dd if=/dev/zero of=/dev/sda",
+            "chmod -R 777 /",
+        ] {
+            assert!(
+                destructive_command("bash", &json!({"command": command})).is_some(),
+                "{command}"
+            );
+        }
+        assert!(destructive_command("bash", &json!({"command": "ls -la"})).is_none());
+        assert!(destructive_command("read", &json!({"command": "rm -rf /"})).is_none());
     }
 }

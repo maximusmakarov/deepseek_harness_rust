@@ -261,10 +261,17 @@ def capture_screenshot(dt, directory: str | None, name: str) -> None:
     (folder / f"{name}.png").write_bytes(base64.b64decode(data))
 
 
+def require_live() -> bool:
+    return os.environ.get("DSHR_REQUIRE_LIVE") == "1"
+
+
 def run(args: argparse.Namespace) -> int:
     smoke = load_smoke()
     chrome = smoke.chrome_binary()
     if not chrome:
+        if require_live():
+            print("FAIL: chrome was not found and DSHR_REQUIRE_LIVE=1")
+            return 1
         print("SKIP: chrome was not found (set CHROME)")
         return 0
     # Resolve before spawning: the child runs with `cwd=workspace`, so a
@@ -272,6 +279,9 @@ def run(args: argparse.Namespace) -> int:
     # directory and fail with ENOENT (this broke CI once).
     binary = Path(args.binary).resolve()
     if not binary.is_file():
+        if require_live():
+            print(f"FAIL: binary not built and DSHR_REQUIRE_LIVE=1: {binary}")
+            return 1
         print(f"SKIP: binary not built: {binary}")
         return 0
 

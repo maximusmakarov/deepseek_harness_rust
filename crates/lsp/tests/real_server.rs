@@ -15,12 +15,20 @@ use serde_json::Value;
 
 const TEXT: &str = "pub fn answer() -> u32 { 42 }\n\npub fn caller() -> u32 {\n    answer()\n}\n";
 
+fn require_live() -> bool {
+    std::env::var("DSHR_REQUIRE_LIVE").is_ok_and(|value| value == "1")
+}
+
 fn real_server() -> Option<String> {
     let output = Command::new("rust-analyzer")
         .arg("--version")
         .output()
         .ok()?;
-    output.status.success().then(|| "rust-analyzer".to_owned())
+    let found = output.status.success().then(|| "rust-analyzer".to_owned());
+    if found.is_none() && require_live() {
+        panic!("DSHR_REQUIRE_LIVE=1 but rust-analyzer is not installed");
+    }
+    found
 }
 
 async fn poll(client: &LspClient, file: &Path, method: &str) -> Value {

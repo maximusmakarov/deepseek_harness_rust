@@ -24,6 +24,9 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: rust-analyzer for the live LSP test
+        shell: bash
+        run: rustup component add rust-analyzer
       - run: cargo fmt --all -- --check
       # Windows-only code is compiled by this matrix leg and by nothing else, so
       # a host-only clippy run cannot type-check it. Keep those bodies tiny and
@@ -127,6 +130,14 @@ jobs:
             grep -a -E "(FAILED|panicked|error\[|failures:)" windows-sandbox.log | head -40 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: live integrations (Chrome, Seatbelt, rust-analyzer)
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        env:
+          DSHR_REQUIRE_LIVE: "1"
+        run: |
+          set -o pipefail
+          cargo nextest run -p dshr-browser -p dshr-lsp -p dshr-sandbox --no-fail-fast 2>&1 | tee live.log
       - run: cargo test --workspace --doc
       - name: desktop check
         if: matrix.os == 'macos-latest'
@@ -213,6 +224,8 @@ jobs:
     name: web e2e
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      DSHR_REQUIRE_LIVE: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

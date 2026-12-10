@@ -10,8 +10,42 @@ use axum::response::{Html, IntoResponse, Response};
 
 use crate::AppState;
 
+/// Defence in depth for the shell page: no external origin, frames only from
+/// this server (plugin host pages), and wasm compilation allowed without
+/// enabling eval.
+///
+/// `script-src` needs `'unsafe-inline'` because Trunk's bootstrap (the module
+/// script that instantiates the wasm bundle) is inlined into `index.html`; the
+/// alternative is a build-time hash of that snippet. Inline styles stay because
+/// components set `style=` attributes.
+const SHELL_CSP: &str = "default-src 'self'; \
+    script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; \
+    style-src 'self' 'unsafe-inline'; \
+    img-src 'self' data: blob:; \
+    font-src 'self' data:; \
+    connect-src 'self'; \
+    frame-src 'self'; \
+    worker-src 'self' blob:; \
+    object-src 'none'; \
+    base-uri 'none'; \
+    frame-ancestors 'none'; \
+    form-action 'self'";
+
+fn shell_headers() -> [(header::HeaderName, &'static str); 3] {
+    [
+        (header::CONTENT_SECURITY_POLICY, SHELL_CSP),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::REFERRER_POLICY, "no-referrer"),
+    ]
+}
+
 pub(crate) async fn index(State(state): State<AppState>) -> Response {
     let mut response = Html(include_str!("../../web/dist/index.html")).into_response();
+    for (name, value) in shell_headers() {
+        response
+            .headers_mut()
+            .insert(name, axum::http::HeaderValue::from_static(value));
+    }
     if state.config.bind.ip().is_loopback()
         && let Ok(cookie) = axum::http::HeaderValue::from_str(&format!(
             "dshr_session={}; Path=/; HttpOnly; SameSite=Strict",
@@ -25,10 +59,13 @@ pub(crate) async fn index(State(state): State<AppState>) -> Response {
 
 pub(crate) async fn web_js() -> Response {
     (
-        [(
-            header::CONTENT_TYPE,
-            "application/javascript; charset=utf-8",
-        )],
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
         include_bytes!("../../web/dist/dshr-web-ui.js").as_slice(),
     )
         .into_response()

@@ -46,6 +46,17 @@ impl RateLimit {
             .buckets
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+        // Memory bound for the bucket map: drop expired windows first and, if
+        // a burst of unique tokens still fills it, reset the map (rate limits
+        // are a DoS guard, not an accounting ledger).
+        const MAX_BUCKETS: usize = 4096;
+        if buckets.len() > MAX_BUCKETS {
+            let stale = Duration::from_secs(60);
+            buckets.retain(|_, bucket| now.duration_since(bucket.window) < stale);
+            if buckets.len() > MAX_BUCKETS {
+                buckets.clear();
+            }
+        }
         let bucket = buckets.entry(key).or_insert(Bucket {
             window: now,
             count: 0,
@@ -107,7 +118,7 @@ pub(crate) fn internal_token_matches(
         .get("x-dshr-internal-token")
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
-    if presented.is_empty() || presented != expected {
+    if presented.is_empty() || !constant_time_eq(presented.as_bytes(), expected.as_bytes()) {
         return Err(StatusCode::UNAUTHORIZED);
     }
     Ok(())
@@ -135,12 +146,58 @@ pub(crate) fn authorize(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "));
     let cookie_token = session_cookie(headers);
-    if header_token == Some(state.config.token.as_str())
-        || query_token == Some(state.config.token.as_str())
-        || cookie_token == Some(state.session_cookie.as_str())
-    {
+    let token_ok = [header_token, query_token]
+        .into_iter()
+        .flatten()
+        .any(|presented| constant_time_eq(presented.as_bytes(), state.config.token.as_bytes()));
+    let cookie_ok = cookie_token
+        .is_some_and(|presented| constant_time_eq(presented.as_bytes(), state.session_cookie.as_bytes()));
+    if token_ok || cookie_ok {
         Ok(())
     } else {
         Err(StatusCode::UNAUTHORIZED)
+    }
+}
+
+/// Compares two secrets without an early exit on the first differing byte.
+/// Length is compared first (and leaks only the length, which is fixed for a
+/// given server token).
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constant_time_comparison_matches_equality() {
+        assert!(constant_time_eq(b"secret", b"secret"));
+        assert!(!constant_time_eq(b"secret", b"secreT"));
+        assert!(!constant_time_eq(b"secret", b"secret "));
+        assert!(!constant_time_eq(b"", b"x"));
+        assert!(constant_time_eq(b"", b""));
+    }
+
+    #[test]
+    fn rate_limit_evicts_stale_buckets() {
+        let limit = RateLimit::new(1);
+        // Fill well past the eviction threshold with one-shot keys.
+        for index in 0..5000 {
+            assert!(limit.allow(&format!("token-{index}")));
+        }
+        let buckets = limit.buckets.lock().expect("buckets");
+        assert!(
+            buckets.len() <= 4097,
+            "the map is not bounded: {}",
+            buckets.len()
+        );
     }
 }

@@ -183,17 +183,39 @@ pub(crate) fn write_host_bridge(
     internal_token: &str,
 ) {
     let directory = home.join("cordis");
-    if std::fs::create_dir_all(&directory).is_err() {
+    if let Err(error) = std::fs::create_dir_all(&directory) {
+        eprintln!("dshr: cordis bridge directory: {error}");
         return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(error) = std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)) {
+            eprintln!("dshr: cordis bridge directory permissions: {error}");
+        }
     }
     let payload = json!({
         "url": format!("http://{address}"),
         "token": internal_token,
     });
-    let _ = std::fs::write(
-        directory.join("host.json"),
-        serde_json::to_string(&payload).unwrap_or_default(),
-    );
+    let path = directory.join("host.json");
+    let contents = serde_json::to_string(&payload).unwrap_or_default();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.open(&path) {
+        Ok(mut file) => {
+            use std::io::Write;
+            if let Err(error) = file.write_all(contents.as_bytes()) {
+                eprintln!("dshr: cordis bridge write: {error}");
+            }
+        }
+        Err(error) => eprintln!("dshr: cordis bridge open: {error}"),
+    }
 }
 
 pub(crate) async fn shared_runtime(Path(file): Path<String>) -> Result<Response, StatusCode> {
@@ -645,4 +667,27 @@ pub(crate) async fn plugin_client_asset(
         bytes,
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn host_bridge_is_written_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let address: SocketAddr = "127.0.0.1:4317".parse().expect("addr");
+        write_host_bridge(dir.path(), &address, "internal");
+        let path = dir.path().join("cordis").join("host.json");
+        let mode = std::fs::metadata(&path).expect("metadata").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+        let directory = dir.path().join("cordis");
+        let dir_mode = std::fs::metadata(&directory)
+            .expect("dir metadata")
+            .permissions()
+            .mode();
+        assert_eq!(dir_mode & 0o777, 0o700, "{dir_mode:o}");
+    }
 }
