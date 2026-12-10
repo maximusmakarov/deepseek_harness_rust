@@ -1560,3 +1560,15 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   (артефакт прошлой правки). Перенесена в «Закрыто (детальные записи)»;
   содержимое и номер раунда (226) не менялись.
 - `repo-hygiene --check` — clean.
+
+## Раунд 334 — монолиты: оверлеи вынесены в `shell_overlays.rs`
+
+- `crates/web/src/main.rs` 1 539 → **1 489**; новый
+  `crates/web/src/shell_overlays.rs` (**88**): `FilePreviewModal` (просмотр
+  файла), `CallInspectorModal` (JSON tool-call) и `PluginDetailModal` (карточка
+  плагина с установкой).
+- Каждый оверлей читает один сигнал; `install_cb` остался `Callback<String>`,
+  тела обработчиков не менялись.
+- Проверки: web 65 тестов, `wasm32`-check, `trunk build --release` +
+  пересборка `dshr`, **web-e2e 107/107**.
+- В `App` остались titlebar, `app-shell`-обвязка и вызовы компонентов.

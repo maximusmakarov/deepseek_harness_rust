@@ -15,6 +15,7 @@ mod settings_dialog;
 mod shell;
 mod shell_actions;
 mod shell_modals;
+mod shell_overlays;
 mod shell_settings;
 mod shell_state;
 mod sidebar;
@@ -38,6 +39,7 @@ use chat_area::ChatArea;
 use plugins_dialog::PluginsDialog;
 use settings_dialog::SettingsDialog;
 use shell_modals::{DeleteModal, FolderModal, FullAccessModal, RenameModal};
+use shell_overlays::{CallInspectorModal, FilePreviewModal, PluginDetailModal};
 use sidebar::Sidebar;
 use ui::state::UiState;
 
@@ -1312,30 +1314,8 @@ fn App() -> impl IntoView {
             save_language=Callback::new(move |value: String| save_language(value))
             save_search=Callback::new(move |_: ()| save_search())
         />
-        {move || file_preview.get().map(|preview| view! {
-            <dialog open class="inspector" data-file=preview.path.clone()>
-                <h3>{format!("File · {}", preview.path)}</h3>
-                <div class="row">
-                    <button on:click=move |_| file_preview.set(None)>"Close"</button>
-                    {(!preview.error.is_empty()).then(|| view! { <span class="tool">{preview.error.clone()}</span> })}
-                    {preview.loading.then(|| view! { <span class="tool">"loading…"</span> })}
-                </div>
-                <pre class="file-content">{preview.content.clone()}</pre>
-            </dialog>
-        })}
-        {move || call_inspector.get().map(|value| {
-            let call_id = value["id"].as_str().unwrap_or_default().to_owned();
-            let pretty = serde_json::to_string_pretty(&value).unwrap_or_default();
-            view! {
-                <dialog open class="inspector" data-call=call_id>
-                    <h3>"Tool call"</h3>
-                    <pre class="call-json">{pretty}</pre>
-                    <div class="row">
-                        <button on:click=move |_| call_inspector.set(None)>"Close"</button>
-                    </div>
-                </dialog>
-            }
-        })}
+        <FilePreviewModal file_preview=file_preview />
+        <CallInspectorModal call_inspector=call_inspector />
         <PluginsDialog
             plugins_open=plugins_open
             plugins_tab=plugins_tab
@@ -1359,40 +1339,10 @@ fn App() -> impl IntoView {
             search_plugins=Callback::new(move |_: ()| search_plugins())
             update_plugin=Callback::new(move |name: String| update_plugin(name))
         />
-        {move || plugin_info.get().map(|info| {
-            let install_name = info.name.clone();
-            view! {
-                <div class="modal-mask" on:click=move |_| plugin_info.set(None)></div>
-                <dialog open class="plugin-detail" aria-modal="true">
-                    <header class="plugin-detail-head">
-                        <div class="plugin-art"><Icon name="plugins" /></div>
-                        <div class="plugin-detail-title">
-                            <h3>{info.name.clone()}</h3>
-                            <span>{format!("v{}", info.version)}</span>
-                        </div>
-                        <button
-                            class="plugins-close"
-                            title="Close plugin details"
-                            on:click=move |_| plugin_info.set(None)
-                        ><Icon name="x" /><span>"Close"</span></button>
-                    </header>
-                    <p class="plugin-detail-desc">{info.description.clone()}</p>
-                    {(!info.homepage.is_empty()).then(|| view! {
-                        <p class="plugin-detail-link">{format!("Homepage: {}", info.homepage)}</p>
-                    })}
-                    {(!info.repository.is_empty()).then(|| view! {
-                        <p class="plugin-detail-link">{format!("Repository: {}", info.repository)}</p>
-                    })}
-                    <div class="plugin-card-actions">
-                        <button class="primary" on:click=move |_| {
-                            install_cb.run(install_name.clone());
-                            plugin_info.set(None);
-                        }>"Install"</button>
-                        <button on:click=move |_| plugin_info.set(None)>"Close"</button>
-                    </div>
-                </dialog>
-            }
-        })}
+        <PluginDetailModal
+            plugin_info=plugin_info
+            install_cb=install_cb
+        />
         <PanelRegion
             panel=panel_plugin
             active_slot=active_slot
