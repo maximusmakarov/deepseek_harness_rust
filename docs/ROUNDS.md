@@ -1196,3 +1196,14 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
 - Дальше: sign-in-flow и i18n десктопа; затем web — plugin-actions и остаток
   `models/view.rs`.
+
+## Раунд 305 — монолиты: i18n десктопа вынесен в `i18n.rs`
+
+- `crates/desktop/src/main.rs` 1 628 → **1 572**; новый
+  `crates/desktop/src/i18n.rs` (**60**): `ui_lang` (`DSHR_DESKTOP_LANG` →
+  системная локаль), `tr_for` (словарь ru/en с fallback на английский) и `tr`.
+- Чистое перемещение: ни строки, ни поведение не менялись; в корне
+  `pub(crate) use i18n::*`, поэтому tray/settings/команды не тронуты.
+- Проверки: desktop 53 теста, `cargo fmt`, `clippy -D warnings`.
+- Дальше: sign-in-команды десктопа; затем web — plugin-actions и остаток
+  `models/view.rs`.
