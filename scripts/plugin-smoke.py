@@ -904,6 +904,8 @@ def start_server(
 
 
 def start_chrome(binary: str, port: int, profile: Path) -> subprocess.Popen:
+    log_path = profile.parent / "chrome-stderr.log"
+    stderr_file = open(log_path, "w")
     process = subprocess.Popen(
         [
             binary,
@@ -919,16 +921,46 @@ def start_chrome(binary: str, port: int, profile: Path) -> subprocess.Popen:
             "about:blank",
         ],
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=stderr_file,
+        text=True,
     )
-    deadline = time.time() + 30
+
+    def details() -> str:
+        stderr_file.flush()
+        try:
+            return log_path.read_text(errors="replace").strip()[-600:]
+        except OSError:
+            return ""
+
+    deadline = time.time() + 120
     while time.time() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(
+                f"chrome exited before DevTools ({process.returncode}): {details()}"
+            )
         try:
             urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=1)
             return process
         except OSError:
             time.sleep(0.2)
-    raise RuntimeError("chrome did not expose DevTools")
+    process.kill()
+    raise RuntimeError(f"chrome did not expose DevTools: {details()}")
+
+
+def start_chrome_with_retry(
+    binary: str, port: int, profile: Path, attempts: int = 2
+) -> subprocess.Popen:
+    """Chrome occasionally aborts on a loaded CI runner; one retry with a fresh
+    profile turns that environmental flake into a slow but green run."""
+    last: RuntimeError | None = None
+    for attempt in range(attempts):
+        try:
+            return start_chrome(binary, port, profile)
+        except RuntimeError as error:
+            last = error
+            profile = profile.with_name(f"{profile.name}-retry{attempt + 1}")
+            time.sleep(2)
+    raise last if last is not None else RuntimeError("chrome did not start")
 
 
 def page_target(port: int) -> str:
@@ -1432,7 +1464,9 @@ def run(args: argparse.Namespace) -> int:
         )
 
         debug_port = free_port()
-        chrome_process = start_chrome(chrome, debug_port, workspace / "chrome-profile")
+        chrome_process = start_chrome_with_retry(
+            chrome, debug_port, workspace / "chrome-profile"
+        )
         shell = DevTools(page_target(debug_port))
         shell.call("Runtime.enable")
         shell.call("Page.enable")

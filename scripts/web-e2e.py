@@ -385,7 +385,7 @@ def run(args: argparse.Namespace) -> int:
         )
         smoke_server = start_serve(binary, home, workspace, serve_port, cassette)
         model_server, models_url = start_model_endpoint()
-        smoke_chrome = smoke.start_chrome(chrome, chrome_port, profile)
+        smoke_chrome = smoke.start_chrome_with_retry(chrome, chrome_port, profile)
         dt = smoke.DevTools(smoke.page_target(chrome_port))
         dt.call("Page.enable")
         dt.call("Runtime.enable")
