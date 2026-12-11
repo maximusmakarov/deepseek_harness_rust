@@ -1662,3 +1662,22 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
 - Проверки: `dshr-agent` 40 тестов, `dshr-cli` собирается; запись в
   `docs/SERVER.md` синхронизирована.
 
+## Раунд 341 — CI снова зелёный
+
+- Разбор GitHub Actions: последний зелёный прогон был 23.11, с 08.12 (docs-only
+  коммит) CI красный. Причины и фиксы:
+  - ubuntu/coverage: `crates/sandbox` собирал macOS-only `require_live` на Linux
+    (E0425) — cfg исправлен;
+  - windows: тестовый `use super::*` в `plugin_web.rs` не использовался вне
+    unix — импорт загейчен; `a_session_runs_in_its_recorded_folder` использовал
+    `/tmp` (не absolute на Windows), `node_program_prefers_the_pack` —
+    `/nonexistent-home` (на Windows пишется и запускает реальную загрузку);
+  - windows/flaky: `the_session_list_cache_updates_after_create_and_turn` ждал
+    50 мс — теперь опрос до 10 с; LSP-тест принимает и `Location`, и
+    `LocationLink`, и ждёт до 40 с (Windows-раннер медленно индексирует);
+  - web e2e: «chrome did not expose DevTools» — запуск ждёт 120 с, сообщает
+    stderr-хвост и повторяется один раз с чистым профилем.
+- Диагностика: шаг публикации браузерных падений теперь дублирует первые
+  строки логов как `::error`-аннотации (читаются без admin-прав).
+- Проверка: прогон `48765834770` (`e1841b5`) — **все 9 джобов success**.
+
