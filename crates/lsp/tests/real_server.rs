@@ -86,7 +86,20 @@ async fn rust_analyzer_answers_hover_and_definition() {
     let definition = poll(&client, &file, "definition").await;
     let locations = definition.as_array().expect("definition array");
     assert!(!locations.is_empty(), "definition: {definition}");
-    let target = locations[0]["uri"].as_str().expect("uri");
+    // `textDocument/definition` may answer with `Location` (`uri`/`range`) or
+    // `LocationLink` (`targetUri`/`targetRange`); rust-analyzer versions differ.
+    let target = locations[0]
+        .get("uri")
+        .or_else(|| locations[0].get("targetUri"))
+        .and_then(|value| value.as_str())
+        .expect("uri");
     assert!(target.ends_with("src/lib.rs"), "target: {target}");
-    assert_eq!(locations[0]["range"]["start"]["line"], 0, "{definition}");
+    let start_line = locations[0]
+        .get("range")
+        .or_else(|| locations[0].get("targetRange"))
+        .and_then(|range| range.get("start"))
+        .and_then(|start| start.get("line"))
+        .and_then(|line| line.as_u64())
+        .expect("start line");
+    assert_eq!(start_line, 0, "{definition}");
 }

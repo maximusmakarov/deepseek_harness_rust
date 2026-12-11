@@ -1362,21 +1362,31 @@ async fn the_session_list_cache_updates_after_create_and_turn() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{accepted}");
-    // Let the turn task publish its summary.
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    let (_, listed) = call(
-        &app,
-        "GET",
-        "/v1/sessions",
-        Some("test-token"),
-        Body::empty(),
-    )
-    .await;
-    let row = listed["sessions"]
-        .as_array()
-        .and_then(|rows| rows.iter().find(|row| row["id"] == id))
-        .expect("session row");
-    assert_eq!(row["turns"], 1);
+    // Let the turn task publish its summary; a fixed sleep races the scheduler
+    // on slow CI runners, so poll for the update instead.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut turns = 0;
+    while tokio::time::Instant::now() < deadline {
+        let (_, listed) = call(
+            &app,
+            "GET",
+            "/v1/sessions",
+            Some("test-token"),
+            Body::empty(),
+        )
+        .await;
+        if let Some(row) = listed["sessions"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["id"] == id))
+        {
+            turns = row["turns"].as_u64().unwrap_or(0);
+            if turns >= 1 {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(turns, 1);
 }
 
 #[tokio::test]
