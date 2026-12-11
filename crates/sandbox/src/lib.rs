@@ -519,6 +519,7 @@ mod tests {
         std::env::var("DSHR_REQUIRE_LIVE").is_ok_and(|value| value == "1")
     }
 
+    #[cfg(target_os = "macos")]
     fn sandbox_exec_available() -> bool {
         let available = std::process::Command::new("/usr/bin/sandbox-exec")
             .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])

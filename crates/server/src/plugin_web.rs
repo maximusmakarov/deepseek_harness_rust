@@ -671,6 +671,7 @@ pub(crate) async fn plugin_client_asset(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use super::*;
 
     #[cfg(unix)]
