@@ -255,6 +255,14 @@ jobs:
               echo '```'
             done
           } >> "$GITHUB_STEP_SUMMARY"
+          # Annotations are readable without admin rights, so surface the first
+          # failure lines from the logs in addition to the step summary.
+          for log in web-e2e.log plugin-smoke.log; do
+            [ -f "$log" ] || continue
+            grep -a -E "^(FAIL|::error|Traceback|Error|  FAIL)|FAILED" "$log" | head -8 | while IFS= read -r line; do
+              echo "::error title=${log}::${line}"
+            done
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
