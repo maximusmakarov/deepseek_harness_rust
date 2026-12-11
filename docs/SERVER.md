@@ -24,7 +24,7 @@ read-only, coding keeps the server mode; `access` — `read_only`/
 workspace-сервере после явного подтверждения в UI, на read-only сервере — нет;
 `auto_review` отдаёт would-be approvals LLM-ревьюеру (аудит — `<home>/review-audit.jsonl`);
 каждый turn выполняется в `cwd` своей сессии (папка проекта), а не в cwd
-запуска сервера; `--max-steps` по умолчанию 24 (запросов к модели за ход);
+запуска сервера; `--max-steps` по умолчанию 64 (запросов к модели за ход);
 `attachments` — до 5 inline вложений по 8 МиБ: PNG/JPEG/WebP/GIF идут
 image-блоками, PDF извлекается в текст (текстовый слой; без слоя — 422),
 текстовые файлы (txt/md/json/csv/yaml/… — по media type или расширению)

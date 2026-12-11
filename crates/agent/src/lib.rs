@@ -36,7 +36,9 @@ pub enum AgentError {
     #[error("denied: {0}")]
     Denied(String),
 
-    #[error("maximum steps reached")]
+    #[error(
+        "maximum steps reached (the turn stopped early; send a follow-up message to continue, or raise --max-steps)"
+    )]
     MaxSteps,
 
     #[error("token budget exhausted")]

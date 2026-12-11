@@ -1651,3 +1651,14 @@ desktop 53, web 65 unit, web-e2e 107; bridge harness 125, client-half smoke
   Linux-хоста; read-scope при этом задокументирован.
 - W4-строка обновлена: production=0, test=1 036, files=71.
 
+## Раунд 340 — чат: ход больше не упирается в 24 шага
+
+- `dshr serve --max-steps` по умолчанию 24 → **64**: вопрос-исследование по
+  большому репозиторию (аудит готовности к проду) тратил 24 вызова модели и
+  падал с `maximum steps reached`; веб-чат/десктоп не передают флаг и получали
+  этот дефолт.
+- Текст ошибки теперь объясняет, что делать: «the turn stopped early; send a
+  follow-up message to continue, or raise --max-steps».
+- Проверки: `dshr-agent` 40 тестов, `dshr-cli` собирается; запись в
+  `docs/SERVER.md` синхронизирована.
+
