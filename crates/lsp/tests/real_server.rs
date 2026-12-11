@@ -33,8 +33,9 @@ fn real_server() -> Option<String> {
 
 async fn poll(client: &LspClient, file: &Path, method: &str) -> Value {
     // rust-analyzer answers `null` until its workspace is loaded; poll instead
-    // of sleeping for a guessed interval.
-    for _ in 0..60 {
+    // of sleeping for a guessed interval. Windows CI runners take noticeably
+    // longer to index even this tiny crate (a 15s budget timed out there).
+    for _ in 0..160 {
         let value = if method == "hover" {
             client.hover(file, 4, 5).await
         } else {
