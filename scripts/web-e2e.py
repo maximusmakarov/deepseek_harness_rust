@@ -2888,9 +2888,21 @@ def run(args: argparse.Namespace) -> int:
             label="reordered queue",
         )
         check("the queue order can be changed", True)
+        # The file already names both prompts before the reorder is flushed, so
+        # wait for the *order*, not for the presence of the two strings.
+        def queue_order_flushed() -> bool:
+            try:
+                text = next((home / "sessions").glob("*/queue.json")).read_text()
+            except (OSError, StopIteration):
+                return False
+            return (
+                "beta queued" in text
+                and "alpha queued" in text
+                and text.index("beta queued") < text.index("alpha queued")
+            )
+
         smoke.wait_until(
-            lambda: queue_file_contains('"prompt": "beta queued"')
-            and queue_file_contains('"prompt": "alpha queued"'),
+            queue_order_flushed,
             timeout=STEP_TIMEOUT,
             label="reordered queue persisted",
         )
