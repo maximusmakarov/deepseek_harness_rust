@@ -1079,7 +1079,14 @@ mod tests {
         if std::env::var_os("DSHR_NODE").is_some() {
             return;
         }
-        assert_eq!(node_program(Path::new("/nonexistent-home")), "node");
+        // A file cannot host `runtimes/`, so the auto-download fails fast and
+        // the PATH fallback is returned. `/nonexistent-home` is writable on a
+        // Windows runner (it resolves to `\nonexistent-home`), which made this
+        // test download and install a real pack there.
+        let blocked = TempDir::new().expect("blocked");
+        let blocked_home = blocked.path().join("not-a-directory");
+        std::fs::write(&blocked_home, b"x").expect("file");
+        assert_eq!(node_program(&blocked_home), "node");
         let home = TempDir::new().expect("home");
         let work = TempDir::new().expect("work");
         let archive = pack_archive(work.path(), "node-v22.11.0");

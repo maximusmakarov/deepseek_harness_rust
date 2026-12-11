@@ -885,13 +885,15 @@ mod tests {
     #[test]
     fn a_session_runs_in_its_recorded_folder() {
         let fallback = std::path::PathBuf::from("/fallback");
+        let recorded = tempfile::tempdir().expect("recorded folder");
         let mut header = dshr_session::SessionHeader {
             version: 1,
             id: dshr_core::SessionId::new(),
             created_at: "2026-12-09T00:00:00Z".into(),
             provider: "deepseek".into(),
             model: "deepseek-flash".into(),
-            cwd: "/tmp".into(),
+            // A real absolute directory: `/tmp` is not absolute on Windows.
+            cwd: recorded.path().display().to_string(),
             title: None,
             preset: None,
             access: None,
@@ -899,7 +901,7 @@ mod tests {
         let session = dshr_session::Session::empty(header.clone(), std::env::temp_dir());
         assert_eq!(
             turn_api::session_workspace(&session, &fallback),
-            std::path::PathBuf::from("/tmp")
+            recorded.path().to_path_buf()
         );
         header.cwd = "/definitely/missing/folder".into();
         let missing = dshr_session::Session::empty(header, std::env::temp_dir());
